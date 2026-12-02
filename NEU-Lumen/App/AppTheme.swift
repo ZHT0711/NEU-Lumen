@@ -1,9 +1,11 @@
 import SwiftUI
+import UIKit
 
 /// 设计常量：东大蓝主题、课程色板、通用格式化。
 enum AppTheme {
     /// 门户 site/info 返回的主题色 #3553A2。
-    static let accent = Color(red: 0x35 / 255.0, green: 0x53 / 255.0, blue: 0xA2 / 255.0)
+    static let tintColor = UIColor(red: 0x35 / 255.0, green: 0x53 / 255.0, blue: 0xA2 / 255.0, alpha: 1)
+    static let accent = Color(uiColor: tintColor)
     /// 深色模式品牌底 #1F2C60。
     static let accentDeep = Color(red: 0x1F / 255.0, green: 0x2C / 255.0, blue: 0x60 / 255.0)
 

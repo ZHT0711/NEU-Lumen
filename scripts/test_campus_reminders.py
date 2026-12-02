@@ -19,7 +19,9 @@ class CampusReminderTests(unittest.TestCase):
         for key in ['BGTaskScheduler.shared.register', 'refresh.expirationHandler', 'operation.cancel()', 'setTaskCompleted',
                     'request.earliestBeginDate', 'schedule()', 'session.requestEpoch == epoch', 'saved.user.isSameAccount(as: user)']:
             self.assertIn(key, source)
-        self.assertIn('@UIApplicationDelegateAdaptor(CampusApplicationDelegate.self)', app)
+        self.assertIn('NEULumenApp: UIResponder, UIApplicationDelegate', app)
+        self.assertIn('backgroundDelegate.application(application, didFinishLaunchingWithOptions: options)', app)
+        self.assertFalse(info['UIApplicationSceneManifest']['UIApplicationSupportsMultipleScenes'])
 
     def test_notification_mutations_are_account_scoped(self):
         source = (ROOT/'NEU-Lumen/Core/Services/CampusReminderStore.swift').read_text(encoding='utf-8')

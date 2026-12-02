@@ -31,7 +31,7 @@ class CampusIntelligenceTests(unittest.TestCase):
             self.assertIn(token, source)
         self.assertNotIn('URLSession', source)
         self.assertNotIn('apiKey', source)
-        root = (ROOT / 'NEU-Lumen/App/AppRootView.swift').read_text(encoding='utf-8')
+        root = (ROOT / 'NEU-Lumen/App/CampusRootController.swift').read_text(encoding='utf-8')
         self.assertIn('CampusIntelligenceCoordinator()', root)
         view = (ROOT / 'NEU-Lumen/Features/Shared/CampusIntelligenceViews.swift').read_text(encoding='utf-8')
         self.assertIn('key.foreground, key.available, key.preferences.enabled', view)

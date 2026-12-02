@@ -60,28 +60,6 @@ extension EnvironmentValues {
     }
 }
 
-struct ScrollingTabBarStyle: ViewModifier {
-    let activity: TabBarScrollActivity
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.tabBarMinimizeBehavior(behavior)
-        } else {
-            content
-        }
-    }
-
-    @available(iOS 26.0, *)
-    private var behavior: TabBarMinimizeBehavior {
-        switch activity.direction {
-        case .up: .onScrollUp
-        case .down: .onScrollDown
-        case nil: .never
-        }
-    }
-}
-
 /// 仅接在各 Tab 的主滚动容器上，横向筛选条和弹窗不会驱动底栏。
 private struct TabBarScrollTracking: ViewModifier {
     @Environment(\.tabBarScrollActivity) private var activity

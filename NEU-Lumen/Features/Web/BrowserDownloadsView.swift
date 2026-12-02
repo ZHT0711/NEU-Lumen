@@ -1,7 +1,7 @@
 import SwiftUI
 import QuickLook
 
-/// Mount once at AppRootView.background, not inside an individual browser sheet.
+/// Tracks the active account at the application root.
 @MainActor
 struct BrowserDownloadCoordinator: View {
     @Environment(AppEnvironment.self) private var environment

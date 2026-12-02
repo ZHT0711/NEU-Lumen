@@ -269,7 +269,7 @@ struct CampusJourneyView: View {
             }
         }
         .navigationTitle("跨楼路线").navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesCampusTabBar()
         .task {
             await CampusMapProjection.shared.resolve()
             store.prepare(campus: environment.repository.campus == .hunnan ? "south" : "main", target: destination)

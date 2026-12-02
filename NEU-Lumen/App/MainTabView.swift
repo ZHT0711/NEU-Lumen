@@ -1,111 +1,263 @@
+import Observation
 import SwiftUI
+import UIKit
 
-enum AppTab: Hashable {
-    case home
-    case schedule
-    case services
-    case grades
-    case profile
-}
+enum AppTab: CaseIterable, Hashable {
+    case home, schedule, services, grades, profile
 
-private enum ActivitySheet: Identifiable {
-    case settings, card, reminders, widgetSettings, exams
-    case todaySchedule(UUID), service(NativeCampusService)
-    var id: String {
+    var title: String {
         switch self {
-        case .settings: "settings"
-        case .card: "card"
-        case .reminders: "reminders"
-        case .widgetSettings: "widget-settings"
-        case .exams: "exams"
-        case .todaySchedule(let request): "today-schedule:" + request.uuidString
-        case .service(let value): "service:" + value.rawValue
+        case .home: "首页"
+        case .schedule: "课表"
+        case .services: "服务"
+        case .grades: "学习"
+        case .profile: "我的"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .home: "house.fill"
+        case .schedule: "calendar"
+        case .services: "square.grid.2x2.fill"
+        case .grades: "book.closed.fill"
+        case .profile: "person.fill"
         }
     }
 }
 
-/// 主界面：首页 / 课表 / 服务大厅 / 学习 / 我的。
-struct MainTabView: View {
+@MainActor
+final class CampusMainTabController: UITabBarController, UITabBarControllerDelegate {
+    private enum ActivityDestination {
+        case settings, card, reminders, widgetSettings, exams, todaySchedule, service(NativeCampusService)
+    }
+
+    private let environment: AppEnvironment
+    private let sceneState: CampusSceneState
+    private let navigation = CampusTabNavigation()
+    private let scrollActivity = TabBarScrollActivity()
+    private var selectionFeedback: UISelectionFeedbackGenerator?
+    private weak var activityController: UIViewController?
+    private var observing = false
+
+    init(environment: AppEnvironment, sceneState: CampusSceneState) {
+        self.environment = environment
+        self.sceneState = sceneState
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        delegate = self
+        view.tintColor = AppTheme.tintColor
+        setViewControllers(AppTab.allCases.map { tab in
+            let page = host(CampusTabPage(tab: tab, navigation: navigation, scrollActivity: scrollActivity))
+            page.tabBarItem = UITabBarItem(title: tab.title, image: UIImage(systemName: tab.symbol), selectedImage: nil)
+            return page
+        }, animated: false)
+        customizableViewControllers = []
+        if #available(iOS 17.5, *) { selectionFeedback = UISelectionFeedbackGenerator(view: tabBar) }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !observing else { return }
+        observing = true
+        observeNavigation()
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
+        let index = tabBarController.selectedIndex
+        guard AppTab.allCases.indices.contains(index), navigation.selection != AppTab.allCases[index] else { return }
+        selectionFeedback?.selectionChanged()
+        scrollActivity.restore()
+        navigation.selection = AppTab.allCases[index]
+    }
+
+    private func observeNavigation() {
+        let (selection, hidesBar, direction, phase, pending) = withObservationTracking {
+            (navigation.selection, navigation.hidesBar, scrollActivity.direction, sceneState.phase, environment.pendingActivityURL)
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observeNavigation() }
+        }
+        if let index = AppTab.allCases.firstIndex(of: selection), selectedIndex != index {
+            selectedIndex = index
+            scrollActivity.restore()
+        }
+        if #available(iOS 18.0, *) {
+            if isTabBarHidden != hidesBar { setTabBarHidden(hidesBar, animated: false) }
+        } else if tabBar.isHidden != hidesBar {
+            tabBar.isHidden = hidesBar
+        }
+        if #available(iOS 26.0, *) {
+            tabBarMinimizeBehavior = switch direction {
+            case .up: .onScrollUp
+            case .down: .onScrollDown
+            case nil: .never
+            }
+        }
+        if phase != .active { scrollActivity.restore() }
+        if let pending, viewIfLoaded?.window != nil {
+            environment.pendingActivityURL = nil
+            route(pending)
+        }
+    }
+
+    private func route(_ url: URL) {
+        let parameters = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let destination: ActivityDestination?
+        if url.host == "dynamic-island" || url.path == "/settings" {
+            destination = .settings
+        } else if url.host == "activity" {
+            switch url.path {
+            case "/card": destination = .card
+            case "/reminders": destination = .reminders
+            case "/widget-settings": destination = .widgetSettings
+            case "/exams": destination = .exams
+            case "/services":
+                navigation.selection = .services
+                let name = parameters.first { $0.name == "native" }?.value
+                destination = name.flatMap(NativeCampusService.init(rawValue:)).map { .service($0) }
+            case "/course":
+                navigation.selection = .schedule
+                destination = parameters.contains { $0.name == "today" && $0.value == "1" } ? .todaySchedule : nil
+            case "/profile":
+                navigation.selection = .profile
+                destination = nil
+            case "/learning":
+                navigation.selection = .grades
+                let section = parameters.first { $0.name == "section" }?.value
+                environment.pendingLearningSection = section == "grades" ? "成绩" : "作业"
+                destination = nil
+            default: destination = nil
+            }
+        } else { return }
+
+        if let index = AppTab.allCases.firstIndex(of: navigation.selection), selectedIndex != index {
+            selectedIndex = index
+            scrollActivity.restore()
+        }
+        if let presented = activityController, presented.presentingViewController != nil {
+            presented.dismiss(animated: false) { [weak self] in
+                if let destination { self?.showActivity(destination) }
+            }
+        } else if let destination {
+            showActivity(destination)
+        }
+    }
+
+    private func showActivity(_ destination: ActivityDestination) {
+        guard viewIfLoaded?.window != nil else { return }
+        let controller = host(NavigationStack {
+            activityContent(destination)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { [weak self] in self?.activityController?.dismiss(animated: true) }
+                    }
+                }
+        })
+        var presenter: UIViewController = self
+        while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
+        activityController = controller
+        presenter.present(controller, animated: true)
+    }
+
+    @ViewBuilder private func activityContent(_ destination: ActivityDestination) -> some View {
+        switch destination {
+        case .settings: LiveActivitySettingsView()
+        case .card: CardView()
+        case .reminders: CampusReminderView()
+        case .widgetSettings: CampusWidgetSettingsView()
+        case .exams: AcademicExamsView()
+        case .todaySchedule: NativeAgendaView(showCoursesFirst: true).navigationTitle("今日课表")
+        case .service(let service): NativeServiceHost(initial: service)
+        }
+    }
+
+    private func host<Content: View>(_ content: Content) -> UIViewController {
+        UIHostingController(rootView: CampusHostedContent(environment: environment, sceneState: sceneState, content: content))
+    }
+}
+
+/// Keeps the simulator fixture on the same tab controller as the production scene.
+struct MainTabView: UIViewControllerRepresentable {
     @Environment(AppEnvironment.self) private var environment
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var selection: AppTab = .home
-    @State private var scrollActivity = TabBarScrollActivity()
-    @State private var activitySheet: ActivitySheet?
+    @Environment(\.scenePhase) private var phase
+    @State private var sceneState = CampusSceneState()
+
+    func makeUIViewController(context: Context) -> CampusMainTabController {
+        sceneState.phase = phase
+        return CampusMainTabController(environment: environment, sceneState: sceneState)
+    }
+
+    func updateUIViewController(_ controller: CampusMainTabController, context: Context) {
+        let desiredPhase = phase
+        guard sceneState.phase != desiredPhase else { return }
+        Task { @MainActor in self.sceneState.phase = desiredPhase }
+    }
+}
+
+@MainActor @Observable
+private final class CampusTabNavigation {
+    var selection: AppTab = .home
+    private var barRequests: [AppTab: Set<UUID>] = [:]
+    var hidesBar: Bool { barRequests[selection]?.isEmpty == false }
+
+    func setBarHidden(_ hidden: Bool, for tab: AppTab, request: UUID) {
+        if hidden { barRequests[tab, default: []].insert(request) }
+        else { barRequests[tab]?.remove(request) }
+    }
+}
+
+private struct CampusTabPage: View {
+    let tab: AppTab
+    let navigation: CampusTabNavigation
+    let scrollActivity: TabBarScrollActivity
 
     var body: some View {
-        tabs
-            .onChange(of: environment.pendingActivityURL, initial: true) { _, pending in
-                guard let url = pending else { return }
-                activitySheet = nil
-                if url.host == "dynamic-island" || url.path == "/settings" { activitySheet = .settings }
-                if url.host == "activity", url.path == "/card" { activitySheet = .card }
-                if url.host == "activity", url.path == "/reminders" { activitySheet = .reminders }
-                if url.host == "activity", url.path == "/widget-settings" { activitySheet = .widgetSettings }
-                if url.host == "activity", url.path == "/exams" { activitySheet = .exams }
-                if url.host == "activity", url.path == "/services" {
-                    let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "native" }?.value
-                    if let service = name.flatMap(NativeCampusService.init(rawValue:)) { activitySheet = .service(service) }
-                    selection = .services
-                }
-                if url.host == "activity", url.path == "/course" {
-                    selection = .schedule
-                    let today = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
-                        .contains { $0.name == "today" && $0.value == "1" } ?? false
-                    if today { activitySheet = .todaySchedule(UUID()) }
-                }
-                if url.host == "activity", url.path == "/profile" { selection = .profile }
-                if url.host == "activity", url.path == "/learning" {
-                    let section = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "section" }?.value
-                    environment.pendingLearningSection = section == "grades" ? "成绩" : "作业"
-                    selection = .grades
-                }
-                environment.pendingActivityURL = nil
-            }
-            .sheet(item: $activitySheet) { destination in
-                NavigationStack {
-                    Group {
-                        switch destination {
-                        case .settings: LiveActivitySettingsView()
-                        case .card: CardView()
-                        case .reminders: CampusReminderView()
-                        case .widgetSettings: CampusWidgetSettingsView()
-                        case .exams: AcademicExamsView()
-                        case .todaySchedule: NativeAgendaView(showCoursesFirst: true).navigationTitle("今日课表")
-                        case .service(let service): NativeServiceHost(initial: service)
-                        }
-                    }.toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { activitySheet = nil } } }
-                }
-            }
+        page
             .environment(\.tabBarScrollActivity, scrollActivity)
-            .modifier(ScrollingTabBarStyle(activity: scrollActivity))
-            .sensoryFeedback(.selection, trigger: selection)
-            .onChange(of: selection) { _, _ in scrollActivity.restore() }
-            .onChange(of: scenePhase) { _, phase in
-                if phase != .active { scrollActivity.restore() }
-            }
+            .environment(\.campusTabBarRequest, { hidden, request in
+                navigation.setBarHidden(hidden, for: tab, request: request)
+            })
     }
 
-    private var tabs: some View {
-        TabView(selection: $selection) {
-            HomeView(selection: $selection)
-                .tabItem { Label("首页", systemImage: "house.fill") }
-                .tag(AppTab.home)
-
-            ScheduleView(active: selection == .schedule)
-                .tabItem { Label("课表", systemImage: "calendar") }
-                .tag(AppTab.schedule)
-
-            ServicesView()
-                .tabItem { Label("服务", systemImage: "square.grid.2x2.fill") }
-                .tag(AppTab.services)
-
-            GradesView()
-                .tabItem { Label("学习", systemImage: "book.closed.fill") }
-                .tag(AppTab.grades)
-
-            ProfileView()
-                .tabItem { Label("我的", systemImage: "person.fill") }
-                .tag(AppTab.profile)
+    @ViewBuilder private var page: some View {
+        switch tab {
+        case .home: HomeView(selection: Binding(get: { navigation.selection }, set: { navigation.selection = $0 }))
+        case .schedule: ScheduleView(active: navigation.selection == .schedule)
+        case .services: ServicesView()
+        case .grades: GradesView()
+        case .profile: ProfileView()
         }
     }
+}
+
+private struct CampusTabBarRequestKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (Bool, UUID) -> Void)? = nil
+}
+
+private extension EnvironmentValues {
+    var campusTabBarRequest: (@MainActor (Bool, UUID) -> Void)? {
+        get { self[CampusTabBarRequestKey.self] }
+        set { self[CampusTabBarRequestKey.self] = newValue }
+    }
+}
+
+private struct CampusTabBarHidden: ViewModifier {
+    @Environment(\.campusTabBarRequest) private var setHidden
+    @State private var request = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar(.hidden, for: .tabBar)
+            .onAppear { setHidden?(true, request) }
+            .onDisappear { setHidden?(false, request) }
+    }
+}
+
+extension View {
+    func hidesCampusTabBar() -> some View { modifier(CampusTabBarHidden()) }
 }

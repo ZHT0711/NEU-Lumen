@@ -285,14 +285,49 @@ extension SessionStore {
 ''')
 (destination / "NEU-Lumen/App/NEULumenApp.swift").write_text(r'''
 import SwiftUI
+import UIKit
 import WebKit
 import AppIntents
 
 @main
-struct UIValidationApp: App {
-    @State private var environment = AppEnvironment()
-    var body: some Scene {
-        WindowGroup { UIValidationRoot().environment(environment).tint(AppTheme.accent) }
+final class UIValidationApp: UIResponder, UIApplicationDelegate {
+    let environment = AppEnvironment()
+
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+        configuration.delegateClass = FixtureSceneDelegate.self
+        return configuration
+    }
+}
+
+private final class FixtureSceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    private let sceneState = CampusSceneState()
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene, let app = UIApplication.shared.delegate as? UIValidationApp else { return }
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: CampusHostedContent(
+            environment: app.environment, sceneState: sceneState, content: UIValidationRoot()))
+        self.window = window
+        window.makeKeyAndVisible()
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) { sceneState.phase = .active }
+    func sceneWillResignActive(_ scene: UIScene) { sceneState.phase = .inactive }
+    func sceneDidEnterBackground(_ scene: UIScene) { sceneState.phase = .background }
+}
+
+@MainActor private func verifyUIKitTabs() throws {
+    func find(in controller: UIViewController) -> UITabBarController? {
+        (controller as? UITabBarController) ?? controller.children.lazy.compactMap { find(in: $0) }.first
+    }
+    let result = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }
+        .lazy.compactMap { find(in: $0) }.first
+    guard let result, result.viewControllers?.count == 5, result.selectedIndex == 0,
+          result.tabBar.items?.compactMap(\.title) == ["首页", "课表", "服务", "学习", "我的"] else {
+        throw NetworkError(message: "Main scene did not mount all five UIKit tabs")
     }
 }
 
@@ -408,6 +443,7 @@ struct UIValidationRoot: View {
                     do {
                         if screen == "home" { try await verifyCampusImageCache() }
                         try await Task.sleep(for: .milliseconds(750))
+                        if screen == "home" { try verifyUIKitTabs() }
                         try ("PASS: screenshot page mounted " + screen).write(to: marker, atomically: true, encoding: .utf8)
                     } catch {
                         guard !Task.isCancelled else { return }

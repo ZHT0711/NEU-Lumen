@@ -161,7 +161,7 @@ struct IndoorNavigationView: View {
         }
         .navigationTitle("楼内导航")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesCampusTabBar()
         .task { store.prepare(destination: destination, campus: environment.repository.campus == .hunnan ? "south" : "main") }
         .onChange(of: store.selectionKey) { _, _ in searchTask?.cancel(); store.clearRoute() }
         .onDisappear { searchTask?.cancel(); store.cancel() }

@@ -79,7 +79,7 @@ struct PortalWebViewScreen: View {
         .navigationTitle(browser.title.isEmpty ? "校园网页" : browser.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesCampusTabBar()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {

@@ -63,7 +63,7 @@ struct NativeECodeView: View {
             }
         }
         .navigationTitle("e码通").navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesCampusTabBar()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(showWebsite ? "校园码" : "学校页面") { showWebsite.toggle() }
