@@ -1,83 +1,289 @@
+import Observation
 import SwiftUI
-import Charts
+import UIKit
 
 struct NativeGradeAnalysisView: View {
     var active = true
     var embedded = false
     @Environment(AppEnvironment.self) private var environment
-    @State private var term = ""
-    @State private var recordFilter = "未及格"
-    private var repo: PortalRepository { environment.repository }
-    private var analysis: GradeAnalysis {
-        GradeAnalysis(courses: repo.grades.filter { term.isEmpty || $0.id == term }.flatMap(\.courses))
-    }
+    @State private var showsPlan = false
 
     var body: some View {
-        List {
-            Section {
-                Picker("分析学期", selection: $term) {
-                    Text("全部学期").tag("")
-                    ForEach(repo.grades) { Text($0.name).tag($0.id) }
-                }
-                ServiceLoadNotice(state: repo.gradesState)
-                if let warning = repo.gradesWarning { Text(warning).font(.caption).foregroundStyle(.orange) }
+        GradeAnalysisTable(environment: environment) { showsPlan = true }
+            .navigationDestination(isPresented: $showsPlan) { AcademicPlanView() }
+            .task(id: String(active) + environment.session.requestEpoch.uuidString) {
+                guard active else { return }
+                await environment.repository.ensureLoadedForCurrentUser()
+                await environment.repository.loadGrades()
             }
-            if !repo.grades.isEmpty {
-                Section {
-                    LabeledContent("成绩记录", value: "\(analysis.courses.count) 门")
-                    LabeledContent("已折算成绩", value: "\(analysis.scored.count) 门")
-                    LabeledContent("成绩记录学分", value: analysis.gradedCredits.formatted(.number.precision(.fractionLength(0...2))))
-                    LabeledContent("通过记录学分", value: analysis.passedCredits.formatted(.number.precision(.fractionLength(0...2))))
-                    LabeledContent("加权均分", value: analysis.weightedAverage?.formatted(.number.precision(.fractionLength(2))) ?? "未提供可折算成绩")
-                } header: { Text("成绩概览") } footer: {
-                    Text("按学校返回的成绩记录统计，每条补修或重修记录分别计入。毕业学分要求可在培养计划中核对。")
-                }
-                Section("分数分布") {
-                    Chart(analysis.bands) { band in
-                        BarMark(x: .value("分数段", band.title), y: .value("课程数", band.count))
-                            .foregroundStyle(Color.blue.gradient)
-                    }
-                    .frame(height: 180).padding(.vertical, 8)
-                    .accessibilityLabel("课程成绩分布")
-                }
-                Section("学期均分") {
-                    ForEach(repo.grades) { semester in
-                        let value = GradeAnalysis(courses: semester.courses)
-                        if let average = value.weightedAverage {
-                            LabeledContent(semester.name, value: average.formatted(.number.precision(.fractionLength(2))))
-                        }
-                    }
-                }
-                Section {
-                    Picker("成绩记录筛选", selection: $recordFilter) {
-                        Text("未及格").tag("未及格")
-                        Text("状态记录").tag("状态记录")
-                    }.pickerStyle(.segmented)
-                    let rows = recordFilter == "未及格" ? analysis.failed : analysis.statusRecords
-                    if rows.isEmpty { Text("当前范围没有此类记录").foregroundStyle(.secondary) }
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, course in
-                        LabeledContent(course.name, value: course.scoreText)
-                    }
-                } header: { Text("需要留意的记录") } footer: {
-                    Text("缓考、待公布等文字状态单独列出，分数和学分沿用教务记录。")
-                }
-            } else if repo.gradesState == .loaded {
-                ContentUnavailableView("暂无成绩记录", systemImage: "chart.bar.xaxis")
-            }
-            Section {
-                Button("重新同步成绩", systemImage: "arrow.clockwise") { Task { await repo.loadGrades(force: true) } }
-                    .disabled(repo.gradesState == .loading)
-                NavigationLink { AcademicPlanView() } label: { Label("查看培养计划", systemImage: "list.bullet.rectangle") }
-            }
+            .navigationTitle(embedded ? "" : "成绩分析")
+            .navigationBarTitleDisplayMode(.inline)
+            .privacySensitive()
+    }
+}
+
+private struct GradeAnalysisTable: UIViewControllerRepresentable {
+    let environment: AppEnvironment
+    let onPlan: () -> Void
+
+    func makeUIViewController(context: Context) -> GradeAnalysisController {
+        GradeAnalysisController(environment: environment, onPlan: onPlan)
+    }
+
+    func updateUIViewController(_ controller: GradeAnalysisController, context: Context) { controller.onPlan = onPlan }
+}
+
+private final class GradeAnalysisController: UITableViewController {
+    private enum Row {
+        case terms, chart([GradeAnalysis.Band]), filter, sync, plan, loading
+        case fact(String, String), note(String, warning: Bool)
+    }
+
+    private struct Section {
+        var heading: String? = nil
+        var footer: String? = nil
+        var rows: [Row]
+    }
+
+    private let environment: AppEnvironment
+    private var repository: PortalRepository { environment.repository }
+    private let filter = UISegmentedControl(items: ["未及格", "状态记录"])
+    private var sections: [Section] = []
+    private var semesters: [GradeSemester] = []
+    private var loadState: LoadState = .idle
+    private var warning: String?
+    private var account: UUID?
+    private var term = ""
+    var onPlan: () -> Void
+
+    init(environment: AppEnvironment, onPlan: @escaping () -> Void) {
+        self.environment = environment
+        self.onPlan = onPlan
+        super.init(style: .insetGrouped)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "GradeFact")
+        let refresh = UIRefreshControl()
+        refresh.addAction(UIAction { [weak self] _ in self?.sync() }, for: .valueChanged)
+        refreshControl = refresh
+        filter.selectedSegmentIndex = 0
+        filter.accessibilityLabel = "成绩记录筛选"
+        filter.addAction(UIAction { [weak self] _ in self?.updateRows() }, for: .valueChanged)
+        observe()
+    }
+
+    private func observe() {
+        let (semesters, state, warning, epoch) = withObservationTracking {
+            (repository.grades, repository.gradesState, repository.gradesWarning, environment.session.requestEpoch)
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observe() }
         }
-        .task(id: String(active) + environment.session.requestEpoch.uuidString) {
-            guard active else { return }
-            await repo.ensureLoadedForCurrentUser()
-            await repo.loadGrades()
+        if epoch != account {
+            account = epoch
+            term = ""
+            filter.selectedSegmentIndex = 0
         }
-        .onChange(of: environment.session.requestEpoch) { _, _ in term = ""; recordFilter = "未及格" }
-        .refreshable { await repo.loadGrades(force: true) }
-        .navigationTitle(embedded ? "" : "成绩分析").navigationBarTitleDisplayMode(.inline)
-        .privacySensitive()
+        self.semesters = semesters
+        self.loadState = state
+        self.warning = warning
+        if !term.isEmpty, !semesters.contains(where: { $0.id == term }) { term = "" }
+        updateRows()
+    }
+
+    private func updateRows() {
+        var overview: [Row] = [.terms]
+        if loadState == .loading { overview.append(.loading) }
+        if case .failed(let reason) = loadState { overview.append(.note(reason, warning: true)) }
+        if let warning { overview.append(.note(warning, warning: true)) }
+        var result = [Section(rows: overview)]
+        if !semesters.isEmpty {
+            let analysis = GradeAnalysis(courses: semesters.filter { term.isEmpty || $0.id == term }.flatMap(\.courses))
+            result.append(Section(heading: "成绩概览",
+                footer: "按学校返回的成绩记录统计，每条补修或重修记录分别计入。毕业学分要求可在培养计划中核对。",
+                rows: [
+                    .fact("成绩记录", "\(analysis.courses.count) 门"),
+                    .fact("已折算成绩", "\(analysis.scored.count) 门"),
+                    .fact("成绩记录学分", analysis.gradedCredits.formatted(.number.precision(.fractionLength(0...2)))),
+                    .fact("通过记录学分", analysis.passedCredits.formatted(.number.precision(.fractionLength(0...2)))),
+                    .fact("加权均分", analysis.weightedAverage.map(average) ?? "未提供可折算成绩")
+                ]))
+            result.append(Section(heading: "分数分布", rows: [.chart(analysis.bands)]))
+            let averages: [Row] = semesters.compactMap { semester in
+                GradeAnalysis(courses: semester.courses).weightedAverage.map { .fact(semester.name, average($0)) }
+            }
+            if !averages.isEmpty { result.append(Section(heading: "学期均分", rows: averages)) }
+            let courses = filter.selectedSegmentIndex == 0 ? analysis.failed : analysis.statusRecords
+            let records: [Row] = courses.isEmpty
+                ? [.note("当前范围没有此类记录", warning: false)] : courses.map { .fact($0.name, $0.scoreText) }
+            result.append(Section(heading: "需要留意的记录", footer: "缓考、待公布等文字状态单独列出，分数和学分沿用教务记录。",
+                                  rows: [.filter] + records))
+        } else if loadState == .loaded {
+            result.append(Section(rows: [.note("暂无成绩记录", warning: false)]))
+        }
+        result.append(Section(rows: [.sync, .plan]))
+        sections = result
+        tableView.reloadData()
+    }
+
+    private func average(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(2))) }
+
+    private func sync() {
+        guard loadState != .loading else { refreshControl?.endRefreshing(); return }
+        Task {
+            await repository.loadGrades(force: true)
+            refreshControl?.endRefreshing()
+        }
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sections[section].rows.count }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { sections[section].heading }
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? { sections[section].footer }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let row = sections[indexPath.section].rows[indexPath.row]
+        switch row {
+        case .chart(let bands): return customCell(GradeDistributionView(bands: bands))
+        case .filter: return customCell(filter)
+        default: break
+        }
+        let cell = tableView.dequeueReusableCell(withIdentifier: "GradeFact", for: indexPath)
+        var content = UIListContentConfiguration.valueCell()
+        content.textProperties.numberOfLines = 0
+        content.secondaryTextProperties.numberOfLines = 0
+        cell.selectionStyle = .none
+        cell.accessoryType = .none
+        cell.accessoryView = nil
+        switch row {
+        case .terms:
+            content.text = "分析学期"
+            cell.accessoryView = termMenu()
+        case .fact(let label, let value):
+            content.text = label
+            content.secondaryText = value
+        case .note(let message, let warning):
+            content.text = message
+            content.textProperties.color = warning ? .systemOrange : .secondaryLabel
+        case .loading:
+            content.text = "正在加载成绩…"
+            let spinner = UIActivityIndicatorView(style: .medium)
+            spinner.startAnimating()
+            cell.accessoryView = spinner
+        case .sync, .plan:
+            let isPlan: Bool
+            if case .plan = row { isPlan = true } else { isPlan = false }
+            content.text = isPlan ? "查看培养计划" : "重新同步成绩"
+            content.image = UIImage(systemName: isPlan ? "list.bullet.rectangle" : "arrow.clockwise")
+            content.imageProperties.tintColor = AppTheme.tintColor
+            cell.selectionStyle = (isPlan || loadState != .loading) ? .default : .none
+            if isPlan { cell.accessoryType = .disclosureIndicator }
+        default: break
+        }
+        cell.contentConfiguration = content
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        switch sections[indexPath.section].rows[indexPath.row] {
+        case .sync: sync()
+        case .plan: onPlan()
+        default: break
+        }
+    }
+
+    private func termMenu() -> UIButton {
+        let choices = [("", "全部学期")] + semesters.map { ($0.id, $0.name) }
+        let button = UIButton(type: .system)
+        button.setTitle(choices.first { $0.0 == term }?.1, for: .normal)
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.titleLabel?.lineBreakMode = .byTruncatingTail
+        button.accessibilityLabel = "分析学期"
+        button.accessibilityValue = button.currentTitle
+        button.menu = UIMenu(options: .singleSelection, children: choices.map { id, title in
+            UIAction(title: title, state: term == id ? .on : .off) { [weak self] _ in
+                self?.term = id
+                self?.updateRows()
+            }
+        })
+        button.showsMenuAsPrimaryAction = true
+        button.sizeToFit()
+        if tableView.bounds.width > 0 { button.frame.size.width = min(button.frame.width, tableView.bounds.width * 0.48) }
+        button.frame.size.height = max(44, button.frame.height)
+        return button
+    }
+
+    private func customCell(_ child: UIView) -> UITableViewCell {
+        let cell = UITableViewCell()
+        cell.selectionStyle = .none
+        child.translatesAutoresizingMaskIntoConstraints = false
+        cell.contentView.addSubview(child)
+        let guide = cell.contentView.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            child.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            child.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            child.topAnchor.constraint(equalTo: guide.topAnchor),
+            child.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
+        ])
+        return cell
+    }
+}
+
+private final class GradeDistributionView: UIView {
+    init(bands: [GradeAnalysis.Band]) {
+        super.init(frame: .zero)
+        accessibilityLabel = "课程成绩分布"
+        let highest = max(1, bands.map(\.count).max() ?? 0)
+        let columns = UIStackView(arrangedSubviews: bands.map { column($0, highest: highest) })
+        columns.distribution = .fillEqually
+        columns.alignment = .top
+        columns.spacing = 5
+        columns.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(columns)
+        NSLayoutConstraint.activate([
+            columns.leadingAnchor.constraint(equalTo: leadingAnchor),
+            columns.trailingAnchor.constraint(equalTo: trailingAnchor),
+            columns.topAnchor.constraint(equalTo: topAnchor),
+            columns.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func column(_ band: GradeAnalysis.Band, highest: Int) -> UIView {
+        let track = UIView()
+        let bar = UIView()
+        bar.backgroundColor = .systemBlue
+        bar.layer.cornerRadius = 4
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        track.addSubview(bar)
+        let height = CGFloat(band.count) / CGFloat(highest) * 88
+        NSLayoutConstraint.activate([
+            track.heightAnchor.constraint(equalToConstant: 94),
+            bar.centerXAnchor.constraint(equalTo: track.centerXAnchor),
+            bar.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: 0.58),
+            bar.heightAnchor.constraint(equalToConstant: band.count == 0 ? 0 : max(2, height)),
+            bar.bottomAnchor.constraint(equalTo: track.bottomAnchor)
+        ])
+        let values = [String(band.count), band.title].map {
+            let label = UILabel()
+            label.text = $0
+            label.textAlignment = .center
+            label.numberOfLines = 0
+            label.font = .preferredFont(forTextStyle: .caption2)
+            label.adjustsFontForContentSizeCategory = true
+            return label
+        }
+        let stack = UIStackView(arrangedSubviews: [values[0], track, values[1]])
+        stack.axis = .vertical
+        stack.spacing = 4
+        stack.isAccessibilityElement = true
+        stack.accessibilityLabel = band.title
+        stack.accessibilityValue = "\(band.count) 门"
+        return stack
     }
 }
