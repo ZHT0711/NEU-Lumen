@@ -31,12 +31,12 @@ def block(source, marker):
 class HomeCardEntryTests(unittest.TestCase):
     def test_home_tile_opens_native_card_not_recharge(self):
         tile = block(HOME, "private var cardEntrySection:")
-        action = block(tile, "Button {")
+        action = block(tile, "action: {")
         self.assertEqual(action.strip(), "path.append(.card)")
         self.assertNotIn("CampusPaymentEntry.cardRecharge", HOME)
         self.assertNotIn(".web(", tile)
-        self.assertIn('Text("校园卡")', tile)
-        self.assertIn('.accessibilityIdentifier("home.card")', tile)
+        self.assertIn('.text("校园卡", detail: cardEntrySubtitle', tile)
+        self.assertIn('identifier: "home.card"', tile)
 
     def test_native_card_destination_remains_available(self):
         self.assertRegex(HOME, r"case \.card:\s*CardView\(\)")

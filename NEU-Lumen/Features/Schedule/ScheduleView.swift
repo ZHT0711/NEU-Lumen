@@ -1,5 +1,6 @@
 import SwiftUI
 import EventKit
+import UIKit
 
 /// 课表：教学周网格（第1-2节…第9-10节），门户事件 + 本机日程上格。
 struct ScheduleView: View {
@@ -43,26 +44,7 @@ struct ScheduleView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 12) {
-                    weekBar
-                    if displayWeek < 1 || displayWeek > Semester.totalWeeks {
-                        banner("假期中（第 \(displayWeek) 周）", icon: "sun.max.fill", color: .orange)
-                    } else if Semester.isExamWeek(displayWeek) {
-                        banner("考试周", icon: "pencil.line", color: .red)
-                    }
-                    holidaySummary
-                    grid
-                    untimedExams
-                    systemAgenda
-                    loadStateFooter
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
-                .padding(.bottom, 32)
-            }
-            .tracksTabBarScrolling()
-            .background(Color(.systemGroupedBackground))
+            CampusListPage(sections: scheduleSections) { await loadWeek(force: true) }
             .navigationTitle("课表")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -149,281 +131,217 @@ struct ScheduleView: View {
         await repo.systemCalendar.refresh(start: weekDates[0], end: Calendar.current.date(byAdding: .day, value: 7, to: weekDates[0])!, force: force)
     }
 
-    private var holidaySummary: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(weekDates, id: \.self) { date in
-                if let label = repo.holidays.label(on: date) {
-                    Text("\(PortalDate.isoDay(date))  \(label)").font(.caption).foregroundStyle(.orange)
-                }
-            }
-            if !repo.holidays.enabled {
-                Text("自动节假日休息已关闭").font(.caption).foregroundStyle(.secondary)
-            }
-            if !repo.holidays.status.isEmpty {
-                Text(repo.holidays.status).font(.caption2).foregroundStyle(.secondary)
-            }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
+    private var scheduleSections: [CampusListSection] {
+        let week = displayWeek
+        let snapshot = repo.displayWeekSnapshot(starting: weekStartSunday)
+        var overview: [CampusListRow] = [.custom {
+            TimetableWeekBar(week: week, current: currentWeekNumber,
+                             previous: { weekOffset -= 1 }, next: { weekOffset += 1 }, today: { weekOffset = 0 })
+        }]
+        if week < 1 || week > Semester.totalWeeks {
+            overview.append(.text("假期中（第 \(week) 周）", icon: "sun.max.fill", tint: .systemOrange))
+        } else if Semester.isExamWeek(week) {
+            overview.append(.text("考试周", icon: "pencil.line", tint: .systemRed))
+        }
+        overview += weekDates.compactMap { date in
+            repo.holidays.label(on: date).map { .text(PortalDate.isoDay(date), detail: $0, tint: .systemOrange) }
+        }
+        if !repo.holidays.enabled { overview.append(.text("自动节假日休息已关闭")) }
+        if !repo.holidays.status.isEmpty { overview.append(.text(repo.holidays.status)) }
 
-    @ViewBuilder
-    private var untimedExams: some View {
+        var sections = [CampusListSection(rows: overview + [.custom {
+            TimetableGridView(snapshot: snapshot) { selected = $0 }
+        }])]
         let exams = repo.untimedScheduleExams(starting: weekStartSunday)
         if !exams.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("时间尚未完整公布的考试").font(.headline)
-                ForEach(exams) { exam in
-                    TimetableExamSummary(exam: exam)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            sections.append(CampusListSection(title: "时间尚未完整公布的考试", rows: exams.map { exam in
+                let detail = [exam.dateText, exam.timeText.isEmpty ? "时间待公布" : exam.timeText, exam.place]
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
+                return .text(exam.title, detail: detail, icon: "pencil.line")
+            }))
         }
-    }
 
-    private var systemAgenda: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("系统日历与提醒").font(.headline)
-                Spacer()
-                Button("管理") { showSystemCalendar = true }.font(.caption)
-            }
-            if repo.systemCalendar.agenda.isEmpty {
-                Text("本周暂无所选系统日程，可在管理中连接并选择来源。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            ForEach(repo.systemCalendar.agenda) { item in
-                HStack(spacing: 10) {
-                    if item.isReminder {
-                        Button { repo.systemCalendar.completeReminder(id: item.id) } label: { Image(systemName: "circle").font(.title2) }
-                            .accessibilityLabel("完成提醒：" + item.title)
-                    } else { Image(systemName: "calendar").foregroundStyle(AppTheme.accent) }
-                    Button {
-                        if !item.isReminder { selectedSystemItem = item }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.title).font(.subheadline).foregroundStyle(.primary)
-                            Text("\(PortalDate.isoDay(item.date)) · \(item.allDay ? "全天" : item.date.formatted(date: .omitted, time: .shortened)) · \(item.source)")
-                                .font(.caption).foregroundStyle(.secondary)
-                            if !item.location.isEmpty { Text(item.location).font(.caption).foregroundStyle(.secondary) }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(.lumenPress)
-                }.padding(12).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-            }
-        }.padding(.top, 8)
-    }
-
-    // MARK: - 周条
-
-    private var weekBar: some View {
-        HStack(spacing: 8) {
-            Button {
-                weekOffset -= 1
-            } label: {
-                Image(systemName: "chevron.left")
-            }
-            .disabled(weekOffset <= -currentWeekNumber + 1 && displayWeek <= 1)
-            Spacer()
-            VStack(spacing: 2) {
-                Text("第 \(displayWeek) 周")
-                    .font(.headline)
-                if displayWeek == currentWeekNumber {
-                    Text("本周")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(AppTheme.accent, in: Capsule())
-                }
-            }
-            Spacer()
-            Button {
-                weekOffset += 1
-            } label: {
-                Image(systemName: "chevron.right")
-            }
-            if weekOffset != 0 {
-                Button("今天") {
-                    weekOffset = 0
-                }
-                .font(.footnote)
-            }
+        var agenda: [CampusListRow] = [.text("管理日历与提醒事项", icon: "calendar.badge.clock", action: { showSystemCalendar = true })]
+        if repo.systemCalendar.agenda.isEmpty { agenda.append(.text("本周暂无所选系统日程，可在管理中连接并选择来源。")) }
+        agenda += repo.systemCalendar.agenda.map { item in
+            let date = PortalDate.isoDay(item.date)
+            let time = item.allDay ? "全天" : item.date.formatted(date: .omitted, time: .shortened)
+            let detail = [date, time, item.source, item.location].filter { !$0.isEmpty }.joined(separator: " · ")
+            return .text(item.title, detail: detail, icon: item.isReminder ? "circle" : "calendar", action: {
+                if item.isReminder { repo.systemCalendar.completeReminder(id: item.id) }
+                else { selectedSystemItem = item }
+            })
         }
-        .padding(.horizontal, 4)
-    }
-
-    private func banner(_ text: String, icon: String, color: Color) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-            Text(text)
-                .font(.footnote)
-        }
-        .foregroundStyle(color)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    // MARK: - 网格
-
-    private let periodHeight: CGFloat = 52
-
-    private var grid: some View {
-        let today = Calendar.current.startOfDay(for: Date())
-        // 同次网格构建复用整周课程，避免每个日期列重复投影、解析和合并。
-        let snapshot = repo.displayWeekSnapshot(starting: weekStartSunday)
-        return HStack(alignment: .top, spacing: 4) {
-            VStack(spacing: 0) {
-                Color.clear.frame(height: 42)
-                ForEach(0..<5, id: \.self) { pair in
-                    periodLabel(pair).frame(height: periodHeight * 2)
-                }
-            }
-            ForEach(snapshot.days) { day in
-                let date = day.date
-                let isToday = Calendar.current.isDate(date, inSameDayAs: today)
-                VStack(spacing: 0) {
-                    dayHeader(date, isToday: isToday)
-                        .frame(height: 42)
-                    TimetableDayColumn(
-                        placements: day.placements,
-                        isToday: isToday,
-                        periodHeight: periodHeight
-                    ) { selected = $0 }
-                }
-                .frame(maxWidth: .infinity)
-            }
-        }
-        .padding(8)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-    }
-
-    private static let weekdayNames = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-
-    private func dayHeader(_ date: Date, isToday: Bool) -> some View {
-        let cal = Calendar.current
-        return VStack(spacing: 2) {
-            Text(Self.weekdayNames[PlannerEvent.mondayBasedWeekday(date) - 1])
-                .font(.caption2)
-            Text("\(cal.component(.month, from: date))/\(cal.component(.day, from: date))")
-                .font(.system(size: 9))
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 4)
-        .background(isToday ? AppTheme.accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .foregroundStyle(isToday ? AppTheme.accent : Color.primary)
-    }
-
-    private func periodLabel(_ pair: Int) -> some View {
-        VStack(spacing: 2) {
-            Text("\(pair * 2 + 1)-\(pair * 2 + 2)节")
-                .font(.system(size: 9, weight: .semibold))
-            Text(Semester.hm(Semester.periodStarts[pair * 2]))
-                .font(.system(size: 8))
-                .foregroundStyle(.secondary)
-            Text(Semester.hm(Semester.periodEnds[pair * 2 + 1]))
-                .font(.system(size: 8))
-                .foregroundStyle(.secondary)
-        }
-        .frame(width: 44)
-    }
-
-    @ViewBuilder
-    private var loadStateFooter: some View {
-        if let status = repo.timetableExamStatus {
-            Label(status, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
-        }
-        if let warning = repo.scheduleCacheWarning {
-            Text(warning).font(.footnote).foregroundStyle(.secondary)
-        }
+        sections.append(CampusListSection(title: "系统日历与提醒", rows: agenda))
+        var status: [CampusListRow] = []
+        if let text = repo.timetableExamStatus { status.append(.text(text, icon: "exclamationmark.triangle")) }
+        if let text = repo.scheduleCacheWarning { status.append(.text(text)) }
         switch repo.displayWeekState(starting: weekStartSunday) {
-        case .loading:
-            HStack(spacing: 8) {
-                ProgressView()
-                Text("正在同步课表…")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 14)
+        case .loading: status.append(.text("正在同步课表…", icon: "arrow.clockwise"))
         case .failed(let message):
-            ErrorStateView(message: message) {
+            status.append(.text("重新同步课表", detail: message, icon: "arrow.clockwise", action: {
                 Task { await loadWeek(force: true) }
-            }
-        default:
-            EmptyView()
+            }))
+        default: break
         }
+        if !status.isEmpty { sections.append(CampusListSection(rows: status)) }
+        return sections
     }
 }
 
-/// 每天的连续时间列：合并后的课程跨行显示，避免在每个双节格子重复绘制。
-struct TimetableDayColumn: View {
-    let placements: [TimetablePlacement]
-    let isToday: Bool
-    let periodHeight: CGFloat
-    let onTap: (CourseOccurrence) -> Void
-
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .topLeading) {
-                VStack(spacing: 0) {
-                    ForEach(0..<5, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(isToday ? AppTheme.accent.opacity(0.07) : Color.primary.opacity(0.025))
-                            .padding(.bottom, 4)
-                            .frame(height: periodHeight * 2)
-                    }
-                }
-                ForEach(placements) { block in
-                    let width = geometry.size.width / CGFloat(block.laneCount)
-                    Button { onTap(block.occurrence) } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(block.occurrence.slot.name)
-                                .font(.system(size: 10, weight: .bold))
-                                .lineLimit(block.periodCount > 2 ? 6 : 3)
-                            Text(block.occurrence.slot.room)
-                                .font(.system(size: 9))
-                                .lineLimit(2)
-                                .opacity(0.85)
-                            if block.occurrence.slot.kind == "exam" {
-                                Text("考试").font(.system(size: 8, weight: .semibold))
-                            } else if block.periodCount > 2 {
-                                Text("第 \(block.firstPeriod)–\(block.lastPeriod) 节")
-                                    .font(.system(size: 8))
-                                    .opacity(0.8)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .foregroundStyle(.white)
-                        .padding(5)
-                        .frame(width: Swift.max(1, width - 2),
-                               height: CGFloat(block.periodCount) * periodHeight - 4, alignment: .topLeading)
-                        .background(block.occurrence.slot.kind == "exam" ? .red : AppTheme.courseColor(for: block.occurrence.slot.name),
-                                    in: RoundedRectangle(cornerRadius: 8))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.lumenPress)
-                    .accessibilityLabel(accessibilityLabel(for: block))
-                    .accessibilityHint("打开安排详情")
-                    .offset(x: CGFloat(block.lane) * width, y: CGFloat(block.firstPeriod - 1) * periodHeight)
-                }
-            }
-        }
-        .frame(height: periodHeight * 10)
+private final class TimetableWeekBar: UIStackView {
+    init(week: Int, current: Int, previous: @escaping () -> Void, next: @escaping () -> Void, today: @escaping () -> Void) {
+        super.init(frame: .zero)
+        alignment = .center
+        spacing = 8
+        isLayoutMarginsRelativeArrangement = true
+        directionalLayoutMargins = .init(top: 5, leading: 8, bottom: 5, trailing: 8)
+        let label = UILabel()
+        label.text = week == current ? "第 \(week) 周 · 本周" : "第 \(week) 周"
+        label.textAlignment = .center
+        label.font = .preferredFont(forTextStyle: .headline)
+        label.adjustsFontForContentSizeCategory = true
+        let left = button("上一周", symbol: "chevron.left", run: previous)
+        left.isEnabled = week > 1
+        addArrangedSubview(left)
+        addArrangedSubview(label)
+        addArrangedSubview(button("下一周", symbol: "chevron.right", run: next))
+        if week != current { addArrangedSubview(button("今天", run: today)) }
     }
 
-    private func accessibilityLabel(for block: TimetablePlacement) -> String {
-        let occurrence = block.occurrence
-        let date = occurrence.date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).year().month().day().weekday(.wide))
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func button(_ title: String, symbol: String? = nil, run: @escaping () -> Void) -> UIButton {
+        let button = UIButton(type: .system)
+        if let symbol { button.setImage(UIImage(systemName: symbol), for: .normal) }
+        else { button.setTitle(title, for: .normal) }
+        button.accessibilityLabel = title
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        button.addAction(UIAction { _ in run() }, for: .primaryActionTriggered)
+        return button
+    }
+}
+
+private final class TimetableGridView: UIView {
+    private static let periodHeight: CGFloat = 52
+    private static let headingHeight: CGFloat = 42
+    private let clockLabels: [UILabel]
+    private let days: [(head: UILabel, bands: [UIView], blocks: [(TimetablePlacement, UIButton)])]
+
+    init(snapshot: ScheduleWeekSnapshot, open: @escaping (CourseOccurrence) -> Void) {
+        let calendar = Calendar.current
+        let names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        clockLabels = (0..<5).map { pair in
+            let start = Semester.hm(Semester.periodStarts[pair * 2])
+            let end = Semester.hm(Semester.periodEnds[pair * 2 + 1])
+            return Self.label("\(pair * 2 + 1)–\(pair * 2 + 2)节\n\(start)\n\(end)", size: 8)
+        }
+        days = snapshot.days.map { day in
+            let date = day.date
+            let today = calendar.isDateInToday(date)
+            let name = names[PlannerEvent.mondayBasedWeekday(date) - 1]
+            let head = Self.label("\(name)\n\(calendar.component(.month, from: date))/\(calendar.component(.day, from: date))", size: 10)
+            if today {
+                head.backgroundColor = AppTheme.tintColor.withAlphaComponent(0.14)
+                head.textColor = AppTheme.tintColor
+                head.layer.cornerRadius = 8
+                head.clipsToBounds = true
+            }
+            let bands = (0..<5).map { _ in
+                let view = UIView()
+                view.backgroundColor = today ? AppTheme.tintColor.withAlphaComponent(0.07) : .tertiarySystemFill
+                view.layer.cornerRadius = 7
+                return view
+            }
+            let blocks = day.placements.map { ($0, Self.block($0, open: open)) }
+            return (head, bands, blocks)
+        }
+        super.init(frame: .zero)
+        clockLabels.forEach(addSubview)
+        for day in days {
+            addSubview(day.head)
+            day.bands.forEach(addSubview)
+            day.blocks.forEach { addSubview($0.1) }
+        }
+        heightAnchor.constraint(equalToConstant: Self.headingHeight + 10 * Self.periodHeight + 12).isActive = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let left: CGFloat = 38
+        let width = max(1, (bounds.width - left - 14) / CGFloat(max(1, days.count)))
+        let top = Self.headingHeight + 6
+        let row = 2 * Self.periodHeight
+        for (pair, label) in clockLabels.enumerated() {
+            label.frame = CGRect(x: 2, y: top + CGFloat(pair) * row, width: left - 4, height: row)
+        }
+        for (column, day) in days.enumerated() {
+            let x = left + CGFloat(column) * width
+            day.head.frame = CGRect(x: x, y: 4, width: max(1, width - 3), height: Self.headingHeight - 4)
+            for (pair, band) in day.bands.enumerated() {
+                band.frame = CGRect(x: x, y: top + CGFloat(pair) * row, width: max(1, width - 3), height: row - 4)
+            }
+            for (placement, button) in day.blocks {
+                let lane = width / CGFloat(max(1, placement.laneCount))
+                button.frame = CGRect(x: x + CGFloat(placement.lane) * lane,
+                    y: top + CGFloat(placement.firstPeriod - 1) * Self.periodHeight,
+                    width: max(1, lane - 3), height: CGFloat(placement.periodCount) * Self.periodHeight - 4)
+            }
+        }
+    }
+
+    private static func label(_ text: String, size: CGFloat) -> UILabel {
+        let label = UILabel()
+        label.text = text
+        label.font = .systemFont(ofSize: size, weight: .medium)
+        label.textAlignment = .center
+        label.numberOfLines = 0
+        return label
+    }
+
+    private static func block(_ placement: TimetablePlacement, open: @escaping (CourseOccurrence) -> Void) -> UIButton {
+        let occurrence = placement.occurrence
+        let exam = occurrence.slot.kind == "exam"
+        let button = UIButton(type: .system)
+        button.backgroundColor = exam ? .systemRed : UIColor(AppTheme.courseColor(for: occurrence.slot.name))
+        button.layer.cornerRadius = 7
+        button.clipsToBounds = true
+        let name = label(occurrence.slot.name, size: 10)
+        name.font = .boldSystemFont(ofSize: 10)
+        name.numberOfLines = placement.periodCount > 2 ? 6 : 3
+        let room = label(occurrence.slot.room, size: 8)
+        room.numberOfLines = 2
+        var labels = [name, room]
+        if exam { labels.append(label("考试", size: 8)) }
+        else if placement.periodCount > 2 { labels.append(label("第 \(placement.firstPeriod)–\(placement.lastPeriod) 节", size: 8)) }
+        for label in labels { label.textColor = .white; label.textAlignment = .natural }
+        let stack = UIStackView(arrangedSubviews: labels)
+        stack.axis = .vertical
+        stack.spacing = 2
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: button.topAnchor, constant: 3),
+            stack.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 3),
+            stack.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -3)
+        ])
+        let day = occurrence.date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).year().month().day().weekday(.wide))
         let time: String
         if let interval = LiveActivitySchedule.interval(for: occurrence) {
-            let start = interval.start.formatted(date: .omitted, time: .shortened)
-            let end = interval.end.formatted(date: Calendar.current.isDate(interval.start, inSameDayAs: interval.end) ? .omitted : .abbreviated, time: .shortened)
-            time = "\(start) 至 \(end)"
-        } else { time = "\(Semester.hm(occurrence.slot.startMinutes)) 至 \(Semester.hm(occurrence.slot.endMinutes))" }
-        if occurrence.slot.kind == "exam" {
-            return "\(date)，考试：\(occurrence.slot.name)，\(time)，\(occurrence.slot.room)"
+            let endDate: Date.FormatStyle.DateStyle = Calendar.current.isDate(interval.start, inSameDayAs: interval.end) ? .omitted : .abbreviated
+            time = interval.start.formatted(date: .omitted, time: .shortened) + " 至 " +
+                interval.end.formatted(date: endDate, time: .shortened)
+        } else {
+            time = Semester.hm(occurrence.slot.startMinutes) + " 至 " + Semester.hm(occurrence.slot.endMinutes)
         }
-        return "\(date)，\(occurrence.slot.name)，\(time)，第 \(block.firstPeriod) 至 \(block.lastPeriod) 节，\(occurrence.slot.room)"
+        button.accessibilityLabel = "\(day)，\(exam ? "考试：" : "")\(occurrence.slot.name)，\(time)，\(occurrence.slot.room)"
+        button.accessibilityHint = "打开安排详情"
+        button.addAction(UIAction { _ in open(occurrence) }, for: .primaryActionTriggered)
+        return button
     }
 }
 
