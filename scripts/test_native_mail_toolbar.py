@@ -1,8 +1,8 @@
 """Linux source/layout contracts, NOT an Xcode build or actual iOS UI test.
 
 Run: python3 scripts/test_native_mail_toolbar.py
-The width arithmetic checks the declared flexible indicator layout only; SwiftUI
-rendering, Dynamic Type and iOS 17/26 glass navigation require simulator validation.
+The width arithmetic checks the declared indicator layout only; actual UIKit
+rendering, Dynamic Type and glass navigation require simulator validation.
 Uses only the Python standard library and never reads or copies private screenshots.
 """
 from pathlib import Path
@@ -18,10 +18,9 @@ class NativeMailToolbarTests(unittest.TestCase):
         services = ROOT / "NEU-Lumen/Features/Services"
         carousel = (services / "NativeServicesCarousel.swift").read_text(encoding="utf-8")
         mail = (services / "NativeMailView.swift").read_text(encoding="utf-8")
-        cls.host = carousel.split("struct NativeServiceHost: View {", 1)[1].split(
-            "private struct NativeServiceScrubber: View {", 1)[0]
-        cls.scrubber = carousel.split("private struct NativeServiceScrubber: View {", 1)[1].split(
-            "struct NativeServiceWebLink:", 1)[0]
+        cls.host = carousel.split("struct NativeServiceHost: View {", 1)[1].split("struct NativeServiceWebLink:", 1)[0]
+        cls.scrubber = (services / "NativeServiceScrubber.swift").read_text(encoding="utf-8")
+        cls.panel = (services / "NativeServiceSwitcherPanel.swift").read_text(encoding="utf-8")
         cls.mail = mail.split("struct NativeMailView: View {", 1)[1].split(
             "private enum MailWebReason:", 1)[0]
         cls.reader = mail.split("private struct NativeMailReadingView: View {", 1)[1].split(
@@ -65,28 +64,32 @@ class NativeMailToolbarTests(unittest.TestCase):
         self.assertIn("PortalWebViewScreen(url: link.url)", self.host)
         self.assertIn("NativeServiceSwitcherPanel(selected: selected)", self.host)
         self.assertIn("selected = service", self.host)
-        self.assertIn("openSwitcher()", self.scrubber)
+        self.assertIn("control.onOpen = openSwitcher", self.scrubber)
         self.assertEqual(self.host.count("showSwitcher = true"), 1)
 
     def test_drag_index_uses_measured_width_not_navigation_title_width(self):
-        self.assertIn("GeometryReader { geometry in", self.scrubber)
-        self.assertEqual(self.scrubber.count("width: geometry.size.width"), 2)
-        self.assertIn("service(at x: CGFloat, width: CGFloat)", self.scrubber)
-        self.assertIn("NativeServicePosition.index(at: Double(x), width: Double(width)", self.scrubber)
-        self.assertNotIn("144", self.scrubber)
-        self.assertIn(".frame(width: 120, height: 44", self.scrubber)
-        self.assertIn(".contentShape(Rectangle())", self.scrubber)
+        self.assertIn("NativeServiceScrubber: UIViewRepresentable", self.scrubber)
+        self.assertIn("NativeServiceScrubberControl: UIControl", self.scrubber)
+        self.assertIn("func index(at x: CGFloat)", self.scrubber)
+        self.assertIn("NativeServicePosition.index(at: Double(position), width: Double(bounds.width)", self.scrubber)
+        self.assertIn(".frame(width: 120, height: 44", self.host)
         self.assertIn("width > 0, count > 0", self.model)
 
     def test_preview_and_voiceover_switching_are_preserved(self):
-        for token in ["LongPressGesture(minimumDuration: 0.3)", "DragGesture(minimumDistance: 0)",
-                      "preview = nil", "onChange(of: dragging)", "sensoryFeedback(.selection",
-                      "visible.title", "accessibilityAdjustableAction",
-                      "case .increment:", "case .decrement:", 'accessibilityIdentifier("services.scrubber")']:
+        for token in ["UILongPressGestureRecognizer", "hold.minimumPressDuration = 0.3", "tap.require(toFail: hold)",
+                      "previewIndex = nil", "onPreview?(nil)", "selectionFeedback?.selectionChanged()",
+                      "accessibilityIncrement()", "accessibilityDecrement()", "accessibilityActivate()",
+                      'accessibilityIdentifier = "services.scrubber"']:
             self.assertIn(token, self.scrubber)
-        self.assertIn("services.count", self.scrubber)
-        self.assertIn("dragging && !reduceMotion", self.scrubber)
-        self.assertIn(".offset(y: -lift)", self.scrubber)
+        self.assertIn("previewIndex != nil && !reduceMotion", self.scrubber)
+        self.assertIn("CGAffineTransform(translationX: 0, y: -lift)", self.scrubber)
+
+    def test_picker_grid_uses_uikit_reuse_and_preserves_art_and_accessibility(self):
+        for token in ["UICollectionViewController", "dequeueReusableCell", "UIHostingConfiguration",
+                      "NativeServiceCardArt(service: service)", "didSelectItemAt indexPath", "accessibilityActivate()",
+                      "isAccessibilityCategory", "UIAccessibility.isReduceMotionEnabled"]:
+            self.assertIn(token, self.panel)
+        self.assertNotIn("LazyVGrid", self.panel)
 
     def test_telephone_keeps_one_browser_and_renders_without_nested_browser_tools(self):
         services = ROOT / "NEU-Lumen/Features/Services"
@@ -99,18 +102,16 @@ class NativeMailToolbarTests(unittest.TestCase):
         self.assertIn("cached.epoch == environment.session.requestEpoch, cached.revision == browser.documentRevision", document)
 
     def test_dynamic_title_falls_back_to_symbol_in_bounded_toolbar(self):
-        self.assertIn("ViewThatFits(in: .horizontal)", self.scrubber)
-        self.assertIn("Image(systemName: visible.symbol)", self.scrubber)
-        self.assertIn("height: 44", self.scrubber)
-        self.assertIn(".frame(maxWidth: .infinity)", self.scrubber)
-        self.assertNotIn("minimumScaleFactor", self.scrubber)
-        self.assertNotIn("lineLimit(1)", self.scrubber)
+        self.assertIn("title.adjustsFontForContentSizeCategory = true", self.scrubber)
+        self.assertIn("title.isHidden = size.width > bounds.width || size.height > height", self.scrubber)
+        self.assertIn("symbol.isHidden = !title.isHidden", self.scrubber)
+        self.assertIn("UIImage(systemName: current.symbol", self.scrubber)
         self.assertIn(".fixedSize(horizontal: false, vertical: true)", self.batch)
         self.assertIn("minHeight: 44", self.batch)
 
     def test_indicator_width_arithmetic_on_narrow_screens(self):
         # This is a layout arithmetic model, not executed Swift or pixel evidence.
-        gap = int(re.search(r"HStack\(spacing: (\d+)\)", self.scrubber).group(1))
+        gap = int(re.search(r"segmentGap: CGFloat = (\d+)", self.scrubber).group(1))
         for width in (240, 320, 375, 402, 430, 744):
             with self.subTest(width=width):
                 available = 120

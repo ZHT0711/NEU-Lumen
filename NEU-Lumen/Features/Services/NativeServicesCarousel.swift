@@ -148,86 +148,16 @@ struct NativeServiceHost: View {
 
     private var serviceTitle: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            NativeServiceScrubber(selected: $selected, preview: $preview) { showSwitcher = true }
-        }
-    }
-}
-
-private struct NativeServiceScrubber: View {
-    @Binding var selected: NativeCampusService
-    @Binding var preview: NativeCampusService?
-    let openSwitcher: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @GestureState private var dragging = false
-    @State private var opening = 0
-    private let services = NativeCampusService.allCases
-    private var visible: NativeCampusService { preview ?? selected }
-    var body: some View {
-        Button {
-            opening += 1
-            openSwitcher()
-        } label: {
-            GeometryReader { geometry in
-                VStack(alignment: .leading, spacing: 4) {
-                    ViewThatFits(in: .horizontal) {
-                        Text(visible.title).font(.headline).fixedSize()
-                        Image(systemName: visible.symbol).font(.headline)
-                    }
-                    let visibleIndex = services.firstIndex(of: visible) ?? 0
-                    HStack(spacing: 2) {
-                        ForEach(services.indices, id: \.self) { index in
-                            let distance = abs(index - visibleIndex)
-                            let lift = dragging && !reduceMotion ? CGFloat(max(0, 3 - distance)) : 0
-                            Capsule().fill(Color.blue.opacity(distance == 0 ? 1 : 0.18 + Double(lift) * 0.09))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: (distance == 0 ? 4 : 3) + lift * 1.5)
-                                .offset(y: -lift)
-                        }
-                    }
-                    .frame(height: 4)
-                    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.72), value: visibleIndex)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.17), value: dragging)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .highPriorityGesture(LongPressGesture(minimumDuration: 0.3).sequenced(before: DragGesture(minimumDistance: 0))
-                        .updating($dragging) { value, state, _ in
-                            if case .second(true, _) = value { state = true }
-                        }
-                        .onChanged { value in
-                            if case .second(true, let drag) = value {
-                                preview = drag.map { service(at: $0.location.x, width: geometry.size.width) } ?? selected
-                            }
-                        }
-                        .onEnded { value in
-                            if case .second(true, let drag?) = value {
-                                selected = service(at: drag.location.x, width: geometry.size.width)
-                            }
-                            preview = nil
-                        })
-            }
-        }.buttonStyle(.plain)
-        .frame(width: 120, height: 44, alignment: .leading)
-        .contentShape(Rectangle())
-        .onChange(of: dragging) { _, active in if !active { preview = nil } }
-        .sensoryFeedback(.selection, trigger: visible)
-        .sensoryFeedback(.impact(weight: .light, intensity: 0.55), trigger: opening)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("原生服务切换")
-        .accessibilityValue(visible.title + "，\((services.firstIndex(of: visible) ?? 0) + 1)/\(services.count)")
-        .accessibilityHint("点按打开服务面板；也可左右滑动页面，或长按指示条并左右拖动切换")
-        .accessibilityIdentifier("services.scrubber")
-        .accessibilityAdjustableAction { direction in
-            let index = services.firstIndex(of: selected) ?? 0
-            switch direction {
-            case .increment: selected = services[min(index + 1, services.count - 1)]
-            case .decrement: selected = services[max(index - 1, 0)]
-            @unknown default: break
+            let scrubber = NativeServiceScrubber(selected: $selected, preview: $preview) { showSwitcher = true }
+                .frame(width: 120, height: 44, alignment: .leading)
+            if #available(iOS 17.5, *) {
+                scrubber
+            } else {
+                scrubber
+                    .sensoryFeedback(.selection, trigger: preview ?? selected)
+                    .sensoryFeedback(.impact(weight: .light, intensity: 0.55), trigger: showSwitcher) { _, showing in showing }
             }
         }
-    }
-    private func service(at x: CGFloat, width: CGFloat) -> NativeCampusService {
-        services[NativeServicePosition.index(at: Double(x), width: Double(width), count: services.count)]
     }
 }
 

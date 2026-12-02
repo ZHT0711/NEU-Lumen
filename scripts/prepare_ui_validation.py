@@ -1322,23 +1322,68 @@ host_view.write_text(host_source.replace(host_hook, '''        .task {
                     return
                 }
                 selected = initial
-                showSwitcher = true
+                let scrubberDeadline = ContinuousClock.now.advanced(by: .seconds(3))
+                while !NativeServiceScrubberControl.activateMountedFixture(), ContinuousClock.now < scrubberDeadline, !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                if !showSwitcher {
+                    let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    try? "FAIL: UIKit service indicator did not open the panel".write(
+                        to: folder.appendingPathComponent("services-panel-state.txt"), atomically: true, encoding: .utf8)
+                }
             }
         }
 ''' + host_hook), encoding='utf-8')
-service_fixture('NEU-Lumen/Features/Services/NativeServiceSwitcherPanel.swift',
-                '.accessibilityIdentifier("services.switcher-panel")', r'''
-        .task {
-            if ProcessInfo.processInfo.arguments.contains("--screen=services-art") {
-                try? await Task.sleep(for: .milliseconds(250))
-                let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                let services = NativeCampusService.allCases
-                let passed = services.count == 12 && Set(services).count == 12 && services.contains(selected)
-                try? (passed ? "PASS: actual service sheet mounted with 12 service cards, per-service vector art and current selection " + selected.rawValue : "FAIL: service sheet catalog mismatch")
-                    .write(to: folder.appendingPathComponent("services-panel-state.txt"), atomically: true, encoding: .utf8)
-            }
+service_fixture('NEU-Lumen/Features/Services/NativeServiceScrubber.swift', 'import UIKit', '', r'''
+
+extension NativeServiceScrubberControl {
+    static func activateMountedFixture() -> Bool {
+        func find(in view: UIView) -> NativeServiceScrubberControl? {
+            if let control = view as? NativeServiceScrubberControl, control.bounds.width > 0 { return control }
+            return view.subviews.lazy.compactMap { find(in: $0) }.first
         }
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            if let window = scene.keyWindow, let control = find(in: window) { return control.accessibilityActivate() }
+        }
+        return false
+    }
+
+    static func fixtureChecks() -> Bool {
+        let control = NativeServiceScrubberControl()
+        control.frame = CGRect(x: 0, y: 0, width: 120, height: 44)
+        control.semanticContentAttribute = .forceLeftToRight
+        guard control.index(at: -4) == 0, control.index(at: 60) == 6, control.index(at: 124) == 11 else { return false }
+        control.semanticContentAttribute = .forceRightToLeft
+        guard control.index(at: 0) == 11, control.index(at: 120) == 0 else { return false }
+        var changes: [NativeCampusService] = []
+        control.onSelect = { changes.append($0) }
+        control.accessibilityDecrement()
+        control.accessibilityIncrement()
+        control.accessibilityDecrement()
+        return changes == [.payment, .academic] && control.accessibilityValue?.contains("1/12") == true
+    }
+}
 ''')
+panel_view = destination / 'NEU-Lumen/Features/Services/NativeServiceSwitcherPanel.swift'
+panel_source = panel_view.read_text(encoding='utf-8')
+panel_hook = '    private static func makeLayout() -> UICollectionViewLayout {'
+if panel_source.count(panel_hook) != 1: raise RuntimeError('UIKit service panel fixture hook changed')
+panel_view.write_text(panel_source.replace(panel_hook, r'''
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if ProcessInfo.processInfo.arguments.contains("--screen=services-art") {
+            collectionView.layoutIfNeeded()
+            let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            let cells = collectionView.visibleCells
+            let passed = collectionView.numberOfItems(inSection: 0) == 12 && !cells.isEmpty
+                && cells.allSatisfy { $0.contentConfiguration != nil && $0.accessibilityLabel != nil }
+                && NativeServiceScrubberControl.fixtureChecks()
+            try? (passed ? "PASS: UIKit service indicator opened 12-item collection; index, VoiceOver and visible cells checked"
+                         : "FAIL: UIKit service switcher layout or indicator behavior mismatch")
+                .write(to: folder.appendingPathComponent("services-panel-state.txt"), atomically: true, encoding: .utf8)
+        }
+    }
+''' + panel_hook), encoding='utf-8')
 service_fixture('NEU-Lumen/Core/Models/NativeCampusService.swift',
                 'func owns(host: String) -> Bool {', r'''
         if host == "127.0.0.1", self == .telephone { return true }
