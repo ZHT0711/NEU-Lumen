@@ -11,6 +11,16 @@ precondition(AcademicServiceParser.schoolURL("javascript:alert(1)") == nil)
 let examData: [String: Any] = ["code": 0, "datas": [["taskId": "synthetic-exam", "courseDesc": "合成高等数学", "examDate": "2026-12-01", "startTime": "14:00", "examTimeDescription": "14:00–16:00", "examPlace": "A101", "examSeatNo": 12]]]
 let exams = try AcademicServiceParser.exams(examData, term: "synthetic")
 precondition(exams.count == 1 && exams[0].seat == "12" && exams[0].start != nil)
+precondition(exams[0].end == AcademicServiceParser.examDate(day: "2026-12-01", time: "16:00"))
+let incompleteExam = try AcademicServiceParser.exams(["code": 0, "datas": [
+    ["courseDesc": "缺少结束时间", "examDate": "2026-12-01", "startTime": "14:00"],
+    ["courseDesc": "时间范围", "examDate": "2026-12-01", "examTimeDescription": "09:00至11:00"],
+    ["courseDesc": "无效结束", "examDate": "2026-12-01", "startTime": "14:00", "endTime": "13:00"]
+]], term: "synthetic")
+precondition(incompleteExam[0].start != nil && incompleteExam[0].end == nil)
+precondition(incompleteExam[1].start == AcademicServiceParser.examDate(day: "2026-12-01", time: "09:00"))
+precondition(incompleteExam[1].end == AcademicServiceParser.examDate(day: "2026-12-01", time: "11:00"))
+precondition(incompleteExam[2].end == nil)
 precondition(AcademicServiceParser.examDate(day: "2026-12-01", time: "24:00") == nil)
 precondition(AcademicServiceParser.examDate(day: "2026-02-30", time: "14:00") == nil)
 print("Academic directory/exams: full role tree, original ports/fragments, safe protocols, seat fields and strict school clocks passed")

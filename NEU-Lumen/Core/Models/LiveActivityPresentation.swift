@@ -106,6 +106,7 @@ struct LiveActivityContentState: Codable, Hashable {
     var detailItems: [LiveActivityDetail]? = nil
     /// upcoming / ongoing / finished / empty. Never inferred from wall-clock text.
     var phase: String? = nil
+    var scheduleTime: String? = nil
 
     var countdownDate: Date? {
         if countdownTarget == "start" { return startDate }
@@ -132,6 +133,7 @@ struct LiveActivityContentState: Codable, Hashable {
         copy.symbolName = LiveActivityText.optional(symbolName, bytes: 96)
         copy.destinationPath = LiveActivityText.optional(destinationPath, bytes: 32)
         copy.phase = ["upcoming", "ongoing", "finished", "empty"].contains(phase ?? "") ? phase : nil
+        copy.scheduleTime = LiveActivityText.optional(scheduleTime, bytes: 96)
         var seen = Set<LiveActivityDetail>()
         let details = (detailItems ?? []).prefix(Self.maximumDetails).compactMap { row -> LiveActivityDetail? in
             guard let label = LiveActivityText.optional(row.label, bytes: 48),
@@ -221,7 +223,6 @@ struct LiveActivityContentState: Codable, Hashable {
     }
 
     static let accountFreshness: TimeInterval = 30 * 60
-    static let scheduleFreshness: TimeInterval = 24 * 3600
     static let gradesFreshness: TimeInterval = 24 * 3600
 
     /// The displayed claim expires at the earlier of the next event boundary and
@@ -248,6 +249,7 @@ struct LiveActivityContentState: Codable, Hashable {
     func displayTitle(isStale: Bool) -> String {
         guard isStale else { return title }
         if isScheduledCountdown { return kind == "scheduledExam" ? "已到考试时间" : "已到上课时间" }
+        if scheduleTime != nil { return title }
         switch kind {
         case "nextCourse": return "课程与日程"
         case "planner": return "个人日程"
@@ -264,8 +266,10 @@ struct LiveActivityContentState: Codable, Hashable {
         isStale ? nil : LiveActivityText.optional(secondaryValue, bytes: 256)
     }
     func displaySubtitle(isStale: Bool) -> String? {
-        isStale ? nil : LiveActivityText.optional(subtitle, bytes: 640)
+        isStale ? scheduleTime : LiveActivityText.optional(subtitle, bytes: 640)
     }
+
+    var stalePrompt: String { scheduleTime == nil ? "打开应用更新" : "查看课表" }
     func visibleDetails(isStale: Bool) -> [LiveActivityDetail] {
         isStale ? [] : (detailItems ?? [])
     }

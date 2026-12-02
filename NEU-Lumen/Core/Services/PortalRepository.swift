@@ -49,6 +49,8 @@ final class PortalRepository {
     private var weekCache: [Date: [CourseOccurrence]] = [:]
     private var weekContentRevisions: [Date: Int] = [:]
     @ObservationIgnored private let scheduleSnapshots = ScheduleWeekCache()
+    @ObservationIgnored private var savedTimetable = CampusScheduleCacheStore.Snapshot()
+    private(set) var scheduleCacheWarning: String?
     private var weekUpdatedAt: [Date: Date] = [:]
     private(set) var weekStates: [Date: LoadState] = [:]
     private var weekTasks: [Date: Task<Void, Never>] = [:]
@@ -82,10 +84,12 @@ final class PortalRepository {
     private(set) var academicServicesError: String?
     private var academicServicesRequest = UUID()
     private var academicExamCache: [String: [AcademicExam]] = [:]
+    private var academicExamRevision = 0
     private var academicExamStates: [String: LoadState] = [:]
     private var academicExamDates: [String: Date] = [:]
     private var academicExamErrors: [String: String] = [:]
     private var academicExamRequests: [String: UUID] = [:]
+    private var academicExamTasks: [String: Task<Void, Never>] = [:]
 
     private(set) var cgReport: CGAssignmentReport?
     private(set) var cgState: LoadState = .idle
@@ -328,6 +332,11 @@ final class PortalRepository {
         todosUpdatedAt = nil; newsUpdatedAt = nil
         academicServices = []; academicServicesState = .idle; academicServicesError = nil; academicServicesRequest = UUID()
         academicExamCache = [:]; academicExamStates = [:]; academicExamDates = [:]; academicExamErrors = [:]; academicExamRequests = [:]
+        for task in academicExamTasks.values { task.cancel() }
+        academicExamTasks.removeAll()
+        academicExamRevision = 0
+        savedTimetable = .init()
+        scheduleCacheWarning = nil
         hotSearch = []
         weekCache.removeAll()
         weekContentRevisions.removeAll()
@@ -395,6 +404,20 @@ final class PortalRepository {
         SemesterSettings.shared.activate(account: sid)
         loadedForSID = sid
         loadedForEpoch = epoch
+        if !sid.isEmpty, let saved = CampusScheduleCacheStore(account: sid).load() {
+            savedTimetable = saved
+            for (day, week) in saved.weeks {
+                guard let date = PortalDate.day(day) else { continue }
+                weekCache[date] = week.occurrences
+                weekUpdatedAt[date] = week.updatedAt
+                weekStates[date] = .loaded
+            }
+            for (term, exams) in saved.exams {
+                academicExamCache[term] = exams.entries
+                academicExamDates[term] = exams.updatedAt
+                academicExamStates[term] = .loaded
+            }
+        }
         if !sid.isEmpty, let cached = AssignmentCacheStore(account: sid).load() {
             cgReport = cached.cg
             cgUpdatedAt = cached.cgUpdatedAt
@@ -730,6 +753,7 @@ final class PortalRepository {
                 }
                 self.weekUpdatedAt[weekStart] = Date()
                 self.weekStates[weekStart] = .loaded
+                self.saveTimetableWeek(weekStart, occurrences: list)
                 self.enqueueWidgetSnapshotPublication()
             } catch {
                 guard self.isCurrent(context), self.weekRequests[weekStart] == request else { return }
@@ -753,14 +777,41 @@ final class PortalRepository {
     func loadDisplayWeek(starting sunday: Date, force: Bool = false) async {
         let first = Calendar.current.date(byAdding: .day, value: 1, to: sunday)!
         let end = Calendar.current.date(byAdding: .day, value: 8, to: sunday)!
-        guard await loadSchedule(from: first, to: end, force: force) else { return }
+        guard await loadSchedule(from: first, to: end, force: force, refreshSince: Date().addingTimeInterval(-1800)) else { return }
         weekState = displayWeekState(starting: sunday)
+    }
+
+    func loadTimetable(starting sunday: Date, force: Bool = false) async {
+        async let exams: Void = loadScheduleExams(force: force)
+        await loadDisplayWeek(starting: sunday, force: force)
+        await exams
     }
 
     func loadTodaySchedule(now: Date = Date(), force: Bool = false) async {
         let range = activityRange(now: now, dayOnly: true)
         let first = Calendar.current.date(byAdding: .day, value: -1, to: range.first)!
-        _ = await loadSchedule(from: first, to: range.end, force: force)
+        async let exams: Void = loadScheduleExams(force: force)
+        _ = await loadSchedule(from: first, to: range.end, force: force, refreshSince: now.addingTimeInterval(-1800))
+        await exams
+    }
+
+    private func saveTimetableWeek(_ week: Date, occurrences: [CourseOccurrence]) {
+        guard let date = weekUpdatedAt[week] else { return }
+        savedTimetable.weeks[PortalDate.isoDay(week)] = .init(updatedAt: date, occurrences: occurrences)
+        let oldest = savedTimetable.weeks.sorted { $0.value.updatedAt < $1.value.updatedAt }
+            .prefix(max(0, savedTimetable.weeks.count - 32))
+        for entry in oldest { savedTimetable.weeks.removeValue(forKey: entry.key) }
+        persistTimetable()
+    }
+
+    private func persistTimetable() {
+        guard let context = requestContext else { return }
+        do {
+            try CampusScheduleCacheStore(account: context.account).save(savedTimetable)
+            scheduleCacheWarning = nil
+        } catch {
+            scheduleCacheWarning = "本次课表未能保存到本机，离线时会显示上次保存的安排。"
+        }
     }
 
     private func loadSchedule(from first: Date, to end: Date, force: Bool, refreshSince: Date? = nil) async -> Bool {
@@ -813,13 +864,16 @@ final class PortalRepository {
 
     func displayWeekSnapshot(starting sunday: Date) -> ScheduleWeekSnapshot {
         let calendar = Calendar.current
+        guard hasCurrentLiveActivityAccount else {
+            return ScheduleWeekSnapshot(sunday: sunday, occurrences: [], calendar: calendar)
+        }
         let first = calendar.date(byAdding: .day, value: 1, to: sunday)!
         let end = calendar.date(byAdding: .day, value: 8, to: sunday)!
         let revisions = requiredPortalWeeks(from: first, to: end).sorted().map {
             ScheduleWeekCache.WeekRevision(sunday: $0, revision: weekContentRevisions[$0] ?? 0)
         }
         let key = ScheduleWeekCache.Key(sunday: sunday, courses: revisions,
-            holidays: holidays.revision, planner: planner.revision,
+            holidays: holidays.revision, planner: planner.revision, exams: academicExamRevision,
             calendar: String(describing: calendar.identifier), timeZone: calendar.timeZone.identifier)
         return scheduleSnapshots.value(for: key) { buildDisplayWeek(starting: sunday) }
     }
@@ -828,7 +882,7 @@ final class PortalRepository {
         let cal = Calendar.current
         let first = cal.date(byAdding: .day, value: 1, to: sunday)!
         let end = cal.date(byAdding: .day, value: 8, to: sunday)!
-        let portal = effectivePortalOccurrences(from: first, to: end)
+        let portal = timetableOccurrences(from: first, to: end)
         let custom = localOccurrences(from: first, to: end)
         let occurrences = (portal + custom).filter { $0.date >= first && $0.date < end }.mergeConsecutive()
         return ScheduleWeekSnapshot(sunday: sunday, occurrences: occurrences, calendar: cal)
@@ -850,6 +904,49 @@ final class PortalRepository {
         let relevant = requiredPortalWeeks(from: first, to: end).flatMap { weekCache[$0] ?? [] }
         return holidays.apply(HolidayRules.project(relevant, from: first, to: end,
             replacements: holidays.replacementDates))
+    }
+
+    private func timetableOccurrences(from first: Date, to end: Date) -> [CourseOccurrence] {
+        let portal = effectivePortalOccurrences(from: first, to: end)
+        let exams = academicExamCache.values.flatMap { $0 }.compactMap { exam -> CourseOccurrence? in
+            guard let date = PortalDate.day(String(exam.dateText.prefix(10))), date >= first, date < end,
+                  let start = exam.start, let end = exam.end else { return nil }
+            let calendar = CampusReminderPolicy.calendar
+            let startMinute = calendar.component(.hour, from: start) * 60 + calendar.component(.minute, from: start)
+            let endMinute = calendar.component(.hour, from: end) * 60 + calendar.component(.minute, from: end)
+            guard endMinute > startMinute else { return nil }
+            let slot = CourseSlot(weekday: PlannerEvent.mondayBasedWeekday(date), startMinutes: startMinute,
+                endMinutes: endMinute, name: exam.title, room: exam.place, teacher: exam.teachers,
+                kind: "exam", examID: exam.id)
+            return CourseOccurrence(date: date, slot: slot)
+        }
+        func examKey(_ item: CourseOccurrence) -> String {
+            let name = item.slot.name.replacingOccurrences(of: "考试", with: "")
+                .unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.punctuationCharacters.contains($0) }
+                .map(String.init).joined()
+            return "\(PortalDate.isoDay(item.date))|\(item.slot.startMinutes)|\(name)"
+        }
+        let official = Set(exams.map(examKey))
+        return portal.filter { $0.slot.kind != "exam" || !official.contains(examKey($0)) } + exams
+    }
+
+    func scheduleExam(for occurrence: CourseOccurrence) -> (exam: AcademicExam, term: String)? {
+        guard hasCurrentLiveActivityAccount, let id = occurrence.slot.examID else { return nil }
+        for (term, exams) in academicExamCache {
+            if let exam = exams.first(where: { $0.id == id }) { return (exam, term) }
+        }
+        return nil
+    }
+
+    func untimedScheduleExams(starting sunday: Date) -> [AcademicExam] {
+        guard hasCurrentLiveActivityAccount else { return [] }
+        let calendar = Calendar.current
+        let first = calendar.date(byAdding: .day, value: 1, to: sunday)!
+        let end = calendar.date(byAdding: .day, value: 8, to: sunday)!
+        return academicExamCache.values.flatMap { $0 }.filter {
+            guard $0.start == nil || $0.end == nil, let date = PortalDate.day(String($0.dateText.prefix(10))) else { return false }
+            return (first..<end).contains(date)
+        }.sorted { ($0.dateText, $0.id) < ($1.dateText, $1.id) }
     }
 
     /// 不再只看今天：从当前时刻选未来七个自然日内最早未结束的事项。
@@ -898,7 +995,7 @@ final class PortalRepository {
     private func activitySchedule(now: Date, dayOnly: Bool = false, localOnly: Bool = false) -> LiveActivitySchedule {
         let range = activityRange(now: now, dayOnly: dayOnly)
         let source = activityScheduleSourceRange(now: now, dayOnly: dayOnly)
-        let portal = localOnly ? [] : effectivePortalOccurrences(from: source.first, to: source.end)
+        let portal = localOnly ? [] : timetableOccurrences(from: source.first, to: source.end)
         return LiveActivitySchedule.snapshot(portal + localOccurrences(from: source.first, to: source.end),
             from: range.first, to: range.end, at: now,
             portalLoaded: localOnly || portalRangeIsLoaded(from: source.first, to: source.end))
@@ -1079,7 +1176,9 @@ final class PortalRepository {
         case .nextCourse, .dayOverview:
             let range = activityScheduleSourceRange(now: now, dayOnly: store.kind == .dayOverview)
             let refreshSince = now.addingTimeInterval(-LiveActivityContentState.accountFreshness)
+            async let exams: Void = loadScheduleExams(force: force)
             _ = await loadSchedule(from: range.first, to: range.end, force: force, refreshSince: refreshSince)
+            await exams
         case .cardBalance:
             if force || !DataFreshness.isFresh(cardUpdatedAt, for: LiveActivityContentState.accountFreshness / 2, now: now) {
                 await loadCardBalance(force: force)
@@ -1793,9 +1892,6 @@ final class PortalRepository {
         }
         if !keys.isDisjoint(with: ["course", "room", "start", "end"]) {
             let schedule = activitySchedule(now: now)
-            if let timestamp = activityScheduleReadAt(now: now) {
-                expirations.append(timestamp.addingTimeInterval(LiveActivityContentState.scheduleFreshness))
-            }
             if let next = schedule.next {
                 values["course"] = next.occurrence.slot.name
                 values["room"] = next.occurrence.slot.room
@@ -1843,7 +1939,7 @@ final class PortalRepository {
                      symbol: String? = nil, secondary: String? = nil, progress: Double? = nil,
                      countdown: String? = nil, destination: String = "settings",
                      details: [LiveActivityDetail] = [], phase: String? = nil,
-                     staleAfter: Date? = nil) -> NEULumenActivityAttributes.ContentState {
+                     staleAfter: Date? = nil, scheduleTime: String? = nil) -> NEULumenActivityAttributes.ContentState {
             NEULumenActivityAttributes.ContentState(title: String(title.prefix(80)), subtitle: String(subtitle.prefix(160)),
                   value: String(value.prefix(32)), kind: store.kind.rawValue, updatedAt: updatedAt,
                   startDate: start, endDate: end, accent: LiveActivityDataPolicy.accent(store.accent),
@@ -1853,8 +1949,8 @@ final class PortalRepository {
                   countdownTitle: countdown,
                   destinationPath: LiveActivityDataPolicy.destinations.contains(destination) ? destination : "settings",
                   staleAfter: staleAfter,
-                  countdownTarget: countdown == "距上课" || countdown == "距开始" ? "start" : end != nil ? "end" : nil,
-                  detailItems: details.isEmpty ? nil : details, phase: phase).boundedText()
+                  countdownTarget: ["距上课", "距开始", "距考试"].contains(countdown ?? "") ? "start" : end != nil ? "end" : nil,
+                  detailItems: details.isEmpty ? nil : details, phase: phase, scheduleTime: scheduleTime).boundedText()
         }
         func detail(_ label: String, _ value: String?, temporal: Bool = false) -> LiveActivityDetail? {
             LiveActivityText.detail(label, value, timeSensitive: temporal)
@@ -1870,7 +1966,6 @@ final class PortalRepository {
             let schedule = activitySchedule(now: now, localOnly: local)
             guard schedule.isReady else { return nil }
             let readAt = local ? nil : activityScheduleReadAt(now: now)
-            let expiration = readAt?.addingTimeInterval(LiveActivityContentState.scheduleFreshness)
             guard let next = schedule.next else {
                 let empty = schedule.availability == .empty
                 return content(local ? (empty ? "近期暂无个人日程" : "范围内日程已结束") :
@@ -1878,12 +1973,16 @@ final class PortalRepository {
                     subtitle: local ? "未来七天的本机日程已读取" : "未来七个自然日的课表与日程已读取",
                     value: empty ? "无事项" : "已结束", updatedAt: readAt ?? .distantPast, destination: "course",
                     details: [detail("范围", "未来七个自然日"), detail("已加载", "\(schedule.items.count) 项")].compactMap { $0 },
-                    phase: empty ? "empty" : "finished", staleAfter: min(dayEnd, expiration ?? dayEnd))
+                    phase: empty ? "empty" : "finished", staleAfter: dayEnd)
             }
             let ongoing = next.isOngoing(at: now)
             let personal = next.occurrence.slot.kind == "custom"
-            let label = local || personal ? (ongoing ? "距结束" : "距开始") : (ongoing ? "距下课" : "距上课")
+            let exam = next.occurrence.slot.kind == "exam"
+            let label = exam ? (ongoing ? "距交卷" : "距考试")
+                : local || personal ? (ongoing ? "距结束" : "距开始") : (ongoing ? "距下课" : "距上课")
             let date = LiveActivityDataPolicy.dateText(next.start, format: "MM-dd HH:mm")
+            let endFormat = Calendar.current.isDate(next.start, inSameDayAs: next.end) ? "HH:mm" : "MM-dd HH:mm"
+            let scheduleTime = "课表记录 \(date)–" + LiveActivityDataPolicy.dateText(next.end, format: endFormat)
             let room = next.occurrence.slot.room.isEmpty ? "地点未读取" : next.occurrence.slot.room
             let partial = !schedule.portalLoaded ? " · 课表未完整读取" : ""
             let note = planner.events.first { $0.id == next.occurrence.slot.eventID }?.note
@@ -1891,9 +1990,9 @@ final class PortalRepository {
             if !local && !schedule.portalLoaded, let row = detail("来源", "课表尚未完整读取") { details.insert(row, at: 0) }
             return content(next.occurrence.slot.name, subtitle: "\(room) · \(date)\(partial)",
                 value: "", updatedAt: readAt ?? .distantPast,
-                start: next.start, end: next.end, secondary: ongoing ? "进行中" : "即将开始",
+                start: next.start, end: next.end, symbol: exam ? "pencil" : nil, secondary: ongoing ? "进行中" : "即将开始",
                 progress: next.progress(at: now), countdown: label, destination: "course",
-                details: details, phase: ongoing ? "ongoing" : "upcoming", staleAfter: expiration)
+                details: details, phase: ongoing ? "ongoing" : "upcoming", scheduleTime: scheduleTime)
         case .cardBalance:
             guard let balance = LiveActivityDataPolicy.money(cardBalance?.balance), let updatedAt = cardUpdatedAt else { return nil }
             return content("校园卡余额", subtitle: cardWarning == nil ? "最近同步的真实可用余额" : "本次同步失败，保留上次真实余额",
@@ -1982,8 +2081,10 @@ final class PortalRepository {
             let summary = next.map { ($0.isOngoing(at: now) ? "正在进行：" : "下一项：") + $0.occurrence.slot.name }
                 ?? (schedule.items.isEmpty ? "今天暂无已加载事项" : "今天已加载的事项已全部结束")
             let count = schedule.items.count
-            let courseCount = schedule.items.filter { $0.occurrence.slot.kind != "custom" }.count
-            var dayDetails = [detail("已读课程", "\(courseCount) 门"), detail("已读日程", "\(count - courseCount) 项"),
+            let courseCount = schedule.items.filter { $0.occurrence.slot.kind == "course" }.count
+            let examCount = schedule.items.filter { $0.occurrence.slot.kind == "exam" }.count
+            var dayDetails = [detail("已读课程", "\(courseCount) 门"), detail("已读考试", "\(examCount) 场"),
+                              detail("已读日程", "\(count - courseCount - examCount) 项"),
                               detail("待完成", "\(schedule.remainingCount) 项", temporal: true),
                               detail("已结束", "\(schedule.finishedCount) 项", temporal: true)].compactMap { $0 }
             if let next {
@@ -1996,8 +2097,7 @@ final class PortalRepository {
                 value: "剩余 \(schedule.remainingCount)", updatedAt: readAt ?? .distantPast,
                 secondary: "已结束 \(schedule.finishedCount) / 已加载 \(count)",
                 progress: count > 0 ? Double(schedule.finishedCount) / Double(count) : nil, destination: "course",
-                details: dayDetails, phase: schedule.availability.rawValue,
-                staleAfter: min(dayEnd, boundary, readAt?.addingTimeInterval(LiveActivityContentState.scheduleFreshness) ?? dayEnd))
+                details: dayDetails, phase: schedule.availability.rawValue, staleAfter: min(dayEnd, boundary))
         case .academicOverview:
             guard gradesCache != nil else { return nil }
             let academic = LiveActivityAcademic(semesters: grades)
@@ -2049,23 +2149,66 @@ extension PortalRepository {
     func academicExamsDate(term: String) -> Date? { academicExamDates[term] }
     var latestAcademicExamUpdate: Date? { academicExamDates.values.max() }
     func academicExamsError(term: String) -> String? { academicExamErrors[term] }
+    private var timetableExamTerm: AcademicTerm? { academicTerms.first(where: \.current) ?? academicTerms.first }
+
+    var timetableExamStatus: String? {
+        guard let term = timetableExamTerm else {
+            if case .failed = academicState(for: .terms) { return "暂未同步教务考试，课表保留已读取的安排。" }
+            return nil
+        }
+        if academicExamsError(term: term.code) != nil {
+            return academicExamsDate(term: term.code) == nil ? "暂未同步教务考试，可刷新课表重试。" : "考试同步失败，显示上次读取的安排。"
+        }
+        return nil
+    }
+
+    private func loadScheduleExams(force: Bool) async {
+        let epoch = session.requestEpoch
+        await loadAcademicQuery(.terms)
+        guard !Task.isCancelled, session.requestEpoch == epoch, let term = timetableExamTerm else { return }
+        await loadAcademicExams(term: term.code, force: force)
+    }
+
     func loadAcademicExams(term: String, force: Bool = false) async {
         await ensureLoadedForCurrentUser()
         guard let context = requestContext, let account = session.user?.sid, !account.isEmpty, !term.isEmpty, !Task.isCancelled else { return }
-        if !force, academicExamStates[term] == .loading || DataFreshness.isFresh(academicExamDates[term], for: 300) { return }
+        if let task = academicExamTasks[term] { await task.value; return }
+        if !force, DataFreshness.isFresh(academicExamDates[term], for: 300) { return }
         let token = UUID(); academicExamRequests[term] = token; academicExamStates[term] = .loading; academicExamErrors[term] = nil
+        let task = Task { @MainActor in
+            await self.readAcademicExams(term: term, context: context, token: token)
+        }
+        academicExamTasks[term] = task
+        await task.value
+    }
+
+    private func readAcademicExams(term: String, context: RepositoryRequestContext, token: UUID) async {
+        defer {
+            if isCurrent(context), academicExamRequests[term] == token { academicExamTasks[term] = nil }
+        }
         do {
-            let result = try await withRecovery { try await self.session.client.fetchAcademicExams(termCode: term, expectedAccount: account) }
+            let result = try await withRecovery {
+                try await self.session.client.fetchAcademicExams(termCode: term, expectedAccount: context.account)
+            }
             guard isCurrent(context), academicExamRequests[term] == token, !Task.isCancelled else { return }
-            academicExamCache[term] = result; academicExamStates[term] = .loaded; academicExamDates[term] = Date()
+            let updated = Date()
+            if academicExamCache[term] != result { academicExamRevision &+= 1 }
+            academicExamCache[term] = result; academicExamStates[term] = .loaded; academicExamDates[term] = updated
+            savedTimetable.exams[term] = .init(updatedAt: updated, entries: result)
+            for entry in savedTimetable.exams.sorted(by: { $0.value.updatedAt < $1.value.updatedAt })
+                .prefix(max(0, savedTimetable.exams.count - 8)) {
+                savedTimetable.exams.removeValue(forKey: entry.key)
+            }
+            persistTimetable()
             if #available(iOS 26.0, *) {
                 AcademicExamAlarmStore.shared.reconcile(exams: result, term: term, owner: CampusReminderStore.key(context.account))
             }
         } catch {
             guard isCurrent(context), academicExamRequests[term] == token else { return }
             if NetworkError.isCancellation(error) { academicExamStates[term] = academicExamCache[term] == nil ? .idle : .loaded; return }
-            academicExamErrors[term] = NetworkError.from(error).message
-            academicExamStates[term] = academicExamCache[term] == nil ? .failed(academicExamErrors[term]!) : .loaded
+            let message = NetworkError.from(error).message
+            academicExamErrors[term] = message
+            academicExamStates[term] = academicExamCache[term] == nil ? .failed(message) : .loaded
         }
     }
 

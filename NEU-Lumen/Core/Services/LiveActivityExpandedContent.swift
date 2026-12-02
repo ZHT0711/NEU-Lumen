@@ -59,7 +59,7 @@ struct LiveActivityExpandedContent: View {
             if footer && hasFooterContent {
                 HStack(spacing: 6) {
                     if isStale {
-                        Label("打开应用更新", systemImage: "arrow.clockwise")
+                        Label(state.stalePrompt, systemImage: "arrow.clockwise")
                             .foregroundStyle(.secondary)
                     } else if state.updatedAt != .distantPast {
                         Text("更新")

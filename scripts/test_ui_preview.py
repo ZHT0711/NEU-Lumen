@@ -166,7 +166,7 @@ class UIPreviewTests(unittest.TestCase):
         self.assertNotIn('seedScreenshotSession', (root / session).read_text())
         self.assertNotIn('hasPrefix("--screen=")', (root / repository).read_text())
         generated = (destination / repository).read_text()
-        self.assertEqual(generated.count('hasPrefix("--screen=")'), 6)
+        self.assertEqual(generated.count('hasPrefix("--screen=")'), 7)
         self.assertIn('loadedForEpoch = session.requestEpoch', generated)
         self.assertIn('for key in weekCache.keys {', generated)
         self.assertIn('weekStates[key] = .loaded', generated)

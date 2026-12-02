@@ -276,7 +276,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 8) {
             let (timeline, status) = repo.todaySchedule()
             HStack {
-                sectionHeader("今日课程", icon: "clock")
+                sectionHeader("今日课表", icon: "clock")
                 Spacer()
                 Button("查看课表") { selection = .schedule }
                     .font(.caption.weight(.medium))
@@ -294,7 +294,7 @@ struct HomeView: View {
                         HStack {
                             Image(systemName: "cup.and.saucer.fill")
                                 .foregroundStyle(.secondary)
-                            Text("今天没有课，好好休息")
+                            Text("今天暂无已读取的课表安排")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -536,7 +536,7 @@ struct TimelineRow: View {
             .frame(width: 46)
 
             RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(AppTheme.courseColor(for: occurrence.slot.name))
+                .fill(occurrence.slot.kind == "exam" ? .red : AppTheme.courseColor(for: occurrence.slot.name))
                 .frame(width: 4, height: 36)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -544,6 +544,9 @@ struct TimelineRow: View {
                     Text(occurrence.slot.name)
                         .font(.subheadline.bold())
                         .lineLimit(1)
+                    if occurrence.slot.kind == "exam" {
+                        Text("考试").font(.caption2).foregroundStyle(.red)
+                    }
                     if occurrence.isOngoing {
                         Text("进行中")
                             .font(.system(size: 9, weight: .bold))

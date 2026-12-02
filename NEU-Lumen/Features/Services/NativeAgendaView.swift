@@ -26,6 +26,10 @@ struct NativeAgendaView: View {
             .filter { Calendar.current.isDate($0.date, inSameDayAs: day) && (source == "全部" || (source == "课程" ? $0.slot.eventID == nil : $0.slot.eventID != nil)) }
             .sorted { $0.slot.startMinutes < $1.slot.startMinutes }
     }
+    private var untimedExams: [AcademicExam] {
+        guard source != "日程" else { return [] }
+        return repo.untimedScheduleExams(starting: sunday).filter { String($0.dateText.prefix(10)) == PortalDate.isoDay(day) }
+    }
     private var systemItems: [SystemAgendaItem] {
         repo.systemCalendar.agenda.filter { Calendar.current.isDate($0.date, inSameDayAs: day) }
     }
@@ -52,7 +56,7 @@ struct NativeAgendaView: View {
                     Button("日历与提醒", systemImage: "calendar") { managing = true }
                 }.buttonStyle(.borderless).frame(minHeight: 44)
             } footer: { Text("课程采用课表中的节假日与调课规则。本机日程与课表共用；系统日历需授权并选择来源。") }
-            Section("课程与本机日程") {
+            Section("课程、考试与本机日程") {
                 if case .loading = repo.displayWeekState(starting: sunday) {
                     ProgressView("正在读取课表…")
                 }
@@ -60,8 +64,11 @@ struct NativeAgendaView: View {
                     Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
                     Button("重新读取课表") { Task { await refresh(force: true) } }
                 }
-                if occurrences.isEmpty {
-                    Text("当天暂无已读取的课程或本机日程").font(.subheadline).foregroundStyle(.secondary)
+                if let status = repo.timetableExamStatus, source != "日程" {
+                    Text(status).font(.footnote).foregroundStyle(.secondary)
+                }
+                if occurrences.isEmpty && untimedExams.isEmpty {
+                    Text("当天暂无已读取的课表安排").font(.subheadline).foregroundStyle(.secondary)
                 }
                 ForEach(occurrences) { item in
                     Button { selected = item } label: {
@@ -75,12 +82,14 @@ struct NativeAgendaView: View {
                                 Text([item.slot.room, item.slot.teacher].filter { !$0.isEmpty }.joined(separator: " · "))
                                     .font(.caption).foregroundStyle(.secondary)
                                 if item.slot.eventID != nil { Text("本机日程").font(.caption2).foregroundStyle(AppTheme.accent) }
+                                if item.slot.kind == "exam" { Text("考试").font(.caption2).foregroundStyle(.red) }
                             }
                             Spacer(minLength: 0)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                         }.multilineTextAlignment(.leading).padding(.vertical, 6)
                     }.buttonStyle(.plain)
                 }
+                ForEach(untimedExams) { exam in TimetableExamSummary(exam: exam) }
             }
             if source != "课程" { Section("系统日历与提醒") {
                 if systemItems.isEmpty {
@@ -142,7 +151,7 @@ struct NativeAgendaView: View {
         if let value = Calendar.current.date(byAdding: .day, value: offset, to: day) { day = value }
     }
     private func refresh(force: Bool = false) async {
-        await repo.loadDisplayWeek(starting: sunday, force: force)
+        await repo.loadTimetable(starting: sunday, force: force)
         guard !Task.isCancelled else { return }
         await refreshSystem(force: force)
     }

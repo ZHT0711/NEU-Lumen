@@ -175,6 +175,29 @@ extension PortalRepository {
         func require(_ condition: Bool, _ message: String) throws {
             if !condition { throw NetworkError(message: message) }
         }
+        let examDay = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date()))!
+        let examDayText = PortalDate.isoDay(examDay)
+        let exam = AcademicExam(id: "fixture-exam", title: "合成高数", dateText: examDayText, timeText: "09:00–11:00",
+            place: "教务考场", teachers: "", seat: "12", type: "期末",
+            start: AcademicServiceParser.examDate(day: examDayText, time: "09:00"),
+            end: AcademicServiceParser.examDate(day: examDayText, time: "11:00"))
+        let week = LiveActivityDataPolicy.portalWeekStart(for: examDay)
+        let originalWeek = weekCache[week]
+        let duplicate = CourseOccurrence(date: examDay, slot: .init(weekday: PlannerEvent.mondayBasedWeekday(examDay),
+            startMinutes: 9 * 60, endMinutes: 11 * 60, name: "合成高数（考试）", room: "门户考场", kind: "exam"))
+        weekCache[week, default: []].append(duplicate)
+        academicExamCache["fixture-term"] = [exam]
+        let endOfExamDay = Calendar.current.date(byAdding: .day, value: 1, to: examDay)!
+        let timedExams = timetableOccurrences(from: examDay, to: endOfExamDay)
+            .filter { $0.slot.examID == exam.id || $0 == duplicate }
+        try require(timedExams.count == 1 && timedExams.first?.slot.room == "教务考场", "Timetable duplicated or dropped the official exam")
+        try require(timedExams.first.flatMap { scheduleExam(for: $0) }?.exam.seat == "12", "Exam details lost the authoritative seat")
+        let saved = CampusScheduleCacheStore.Week(updatedAt: Date(), occurrences: [duplicate])
+        let roundTripWeek = try JSONDecoder().decode(CampusScheduleCacheStore.Week.self, from: JSONEncoder().encode(saved))
+        try require(roundTripWeek.occurrences == [duplicate], "Saved timetable changed the event's civil date or slot")
+        academicExamCache["fixture-term"] = nil
+        weekCache[week] = originalWeek
+
         let suite = "live-activity-publication." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -232,6 +255,7 @@ fixture_source = repository.read_text(encoding="utf-8")
 for signature in [
     'func loadCardOverview(force: Bool = false) async {',
     'func loadDisplayWeek(starting sunday: Date, force: Bool = false) async {',
+    'private func loadScheduleExams(force: Bool) async {',
     'func refreshHome(force: Bool = false) async {',
     'func loadCardBalance(force: Bool = false) async {',
     'func loadNetInfo(force: Bool = false) async {',

@@ -160,7 +160,9 @@ struct LiveActivitySchedule {
         append("地点", slot.room)
         append("时间", LiveActivityDataPolicy.dateText(item.start, format: "MM-dd HH:mm", calendar: calendar)
             + "–" + LiveActivityDataPolicy.dateText(item.end, format: calendar.isDate(item.start, inSameDayAs: item.end) ? "HH:mm" : "MM-dd HH:mm", calendar: calendar))
-        if slot.kind != "custom" {
+        if slot.kind == "exam" {
+            append("监考", slot.teacher)
+        } else if slot.kind != "custom" {
             append("教师", slot.teacher)
             let week = Semester.weekNumberOf(item.occurrence.date)
             var teaching = (1...Semester.totalWeeks).contains(week) ? "第\(week)周" : "非教学周"

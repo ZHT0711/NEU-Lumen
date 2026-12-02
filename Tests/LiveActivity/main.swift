@@ -253,6 +253,13 @@ timedState.countdownTarget = "end"
 precondition(timedState.freshnessDeadline == timedState.endDate)
 timedState.staleAfter = Date(timeIntervalSinceReferenceDate: 250)
 precondition(timedState.freshnessDeadline == timedState.staleAfter)
+var timetableFact = timedState
+timetableFact.scheduleTime = "已排定 12-01 09:00–10:30"
+timetableFact.staleAfter = nil
+precondition(timetableFact.freshnessDeadline == timetableFact.endDate)
+precondition(timetableFact.displayTitle(isStale: true) == timetableFact.title)
+precondition(timetableFact.displaySubtitle(isStale: true) == timetableFact.scheduleTime)
+precondition(timetableFact.displaySecondary(isStale: true) == nil && timetableFact.stalePrompt == "查看课表")
 for kind in ["nextCourse", "planner", "dayOverview", "assignments"] {
     var finishedState = liveFixture(kind)
     finishedState.title = "已结束或已完成"

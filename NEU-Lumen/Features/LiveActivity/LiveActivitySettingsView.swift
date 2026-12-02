@@ -75,7 +75,7 @@ struct LiveActivitySettingsView: View {
                     }
                 }
             } footer: {
-                Text("锁屏和灵动岛的倒计时由 iOS 运行。允许后台刷新后，系统有空时会同步所选来源。内容过期时会提示打开应用更新。")
+                Text("锁屏和灵动岛的倒计时由 iOS 运行。后台刷新会在系统允许时同步所选来源。课程和考试跨过时间节点后，活动会保留已排定时间，等待同步当前状态。")
             }
             Section {
                 TimelineView(.periodic(from: .now, by: 60)) { context in

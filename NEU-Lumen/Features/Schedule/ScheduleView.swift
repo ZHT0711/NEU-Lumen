@@ -41,10 +41,6 @@ struct ScheduleView: View {
         (1...7).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: weekStartSunday) }
     }
 
-    private var occurrences: [CourseOccurrence] {
-        repo.displayWeekOccurrences(starting: weekStartSunday)
-    }
-
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -57,6 +53,7 @@ struct ScheduleView: View {
                     }
                     holidaySummary
                     grid
+                    untimedExams
                     systemAgenda
                     loadStateFooter
                 }
@@ -111,6 +108,7 @@ struct ScheduleView: View {
             }
         }
         .onChange(of: active) { _, visible in if !visible { calendarChangeTask?.cancel() } }
+        .onChange(of: environment.session.requestEpoch) { _, _ in selected = nil }
         .onDisappear { calendarChangeTask?.cancel() }
         .sheet(isPresented: $showHolidaySettings, onDismiss: {
             Task { await repo.loadDisplayWeek(starting: weekStartSunday) }
@@ -141,7 +139,7 @@ struct ScheduleView: View {
         let sunday = weekStartSunday
         await repo.ensureLoadedForCurrentUser()
         guard !Task.isCancelled else { return }
-        async let portal: Void = repo.loadDisplayWeek(starting: sunday, force: force)
+        async let portal: Void = repo.loadTimetable(starting: sunday, force: force)
         if sunday == weekStartSunday { await refreshSystemAgenda(force: force) }
         await portal
     }
@@ -165,6 +163,20 @@ struct ScheduleView: View {
                 Text(repo.holidays.status).font(.caption2).foregroundStyle(.secondary)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var untimedExams: some View {
+        let exams = repo.untimedScheduleExams(starting: weekStartSunday)
+        if !exams.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("时间尚未完整公布的考试").font(.headline)
+                ForEach(exams) { exam in
+                    TimetableExamSummary(exam: exam)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private var systemAgenda: some View {
@@ -317,6 +329,12 @@ struct ScheduleView: View {
 
     @ViewBuilder
     private var loadStateFooter: some View {
+        if let status = repo.timetableExamStatus {
+            Label(status, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
+        }
+        if let warning = repo.scheduleCacheWarning {
+            Text(warning).font(.footnote).foregroundStyle(.secondary)
+        }
         switch repo.displayWeekState(starting: weekStartSunday) {
         case .loading:
             HStack(spacing: 8) {
@@ -329,7 +347,7 @@ struct ScheduleView: View {
             .padding(.top, 14)
         case .failed(let message):
             ErrorStateView(message: message) {
-                Task { await repo.loadDisplayWeek(starting: weekStartSunday, force: true) }
+                Task { await loadWeek(force: true) }
             }
         default:
             EmptyView()
@@ -366,7 +384,9 @@ struct TimetableDayColumn: View {
                                 .font(.system(size: 9))
                                 .lineLimit(2)
                                 .opacity(0.85)
-                            if block.periodCount > 2 {
+                            if block.occurrence.slot.kind == "exam" {
+                                Text("考试").font(.system(size: 8, weight: .semibold))
+                            } else if block.periodCount > 2 {
                                 Text("第 \(block.firstPeriod)–\(block.lastPeriod) 节")
                                     .font(.system(size: 8))
                                     .opacity(0.8)
@@ -377,12 +397,13 @@ struct TimetableDayColumn: View {
                         .padding(5)
                         .frame(width: Swift.max(1, width - 2),
                                height: CGFloat(block.periodCount) * periodHeight - 4, alignment: .topLeading)
-                        .background(AppTheme.courseColor(for: block.occurrence.slot.name), in: RoundedRectangle(cornerRadius: 8))
+                        .background(block.occurrence.slot.kind == "exam" ? .red : AppTheme.courseColor(for: block.occurrence.slot.name),
+                                    in: RoundedRectangle(cornerRadius: 8))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(accessibilityLabel(for: block))
-                    .accessibilityHint("打开课程详情")
+                    .accessibilityHint("打开安排详情")
                     .offset(x: CGFloat(block.lane) * width, y: CGFloat(block.firstPeriod - 1) * periodHeight)
                 }
             }
@@ -399,7 +420,23 @@ struct TimetableDayColumn: View {
             let end = interval.end.formatted(date: Calendar.current.isDate(interval.start, inSameDayAs: interval.end) ? .omitted : .abbreviated, time: .shortened)
             time = "\(start) 至 \(end)"
         } else { time = "\(Semester.hm(occurrence.slot.startMinutes)) 至 \(Semester.hm(occurrence.slot.endMinutes))" }
+        if occurrence.slot.kind == "exam" {
+            return "\(date)，考试：\(occurrence.slot.name)，\(time)，\(occurrence.slot.room)"
+        }
         return "\(date)，\(occurrence.slot.name)，\(time)，第 \(block.firstPeriod) 至 \(block.lastPeriod) 节，\(occurrence.slot.room)"
+    }
+}
+
+struct TimetableExamSummary: View {
+    let exam: AcademicExam
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(exam.title, systemImage: "pencil.line").font(.subheadline)
+            Text([exam.dateText, exam.timeText.isEmpty ? "时间待公布" : exam.timeText, exam.place]
+                .filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -419,7 +456,17 @@ struct CourseDetailSheet: View {
                 LabeledContent("日期", value: PortalDate.isoDay(occurrence.date))
                 LabeledContent("时间", value: "\(Semester.hm(occurrence.slot.startMinutes)) – \(Semester.hm(occurrence.slot.endMinutes))")
                 LabeledContent("地点", value: occurrence.slot.room)
-                ScheduledLiveActivityButton(course: occurrence)
+                if let scheduled = environment.repository.scheduleExam(for: occurrence) {
+                    if !scheduled.exam.seat.isEmpty {
+                        LabeledContent("座位号", value: scheduled.exam.seat)
+                    }
+                    if !scheduled.exam.teachers.isEmpty {
+                        LabeledContent("监考教师", value: scheduled.exam.teachers)
+                    }
+                    ScheduledLiveActivityButton(exam: scheduled.exam, term: scheduled.term)
+                } else {
+                    ScheduledLiveActivityButton(course: occurrence)
+                }
                 if !occurrence.slot.room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     NavigationLink {
                         IndoorNavigationView(destination: occurrence.slot.room)
@@ -428,7 +475,7 @@ struct CourseDetailSheet: View {
                         Label("楼内导航 · Pathly", systemImage: "figure.walk")
                     }
                 }
-                LabeledContent("类型", value: occurrence.slot.kind == "custom" ? "本机日程" : "门户事件")
+                LabeledContent("类型", value: occurrence.slot.kind == "custom" ? "本机日程" : occurrence.slot.kind == "exam" ? "考试" : "课程")
                 if let eventID = occurrence.slot.eventID,
                    let event = environment.repository.planner.events.first(where: { $0.id == eventID }), !event.note.isEmpty {
                     LabeledContent("备注", value: event.note)

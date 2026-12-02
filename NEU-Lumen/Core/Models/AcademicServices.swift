@@ -9,7 +9,7 @@ struct AcademicServiceItem: Identifiable, Equatable {
     var isSchoolAcademicPage: Bool { url?.host == "jwxt.neu.edu.cn" }
 }
 
-struct AcademicExam: Identifiable, Equatable {
+struct AcademicExam: Codable, Identifiable, Equatable {
     let id: String
     let title: String
     let dateText: String
@@ -19,6 +19,7 @@ struct AcademicExam: Identifiable, Equatable {
     let seat: String
     let type: String
     let start: Date?
+    var end: Date? = nil
 }
 
 enum AcademicServiceParser {
@@ -73,10 +74,19 @@ enum AcademicServiceParser {
             let date = AcademicQueryParser.scalar(row["examDate"]) ?? ""
             let time = AcademicQueryParser.scalar(row["startTime"]) ?? ""
             let description = AcademicQueryParser.scalar(row["examTimeDescription"]) ?? time
+            let range = description.components(separatedBy: CharacterSet(charactersIn: "-–—~～至"))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let start = examDate(day: date, time: time) ?? (range.count == 2 ? examDate(day: date, time: range[0]) : nil)
+            let explicitEnd = AcademicQueryParser.scalar(row["endTime"]).flatMap { examDate(day: date, time: $0) }
+            let rangeEnd = range.count == 2 && examDate(day: date, time: range[0]) == start
+                ? examDate(day: date, time: range[1]) : nil
+            let end = (explicitEnd ?? rangeEnd).flatMap { candidate in
+                start.map { candidate > $0 } == true ? candidate : nil
+            }
             return AcademicExam(id: term + ":" + (AcademicQueryParser.scalar(row["taskId"]) ?? String(index)), title: title,
                 dateText: date, timeText: description, place: AcademicQueryParser.scalar(row["examPlace"]) ?? "",
                 teachers: AcademicQueryParser.scalar(row["teachers"]) ?? "", seat: AcademicQueryParser.scalar(row["examSeatNo"]) ?? "",
-                type: AcademicQueryParser.scalar(row["examType"]) ?? "", start: examDate(day: date, time: time))
+                type: AcademicQueryParser.scalar(row["examType"]) ?? "", start: start, end: end)
         }
     }
     static func examDate(day: String, time: String) -> Date? {

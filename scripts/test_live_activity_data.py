@@ -67,7 +67,7 @@ class LiveActivityDataContracts(unittest.TestCase):
             'netBalance': ['net.flowFromPortal', 'net.usageFacts', 'syncDetail(netUpdatedAt)'],
             'electricBalance': ['electric.roomLabel', 'electric.roomNo', 'electric.lastReadAt', 'electric.unbound'],
             'assignments': ['assignments.loadedPlatformCount', 'assignments.completedCount', 'next.deadline', 'details: nearestDetails'],
-            'dayOverview': ['courseCount', 'schedule.remainingCount', 'next.occurrence.slot.name', 'min(dayEnd, boundary,'],
+            'dayOverview': ['courseCount', 'schedule.remainingCount', 'next.occurrence.slot.name', 'min(dayEnd, boundary)'],
             'academicOverview': ['academic.semester?.name', 'academic.credits', 'academic.weightedAverage', 'academic.scoredCount'],
             'custom': ['store.customSubtitle', 'store.customValue', 'customDetails', 'snapshot.expiration', 'store.customIcon'],
         }
@@ -82,6 +82,7 @@ class LiveActivityDataContracts(unittest.TestCase):
         self.assertIn('payloadBudget = 3200', model)
         self.assertIn('fields.append(row.value); fields.append(row.label)', model)
         self.assertIn('isStale ? [] : (detailItems ?? [])', model)
+        self.assertIn('scheduleTime == nil ? "打开应用更新" : "查看课表"', model)
         self.assertIn('displaySecondary(isStale:', model)
         self.assertIn('freshnessDeadline', model)
         manager = (ROOT / 'NEU-Lumen/Core/Services/DynamicIslandActivityManager.swift').read_text()

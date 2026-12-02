@@ -1,20 +1,21 @@
 import Foundation
 
 /// 一条课表事件（按周模板存放：weekday 1=周一 … 7=周日）。
-struct CourseSlot: Hashable {
+struct CourseSlot: Codable, Hashable {
     var weekday: Int
     var startMinutes: Int
     var endMinutes: Int
     var name: String
     var room: String
     var teacher: String = ""
-    /// kind: course=课程/考试 portal 事件, custom=自定义日程
+    /// kind: course=课程, exam=考试, custom=自定义日程
     var kind: String = "course"
     /// 生效教学周范围（含两端）；0,0 表示不限。
     var weekStart: Int = 1
     var weekEnd: Int = 99
     /// kind=custom 时对应的本机日程 id。
     var eventID: String?
+    var examID: String? = nil
 
     func coversWeek(_ week: Int) -> Bool {
         weekStart == 0 || (week >= weekStart && week <= weekEnd)
@@ -31,7 +32,7 @@ struct CourseOccurrence: Identifiable, Hashable {
     let slot: CourseSlot
 
     var id: String {
-        "\(PortalDate.isoDay(date))|\(slot.startMinutes)|\(slot.endMinutes)|\(slot.teacher)|\(slot.name)|\(slot.room)|\(slot.kind)|\(slot.eventID ?? "")"
+        "\(PortalDate.isoDay(date))|\(slot.startMinutes)|\(slot.endMinutes)|\(slot.teacher)|\(slot.name)|\(slot.room)|\(slot.kind)|\(slot.eventID ?? slot.examID ?? "")"
     }
 
     var isOngoing: Bool {
@@ -62,7 +63,7 @@ extension Array where Element == CourseOccurrence {
             CourseMergeKey(day: calendar.startOfDay(for: occurrence.date),
                 name: normalized(occurrence.slot.name), room: normalized(occurrence.slot.room),
                 teacher: normalized(occurrence.slot.teacher), kind: occurrence.slot.kind,
-                eventID: occurrence.slot.kind == "custom" ? occurrence.slot.eventID : nil)
+                eventID: occurrence.slot.eventID ?? occurrence.slot.examID)
         }
         var result: [CourseOccurrence] = []
         for group in groups.values {
@@ -177,6 +178,7 @@ final class ScheduleWeekCache {
         let courses: [WeekRevision]
         let holidays: Int
         let planner: Int
+        var exams = 0
         let calendar: String
         let timeZone: String
     }

@@ -13,7 +13,7 @@ struct NEULumenLiveActivity: Widget {
                         .foregroundStyle(.secondary)
                     Spacer()
                     if isStale && !context.state.isScheduledCountdown {
-                        Text("打开应用更新").font(.caption).foregroundStyle(.secondary)
+                        Text(context.state.stalePrompt).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 HStack(alignment: .center, spacing: 14) {
