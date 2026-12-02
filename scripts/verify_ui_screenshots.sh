@@ -40,9 +40,16 @@ for SCREEN in "${HEADERS[@]}"; do
     | tee "$OUTPUT/service-title-$SCREEN.txt" | tee -a "$LOG"
 done
 for MODE in light dark; do
-  cat "$OUTPUT/services-panel-$MODE-state.txt" > "$OUTPUT/services-panel-$MODE-checks.txt"
+  STATE="$OUTPUT/services-panel-$MODE-state.txt"
+  CHECKS="$OUTPUT/services-panel-$MODE-checks.txt"
+  cat "$STATE" > "$CHECKS"
+  if ! grep -Fxq 'PASS: UIKit service indicator opened 12-item collection; index, VoiceOver and visible cells checked' "$STATE"; then
+    printf 'Service switcher fixture did not verify its 12-item UIKit collection (%s):\n' "$MODE" >&2
+    cat "$STATE" >&2
+    exit 1
+  fi
   "$OCR" "$OUTPUT/services-art-$MODE.png" screen:services-art 2>&1 \
-    | tee -a "$OUTPUT/services-panel-$MODE-checks.txt" | tee -a "$LOG"
+    | tee -a "$CHECKS" | tee -a "$LOG"
 done
 
 : > "$OUTPUT/screen-content-checks.txt"

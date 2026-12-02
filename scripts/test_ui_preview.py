@@ -106,12 +106,20 @@ class UIPreviewTests(unittest.TestCase):
         self.assertTrue(changed_pages.issubset(preview.NIGHTLY_SCREENSHOTS))
         runner = (root / 'scripts/validate_ui.sh').read_text()
         nightly = runner.split('if [[ "${UI_PREVIEW_PROFILE:-full}" == nightly ]]', 1)[1].split('exit 0', 1)[0]
-        captured = re.search(r'for SCREEN in ([^;]+); do', nightly).group(1).split()
+        captured_match = re.search(r'for SCREEN in ([^;]+); do', nightly)
+        assert captured_match is not None, 'nightly screenshot loop is missing'
+        captured = captured_match.group(1).split()
         self.assertEqual({name + '-light.png' for name in captured} | {'services-art-dark.png'}, set(preview.NIGHTLY_SCREENSHOTS))
         verifier = (root / 'scripts/verify_ui_screenshots.sh').read_text()
         nightly_verifier = verifier.split('  nightly)', 1)[1].split('    ;;', 1)[0]
         self.assertIn('SCREENS=(card services native-map campus-journey)', nightly_verifier)
+        panel_state = 'PASS: UIKit service indicator opened 12-item collection; index, VoiceOver and visible cells checked'
+        self.assertIn("grep -Fxq '" + panel_state + "' \"$STATE\"", verifier)
         ocr = (root / 'scripts/check_system_island.swift').read_text()
+        services_art = ocr.split('"services-art":', 1)[1].split('],', 1)[0]
+        self.assertIn('"切换服务", "当前", "学业查询", "办事大厅", "校园日程", "校园地图"', services_art)
+        self.assertNotIn('缴费大厅', services_art)
+        self.assertNotIn('学校邮箱', services_art)
         self.assertIn('if screen == "native-mail"', ocr)
         self.assertIn('title.midX < 0.55', ocr)
         self.assertIn('batch.maxY + 0.005 < title.minY', ocr)
@@ -204,7 +212,7 @@ class UIPreviewTests(unittest.TestCase):
         from browser_download_fixture import PDF
 
         class QuietHandler(ui_fixture_server.Handler):
-            def log_message(self, *args):
+            def log_message(self, format, *args):
                 pass
 
         (self.path / 'plain.txt').write_text('ordinary fixture still works')
@@ -499,7 +507,7 @@ wait_ui_marker() { cp "$CONTAINER/Documents/$1" "$OUTPUT/$1"; }
             def do_GET(self):
                 if not handle_academic_fixture(self):
                     self.send_error(404)
-            def log_message(self, *_):
+            def log_message(self, format, *args):
                 pass
 
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
