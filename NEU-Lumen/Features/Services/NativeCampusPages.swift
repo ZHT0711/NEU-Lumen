@@ -140,6 +140,8 @@ struct NativePaymentView: View {
                 }
             }
         }
+        .contentMargins(.horizontal, 16, for: .scrollContent)
+        .sensoryFeedback(.selection, trigger: section)
         .task(id: String(active) + environment.session.requestEpoch.uuidString) {
             guard active else { return }
             await repo.ensureLoadedForCurrentUser()

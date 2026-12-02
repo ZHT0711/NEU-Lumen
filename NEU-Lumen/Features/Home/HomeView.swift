@@ -262,7 +262,7 @@ struct HomeView: View {
                                     .padding(12)
                                     .frame(width: 128, alignment: .topLeading)
                                 }
-                                }.buttonStyle(.plain)
+                                }.buttonStyle(.lumenPress)
                                 .accessibilityHint("打开对应校园数据网页")
                             }
                         }
@@ -358,7 +358,7 @@ struct HomeView: View {
                                         .frame(minHeight: 28, alignment: .top)
                                 }
                                 .frame(maxWidth: .infinity).padding(.vertical, 10)
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.lumenPress)
                         }
                     }.padding(12)
                 }
@@ -401,7 +401,7 @@ struct HomeView: View {
                                 .frame(width: 180, alignment: .topLeading)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.lumenPress)
                     }
                 }
             }
@@ -439,7 +439,7 @@ struct HomeView: View {
                             } label: {
                                 NewsRow(item: item)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.lumenPress)
                             if index < min(repo.news.count, 3) - 1 {
                                 Divider().padding(.leading, 14)
                             }
@@ -480,7 +480,7 @@ struct HomeView: View {
                 }
                 .padding(14)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.lumenPress)
             .accessibilityHint("查看校园卡余额、月流水、网费和电费")
             .accessibilityIdentifier("home.card")
         }

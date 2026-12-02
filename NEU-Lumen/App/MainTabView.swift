@@ -78,6 +78,7 @@ struct MainTabView: View {
             }
             .environment(\.tabBarScrollActivity, scrollActivity)
             .modifier(ScrollingTabBarStyle(activity: scrollActivity))
+            .sensoryFeedback(.selection, trigger: selection)
             .onChange(of: selection) { _, _ in scrollActivity.restore() }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { scrollActivity.restore() }

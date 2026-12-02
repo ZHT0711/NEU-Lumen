@@ -4,6 +4,7 @@ import WebKit
 struct NativeServiceDocumentView: View {
     let browser: PortalBrowser
     let service: NativeCampusService
+    var active = true
     let showWebsite: () -> Void
     @Environment(AppEnvironment.self) private var environment
     @State private var document: NativeServiceDocument?
@@ -17,9 +18,20 @@ struct NativeServiceDocumentView: View {
     @State private var choiceQueries: [String: String] = [:]
     private static let world = WKContentWorld.world(name: "NEULumen.ServiceDocument")
 
+    private var fieldsHeading: String {
+        switch service {
+        case .telephone: "查询条件"
+        case .affairs: "申请表单"
+        case .payment: "查询与缴费信息"
+        default: "查询条件与业务表单"
+        }
+    }
+
     var body: some View {
         List {
-            if browser.isLoading || (busy && document == nil) { ProgressView("读取学校页面…") }
+            if browser.isLoading || (busy && document == nil) {
+                ProgressView(service == .telephone ? "正在加载电话簿…" : "读取学校页面…")
+            }
             if let error {
                 Section {
                     Text(error).foregroundStyle(.secondary)
@@ -32,12 +44,12 @@ struct NativeServiceDocumentView: View {
                     Text(notice).foregroundStyle(.orange).textSelection(.enabled)
                 }
                 if !document.fields.isEmpty {
-                    Section(service == .affairs ? "申请表单" : service == .payment ? "查询与缴费信息" : "查询条件与业务表单") {
+                    Section(fieldsHeading) {
                         ForEach(document.fields) { field in fieldEditor(field) }
                     }
                 }
                 ForEach(document.tables) { table in
-                    Section(table.title) {
+                    Section(service == .telephone ? "办公联系方式" : table.title) {
                         ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
                             if service == .telephone, let entry = CampusPhoneEntry(cells: row) {
                                 CampusPhoneRow(entry: entry)
@@ -85,13 +97,28 @@ struct NativeServiceDocumentView: View {
                         Text("当前页面含学校自定义控件、附件或认证流程时，可在学校页面继续办理。").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                Section { Button("在学校页面继续", systemImage: "arrow.up.right.square") { Task { await openWebsite() } } }
+                Section {
+                    Button(service == .telephone ? "打开学校电话簿" : "在学校页面继续", systemImage: "arrow.up.right.square") {
+                        Task { await openWebsite() }
+                    }
+                }
             }
         }
         .disabled(busy)
         .scrollDismissesKeyboard(.interactively)
         .privacySensitive()
-        .task(id: String(browser.isLoading) + (browser.currentURL?.absoluteString ?? "") + environment.session.requestEpoch.uuidString) {
+        .task(id: String(active) + String(browser.isLoading) + (browser.currentURL?.absoluteString ?? "") + environment.session.requestEpoch.uuidString) {
+            guard active else { return }
+            if service == .telephone, !browser.isLoading, let cached = browser.telephoneDirectory,
+               cached.epoch == environment.session.requestEpoch, cached.revision == browser.documentRevision {
+                if document?.token != cached.document.token {
+                    document = cached.document
+                    let drafts = browser.takeNativeFormDraft(for: cached.document)
+                    values = Dictionary(uniqueKeysWithValues: cached.document.fields.map { ($0.id, drafts[$0.id] ?? $0.value) })
+                    error = nil
+                }
+                return
+            }
             document = nil; values = [:]; pendingAction = nil; confirmedAction = nil; fieldRevisions = [:]; choiceQueries = [:]
             if !browser.isLoading { await read() }
         }
@@ -100,7 +127,8 @@ struct NativeServiceDocumentView: View {
             browser.saveNativeFormDraft(document: document, values: values)
             fieldRevisions = [:]
         }
-        .task {
+        .task(id: active) {
+            guard active else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard !busy, !browser.isLoading, pendingAction == nil, confirmedAction == nil else { continue }
@@ -227,10 +255,22 @@ struct NativeServiceDocumentView: View {
             }
         } else if field.commit == "live" {
             HStack {
+                if service == .telephone {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                }
                 TextField(title, text: binding).submitLabel(.search).autocorrectionDisabled()
                     .onSubmit { queueUpdate(field, value: binding.wrappedValue) }
+                if service == .telephone, !binding.wrappedValue.isEmpty {
+                    Button("清空搜索", systemImage: "xmark.circle.fill") {
+                        binding.wrappedValue = ""
+                        queueUpdate(field, value: "")
+                    }
+                    .labelStyle(.iconOnly).foregroundStyle(.secondary)
+                    .frame(minWidth: 44, minHeight: 44)
+                }
                 Button("搜索") { queueUpdate(field, value: binding.wrappedValue) }
             }
+            .buttonStyle(.borderless)
         } else if field.commit == "page" {
             HStack {
                 TextField(title, text: binding).keyboardType(.asciiCapableNumberPad)
@@ -281,6 +321,9 @@ struct NativeServiceDocumentView: View {
             let cachedDrafts = browser.takeNativeFormDraft(for: result)
             let sameFormIdentity = document.map { NativeFormDraftCache().matchesContext($0, result) } ?? false
             document = result
+            if service == .telephone {
+                browser.telephoneDirectory = (result, browser.documentRevision, environment.session.requestEpoch)
+            }
             values = Dictionary(uniqueKeysWithValues: result.fields.map { field in
                 let canKeepQuery = service == .academic && field.queryField == true
                 let localDraft = (sameFormIdentity || canKeepQuery) ? field.key.flatMap { drafts[$0] } : nil

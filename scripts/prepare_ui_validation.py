@@ -1300,7 +1300,28 @@ host_hook = '        .sheet(isPresented: $showSwitcher) {'
 if host_source.count(host_hook) != 1: raise RuntimeError('Service switcher fixture hook changed')
 host_view.write_text(host_source.replace(host_hook, '''        .task {
             if ProcessInfo.processInfo.arguments.contains("--screen=services-art") {
-                try? await Task.sleep(for: .milliseconds(300))
+                selected = .telephone
+                let deadline = ContinuousClock.now.advanced(by: .seconds(12))
+                while telephoneBrowser?.telephoneDirectory == nil, ContinuousClock.now < deadline, !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                guard let browser = telephoneBrowser, let directory = browser.telephoneDirectory else {
+                    let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    try? "FAIL: embedded telephone directory did not load".write(
+                        to: folder.appendingPathComponent("services-panel-state.txt"), atomically: true, encoding: .utf8)
+                    return
+                }
+                selected = .library
+                try? await Task.sleep(for: .milliseconds(200))
+                selected = .telephone
+                try? await Task.sleep(for: .milliseconds(200))
+                guard telephoneBrowser === browser, browser.telephoneDirectory?.document.token == directory.document.token else {
+                    let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    try? "FAIL: switching pages rebuilt the telephone directory".write(
+                        to: folder.appendingPathComponent("services-panel-state.txt"), atomically: true, encoding: .utf8)
+                    return
+                }
+                selected = initial
                 showSwitcher = true
             }
         }
@@ -1328,14 +1349,10 @@ service_fixture('NEU-Lumen/Core/Models/NativeCampusService.swift',
 ''')
 phone_view = destination / 'NEU-Lumen/Features/Services/NativeLibraryView.swift'
 phone_source = phone_view.read_text(encoding='utf-8')
-phone_hook = 'url: NativeCampusService.telephone.fallbackURL, nativeService: .telephone'
+phone_hook = 'private let entryURL = NativeCampusService.telephone.fallbackURL'
 if phone_source.count(phone_hook) != 1:
     raise RuntimeError('Telephone fixture entry hook changed')
-phone_view.write_text(phone_source.replace(phone_hook, 'url: URL(string: "http://127.0.0.1:8787/telephone.html")!, nativeService: .telephone'), encoding='utf-8')
-service_fixture('NEU-Lumen/Features/Web/PortalWebView.swift',
-                'private var presentsNativeDocument: Bool {', r'''
-        if nativeService == .telephone, showNativeDocument, browser.currentURL?.host == "127.0.0.1" { return true }
-''')
+phone_view.write_text(phone_source.replace(phone_hook, 'private let entryURL = URL(string: "http://127.0.0.1:8787/telephone.html")!'), encoding='utf-8')
 (fixtures / 'telephone.html').write_text('''<!doctype html><meta charset="utf-8"><title>校内电话簿 · 合成数据</title>
 <label>搜索部门<input id="search" wire:model.live.debounce.500ms="search" oninput="document.getElementById('department').textContent=this.value || '合成部门'"></label>
 <table><thead><tr><th>部门名称</th><th>办公室名称</th><th>办公电话</th><th>办公地址</th></tr></thead>

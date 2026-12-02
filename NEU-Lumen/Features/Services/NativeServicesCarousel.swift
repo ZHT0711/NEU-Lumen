@@ -43,7 +43,7 @@ struct NativeServicesCarousel: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 18))
                                     .contentShape(RoundedRectangle(cornerRadius: 18))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.lumenPress)
                                 .accessibilityElement(children: .combine)
                                 .accessibilityIdentifier("services.native." + service.rawValue)
                             }
@@ -62,28 +62,24 @@ struct NativeServiceHost: View {
     @State private var originalWeb: NativeServiceWebLink?
     @State private var preview: NativeCampusService?
     @State private var showSwitcher = false
+    @State private var telephoneBrowser: PortalBrowser?
     init(initial: NativeCampusService) {
         self.initial = initial
         _selected = State(initialValue: initial)
     }
     var body: some View {
-        VStack(spacing: 0) {
+        GeometryReader { viewport in
             TabView(selection: $selected) {
-                AcademicCenterView(active: selected == .academic, embedded: true).tag(NativeCampusService.academic)
-                NativePaymentView(active: selected == .payment).tag(NativeCampusService.payment)
-                NativeVPNView(active: selected == .vpn).tag(NativeCampusService.vpn)
-                NativeAffairsView(active: selected == .affairs).tag(NativeCampusService.affairs)
-                NativeMailView(active: selected == .mail).tag(NativeCampusService.mail)
-                NativeNewsView(active: selected == .news).tag(NativeCampusService.news)
-                NativeAgendaView(active: selected == .agenda).tag(NativeCampusService.agenda)
-                BrowserDownloadsView(store: .shared, embedded: true).tag(NativeCampusService.downloads)
-                NativeGradeAnalysisView(active: selected == .analysis, embedded: true).tag(NativeCampusService.analysis)
-                NativeCampusMapView(active: selected == .map).tag(NativeCampusService.map)
-                NativeLibraryView().tag(NativeCampusService.library)
-                NativeTelephoneView(active: selected == .telephone).tag(NativeCampusService.telephone)
+                ForEach(NativeCampusService.allCases) { service in
+                    page(for: service)
+                        .frame(width: viewport.size.width, height: viewport.size.height)
+                        .background(Color(.systemGroupedBackground))
+                        .clipped()
+                        .tag(service)
+                }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            // Keep paged content inside the navigation content bounds.
+            .frame(width: viewport.size.width, height: viewport.size.height)
             .clipped()
         }
         .background(Color(.systemGroupedBackground))
@@ -103,13 +99,6 @@ struct NativeServiceHost: View {
             } else {
                 serviceTitle
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("切换服务", systemImage: "square.grid.2x2") { showSwitcher = true }
-                .labelStyle(.iconOnly)
-                .frame(minWidth: 44, minHeight: 44)
-                .accessibilityLabel("切换原生服务")
-                .accessibilityIdentifier("services.switcher")
-            }
             if selected.hasSchoolPage { ToolbarItem(placement: .topBarTrailing) {
                 Button("学校原站", systemImage: "globe") {
                     originalWeb = NativeServiceWebLink(url: selected.entryURL(apps: environment.repository.apps))
@@ -120,6 +109,15 @@ struct NativeServiceHost: View {
                 .accessibilityIdentifier("services.school-web")
             } }
         }
+        .onDisappear {
+            guard let telephoneBrowser else { return }
+            telephoneBrowser.close()
+            Task { await telephoneBrowser.saveSession() }
+        }
+        .onChange(of: environment.session.requestEpoch) { _, _ in
+            telephoneBrowser?.close()
+            telephoneBrowser = nil
+        }
         .sheet(item: $originalWeb) { link in NavigationStack { PortalWebViewScreen(url: link.url) } }
         .sheet(isPresented: $showSwitcher) {
             NativeServiceSwitcherPanel(selected: selected) { service in
@@ -127,6 +125,24 @@ struct NativeServiceHost: View {
                 preview = nil
                 showSwitcher = false
             }
+        }
+    }
+
+    @ViewBuilder private func page(for service: NativeCampusService) -> some View {
+        let active = selected == service
+        switch service {
+        case .academic: AcademicCenterView(active: active, embedded: true)
+        case .payment: NativePaymentView(active: active)
+        case .vpn: NativeVPNView(active: active)
+        case .affairs: NativeAffairsView(active: active)
+        case .mail: NativeMailView(active: active)
+        case .news: NativeNewsView(active: active)
+        case .agenda: NativeAgendaView(active: active)
+        case .downloads: BrowserDownloadsView(store: .shared, embedded: true)
+        case .analysis: NativeGradeAnalysisView(active: active, embedded: true)
+        case .map: NativeCampusMapView(active: active)
+        case .library: NativeLibraryView()
+        case .telephone: NativeTelephoneView(active: active, browser: $telephoneBrowser)
         }
     }
 
@@ -141,25 +157,36 @@ private struct NativeServiceScrubber: View {
     @Binding var selected: NativeCampusService
     @Binding var preview: NativeCampusService?
     let openSwitcher: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var dragging = false
+    @State private var opening = 0
     private let services = NativeCampusService.allCases
     private var visible: NativeCampusService { preview ?? selected }
     var body: some View {
-        Button(action: openSwitcher) {
+        Button {
+            opening += 1
+            openSwitcher()
+        } label: {
             GeometryReader { geometry in
                 VStack(alignment: .leading, spacing: 4) {
                     ViewThatFits(in: .horizontal) {
                         Text(visible.title).font(.headline).fixedSize()
                         Image(systemName: visible.symbol).font(.headline)
                     }
+                    let visibleIndex = services.firstIndex(of: visible) ?? 0
                     HStack(spacing: 2) {
-                        ForEach(services) { service in
-                            Capsule().fill(Color.blue.opacity(service == visible ? 1 : 0.16))
+                        ForEach(services.indices, id: \.self) { index in
+                            let distance = abs(index - visibleIndex)
+                            let lift = dragging && !reduceMotion ? CGFloat(max(0, 3 - distance)) : 0
+                            Capsule().fill(Color.blue.opacity(distance == 0 ? 1 : 0.18 + Double(lift) * 0.09))
                                 .frame(maxWidth: .infinity)
-                                .frame(height: service == visible ? 4 : 3)
+                                .frame(height: (distance == 0 ? 4 : 3) + lift * 1.5)
+                                .offset(y: -lift)
                         }
                     }
                     .frame(height: 4)
+                    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.72), value: visibleIndex)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.17), value: dragging)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -184,6 +211,7 @@ private struct NativeServiceScrubber: View {
         .contentShape(Rectangle())
         .onChange(of: dragging) { _, active in if !active { preview = nil } }
         .sensoryFeedback(.selection, trigger: visible)
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.55), trigger: opening)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("原生服务切换")
         .accessibilityValue(visible.title + "，\((services.firstIndex(of: visible) ?? 0) + 1)/\(services.count)")

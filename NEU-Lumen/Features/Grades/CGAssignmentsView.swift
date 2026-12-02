@@ -60,7 +60,7 @@ struct CGAssignmentsView: View {
             ForEach(assignment.problems) { problem in
                 if let url = problem.url {
                     NavigationLink { PortalWebViewScreen(url: url, cgMode: true) } label: { problemRow(problem) }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.lumenPress)
                 } else { problemRow(problem) }
             }
             if assignment.problems.isEmpty { Text("尚未读取到题目，请打开平台核对。").font(.caption).foregroundStyle(.secondary) }

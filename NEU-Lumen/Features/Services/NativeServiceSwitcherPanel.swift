@@ -68,7 +68,7 @@ struct NativeServiceSwitcherPanel: View {
             .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(active ? AppTheme.accent : .clear, lineWidth: 2) }
             .contentShape(RoundedRectangle(cornerRadius: 18))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.lumenPress)
         .accessibilityLabel(service.title)
         .accessibilityValue(active ? "当前服务" : service.subtitle)
         .accessibilityAddTraits(active ? .isSelected : [])

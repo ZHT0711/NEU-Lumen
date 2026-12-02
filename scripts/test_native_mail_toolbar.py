@@ -34,7 +34,7 @@ class NativeMailToolbarTests(unittest.TestCase):
 
     def test_switcher_is_in_leading_navigation_slot(self):
         body = self.host.split("var body: some View {", 1)[1]
-        self.assertIn("VStack(spacing: 0)", body)
+        self.assertIn("GeometryReader { viewport in", body)
         self.assertIn("ToolbarItem(placement: .topBarLeading)", body)
         toolbar = body.split(".toolbar {", 1)[1]
         self.assertIn("NativeServiceScrubber(selected: $selected, preview: $preview)", toolbar)
@@ -44,28 +44,29 @@ class NativeMailToolbarTests(unittest.TestCase):
 
     def test_pages_are_clipped_and_all_routes_are_retained(self):
         self.assertIn(".tabViewStyle(.page(indexDisplayMode: .never))", self.host)
-        self.assertIn(".clipped()", self.host)
+        self.assertEqual(self.host.count(".frame(width: viewport.size.width, height: viewport.size.height)"), 2)
+        self.assertEqual(self.host.count(".clipped()"), 2)
         self.assertNotIn(".ignoresSafeArea", self.host)
-        tags = re.findall(r"\.tag\(NativeCampusService\.(\w+)\)", self.host)
-        self.assertEqual(tags, self.services)
-        self.assertIn("NativeMailView(active: selected == .mail)", self.host)
+        self.assertIn("ForEach(NativeCampusService.allCases)", self.host)
+        self.assertIn(".tag(service)", self.host)
+        self.assertEqual(re.findall(r"case \.(\w+):", self.host), self.services)
+        self.assertIn("case .mail: NativeMailView(active: active)", self.host)
         self.assertNotIn(".id(selected", self.host)
 
-    def test_directory_and_school_web_remain_visible_compact_actions(self):
+    def test_only_indicator_opens_directory_and_school_web_keeps_its_action(self):
         toolbar = self.host.split(".toolbar {", 1)[1].split(".sheet(item: $originalWeb)", 1)[0]
-        self.assertEqual(toolbar.count("placement: .topBarTrailing"), 2)
-        self.assertEqual(toolbar.count(".labelStyle(.iconOnly)"), 2)
-        self.assertEqual(toolbar.count(".frame(minWidth: 44, minHeight: 44)"), 2)
-        for token in ['Button("切换服务", systemImage: "square.grid.2x2")',
-                      'Button("学校原站", systemImage: "globe")',
+        self.assertEqual(toolbar.count("placement: .topBarTrailing"), 1)
+        self.assertEqual(toolbar.count(".labelStyle(.iconOnly)"), 1)
+        self.assertEqual(toolbar.count(".frame(minWidth: 44, minHeight: 44)"), 1)
+        for token in ['Button("学校原站", systemImage: "globe")',
                       "selected.entryURL(apps: environment.repository.apps)",
-                      '.accessibilityLabel("切换原生服务")',
                       '.accessibilityIdentifier("services.school-web")']:
             self.assertIn(token, toolbar)
         self.assertIn("PortalWebViewScreen(url: link.url)", self.host)
         self.assertIn("NativeServiceSwitcherPanel(selected: selected)", self.host)
         self.assertIn("selected = service", self.host)
-        self.assertIn("Button(action: openSwitcher)", self.scrubber)
+        self.assertIn("openSwitcher()", self.scrubber)
+        self.assertEqual(self.host.count("showSwitcher = true"), 1)
 
     def test_drag_index_uses_measured_width_not_navigation_title_width(self):
         self.assertIn("GeometryReader { geometry in", self.scrubber)
@@ -84,6 +85,18 @@ class NativeMailToolbarTests(unittest.TestCase):
                       "case .increment:", "case .decrement:", 'accessibilityIdentifier("services.scrubber")']:
             self.assertIn(token, self.scrubber)
         self.assertIn("services.count", self.scrubber)
+        self.assertIn("dragging && !reduceMotion", self.scrubber)
+        self.assertIn(".offset(y: -lift)", self.scrubber)
+
+    def test_telephone_keeps_one_browser_and_renders_without_nested_browser_tools(self):
+        services = ROOT / "NEU-Lumen/Features/Services"
+        phone = (services / "NativeLibraryView.swift").read_text(encoding="utf-8").split("struct NativeTelephoneView: View", 1)[1]
+        document = (services / "NativeServiceDocumentView.swift").read_text(encoding="utf-8")
+        self.assertNotIn("PortalWebViewScreen(", phone)
+        self.assertNotIn(".toolbar", phone)
+        self.assertIn("browser ?? PortalBrowser()", phone)
+        self.assertIn("NativeTelephoneView(active: active, browser: $telephoneBrowser)", self.host)
+        self.assertIn("cached.epoch == environment.session.requestEpoch, cached.revision == browser.documentRevision", document)
 
     def test_dynamic_title_falls_back_to_symbol_in_bounded_toolbar(self):
         self.assertIn("ViewThatFits(in: .horizontal)", self.scrubber)

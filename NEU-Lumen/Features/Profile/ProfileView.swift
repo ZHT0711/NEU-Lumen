@@ -54,7 +54,7 @@ struct ProfileView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 20))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.lumenPress)
             HStack {
                 campusLink("东大官网", icon: "globe.asia.australia", url: "https://www.neu.edu.cn/")
                 campusLink("校史纵览", icon: "building.columns", url: "https://www.neu.edu.cn/xygk/lsyg.htm")
@@ -70,7 +70,7 @@ struct ProfileView: View {
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .background(AppTheme.accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.lumenPress)
     }
 
     var body: some View {

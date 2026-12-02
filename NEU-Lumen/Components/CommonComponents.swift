@@ -1,5 +1,40 @@
 import SwiftUI
 
+extension PrimitiveButtonStyle where Self == LumenPressStyle {
+    static var lumenPress: Self { Self() }
+}
+
+struct LumenPressStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        LumenPressButton(configuration: configuration)
+    }
+}
+
+private struct LumenPressButton: View {
+    let configuration: PrimitiveButtonStyleConfiguration
+    @State private var activations = 0
+
+    var body: some View {
+        Button(role: configuration.role) {
+            activations &+= 1
+            configuration.trigger()
+        } label: { configuration.label }
+        .buttonStyle(LumenPressAppearance())
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.48), trigger: activations)
+    }
+}
+
+private struct LumenPressAppearance: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.83 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
 /// 液态玻璃卡片：iOS 26+ 使用系统 glassEffect，低版本回退 ultraThinMaterial。
 struct GlassCard<Content: View>: View {
     var cornerRadius: CGFloat = 20

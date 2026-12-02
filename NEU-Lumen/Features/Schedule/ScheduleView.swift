@@ -205,7 +205,7 @@ struct ScheduleView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                             if !item.location.isEmpty { Text(item.location).font(.caption).foregroundStyle(.secondary) }
                         }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.lumenPress)
                 }.padding(12).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
             }
         }.padding(.top, 8)
@@ -401,7 +401,7 @@ struct TimetableDayColumn: View {
                                     in: RoundedRectangle(cornerRadius: 8))
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.lumenPress)
                     .accessibilityLabel(accessibilityLabel(for: block))
                     .accessibilityHint("打开安排详情")
                     .offset(x: CGFloat(block.lane) * width, y: CGFloat(block.firstPeriod - 1) * periodHeight)

@@ -408,6 +408,8 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
     @ObservationIgnored private var nativeFormDraft = NativeFormDraftCache()
     @ObservationIgnored private var nativeDocumentContext: (token: String, url: URL, epoch: UUID)?
     @ObservationIgnored private var navigationGeneration = UUID()
+    @ObservationIgnored var telephoneDirectory: (document: NativeServiceDocument, revision: UUID, epoch: UUID)?
+    var documentRevision: UUID { navigationGeneration }
     @ObservationIgnored private var suspendedRead: (request: URLRequest, generation: UUID)?
     @ObservationIgnored private var isClosed = false
     private static let electricityWorld = WKContentWorld.world(name: "NEULumen.ElectricityRoom")
@@ -711,6 +713,7 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
         error = nil
         let interrupted = isClosed ? suspendedRead : nil
         navigationGeneration = UUID()
+        telephoneDirectory = nil
         suspendedRead = interrupted.map { ($0.request, navigationGeneration) }
         nativeFormDraft.clear()
         nativeDocumentContext = nil

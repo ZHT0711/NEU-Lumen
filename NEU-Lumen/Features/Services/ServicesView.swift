@@ -137,7 +137,7 @@ struct ServicesView: View {
                                         .lineLimit(2).multilineTextAlignment(.center)
                                 }
                                 .frame(maxWidth: .infinity, minHeight: 76)
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.lumenPress)
                         }
                     }.padding(16)
                 }
@@ -196,7 +196,7 @@ struct ServicesView: View {
                 in: RoundedRectangle(cornerRadius: 14, style: .continuous)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.lumenPress)
         .accessibilityLabel("\(name)，\(count) 个应用")
         .accessibilityAddTraits(active ? .isSelected : [])
     }
@@ -255,7 +255,7 @@ struct ServicesView: View {
                     }
                     .padding(14)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.lumenPress)
             }
         }
     }
@@ -277,7 +277,7 @@ struct ServicesView: View {
                                 .padding(.vertical, 6)
                                 .background(AppTheme.accent.opacity(0.1), in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.lumenPress)
                     }
                 }
             }
@@ -347,7 +347,7 @@ struct ServicesView: View {
                                 .padding(.vertical, 10)
                                 .padding(.horizontal, 4)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.lumenPress)
                             .contextMenu {
                                 Button { repo.favorites.toggle(app) } label: {
                                     Label(repo.favorites.contains(app) ? "取消收藏" : "添加收藏",

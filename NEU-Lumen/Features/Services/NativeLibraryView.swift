@@ -4,25 +4,56 @@ struct CampusPhoneRow: View {
     let entry: CampusPhoneEntry
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(entry.office).font(.headline)
-            Text(entry.department).font(.subheadline).foregroundStyle(.secondary)
-            Text(entry.phone).font(.subheadline.monospacedDigit()).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(entry.office.isEmpty ? entry.department : entry.office).font(.headline)
+            if !entry.office.isEmpty, !entry.department.isEmpty, entry.department != entry.office {
+                Text(entry.department).font(.subheadline).foregroundStyle(.secondary)
+            }
             if !entry.address.isEmpty {
                 Label(entry.address, systemImage: "mappin.and.ellipse")
-                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    .font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
             }
-            HStack {
-                ForEach(entry.dialNumbers, id: \.self) { number in
-                    if let url = URL(string: "tel:" + number) {
-                        Link(destination: url) { Label(number, systemImage: "phone") }.font(.caption)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { phoneText.fixedSize(horizontal: true, vertical: false); actions }
+                VStack(alignment: .leading, spacing: 0) { phoneText; actions }
+            }
+        }
+        .padding(.vertical, 8)
+    }
+
+    private var phoneText: some View {
+        Text(entry.phone.isEmpty ? "未提供电话" : entry.phone)
+            .font(.subheadline.monospacedDigit())
+            .foregroundStyle(entry.phone.isEmpty ? Color.secondary : Color.primary)
+            .textSelection(.enabled)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 4) {
+            Spacer(minLength: 0)
+            let numbers = entry.dialNumbers
+            if numbers.count == 1, let number = numbers.first, let url = URL(string: "tel:" + number) {
+                Link(destination: url) { actionIcon("phone.fill") }
+                    .accessibilityLabel("拨打\(number)")
+            } else if !numbers.isEmpty {
+                Menu {
+                    ForEach(numbers, id: \.self) { number in
+                        if let url = URL(string: "tel:" + number) { Link(number, destination: url) }
                     }
-                }
-                Spacer(minLength: 0)
-                ShareLink(item: entry.shareText) { Image(systemName: "square.and.arrow.up") }
-                    .accessibilityLabel("分享办公联系方式")
-            }.buttonStyle(.borderless)
-        }.padding(.vertical, 8)
+                } label: { actionIcon("phone.fill") }
+                .accessibilityLabel("选择要拨打的电话")
+            }
+            ShareLink(item: entry.shareText) { actionIcon("square.and.arrow.up") }
+                .accessibilityLabel("分享办公联系方式")
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func actionIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.subheadline.weight(.semibold))
+            .frame(width: 44, height: 44)
+            .background(Color.accentColor.opacity(0.09), in: Circle())
+            .contentShape(Circle())
     }
 }
 
@@ -61,13 +92,71 @@ struct NativeLibraryView: View {
 }
 
 struct NativeTelephoneView: View {
-    var active = true
-    @State private var browser = PortalBrowser()
+    let active: Bool
+    @Binding var browser: PortalBrowser?
+    @Environment(AppEnvironment.self) private var environment
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var showWebsite = false
+    private let entryURL = NativeCampusService.telephone.fallbackURL
+
     var body: some View {
         Group {
-            if active {
-                PortalWebViewScreen(url: NativeCampusService.telephone.fallbackURL, nativeService: .telephone, retainedBrowser: browser)
-            } else { Color.clear }
+            if let browser {
+                directory(browser)
+            } else {
+                LoadingView(text: "正在加载电话簿…")
+            }
+        }
+        .task(id: active ? environment.session.requestEpoch : nil) {
+            guard active else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            let directoryBrowser = browser ?? PortalBrowser()
+            browser = directoryBrowser
+            await directoryBrowser.start(entryURL, client: environment.session.client, session: environment.session, service: .telephone)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active, let browser { Task { await browser.saveSession() } }
+        }
+        .onChange(of: environment.session.networkRevision) { _, _ in
+            if let browser { Task { await browser.recoverAfterNetworkChange() } }
+        }
+    }
+
+    private func directory(_ browser: PortalBrowser) -> some View {
+        let source = browser.currentURL.map { WebVPN.unwrap($0) ?? $0 }
+        let native = source.map(NativeCampusService.telephone.allowsNativeDocument) == true
+        let webVisible = showWebsite || (source != nil && !native && !browser.isLoading)
+        return VStack(spacing: 0) {
+            if webVisible {
+                HStack {
+                    if native {
+                        Button("返回原生电话簿", systemImage: "list.bullet") { showWebsite = false }
+                    }
+                    Spacer()
+                    Button("重新加载", systemImage: "arrow.clockwise") { browser.reload() }
+                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                }
+                .font(.subheadline)
+                .padding(.horizontal, 16)
+            }
+            ZStack {
+                PortalWebView(browser: browser)
+                    .id(ObjectIdentifier(browser.webView))
+                    .opacity(webVisible ? 1 : 0)
+                    .allowsHitTesting(webVisible)
+                    .accessibilityHidden(!webVisible)
+                if let error = browser.error {
+                    ErrorStateView(message: error, retryTitle: "重新加载电话簿") { browser.reload() }
+                        .frame(maxHeight: .infinity)
+                        .background(Color(.systemGroupedBackground))
+                } else if native && !webVisible {
+                    NativeServiceDocumentView(browser: browser, service: .telephone, active: active) { showWebsite = true }
+                        .id(environment.session.requestEpoch)
+                } else if !webVisible {
+                    LoadingView(text: "正在加载电话簿…")
+                }
+            }
         }
     }
 }
