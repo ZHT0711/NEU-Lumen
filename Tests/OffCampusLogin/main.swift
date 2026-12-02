@@ -114,17 +114,48 @@ final class MockPortalProtocol: URLProtocol {
     static var handle: ((URLRequest) -> (Int, [String: String], String))!
     static var failure: Error?
     static var failureForRequest: ((URLRequest) -> Error?)?
+    static var responseGate: MockResponseGate?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         if let failure = Self.failureForRequest?(request) ?? Self.failure { client?.urlProtocol(self, didFailWithError: failure); return }
         let (status, headers, text) = Self.handle(request)
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(text.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        let reply = { [weak self] in
+            guard let self else { return }
+            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            self.client?.urlProtocol(self, didLoad: Data(text.utf8))
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
+        if let gate = Self.responseGate { gate.hold(reply) }
+        else { reply() }
     }
     override func stopLoading() {}
+}
+
+final class MockResponseGate {
+    private let lock = NSLock()
+    private var replies: [() -> Void] = []
+
+    func hold(_ reply: @escaping () -> Void) {
+        lock.withLock { replies.append(reply) }
+    }
+
+    func waitForRequests(_ count: Int) async throws {
+        for _ in 0..<200 {
+            if lock.withLock({ replies.count == count }) { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        preconditionFailure("Expected \(count) pending mock requests")
+    }
+
+    func release() {
+        let pending = lock.withLock {
+            defer { replies.removeAll() }
+            return replies
+        }
+        for reply in pending { reply() }
+    }
 }
 
 let config = URLSessionConfiguration.ephemeral
@@ -163,14 +194,20 @@ precondition(nativeRealm.browserDestination(for: browserURLs[0]) == browserURLs[
 let probeConfig = URLSessionConfiguration.ephemeral
 probeConfig.protocolClasses = [MockPortalProtocol.self]
 let probeClient = PortalClient(http: HTTPClient(configuration: probeConfig))
-var probes = 0
 MockPortalProtocol.handle = { request in
     precondition(["ecard.neu.edu.cn", "jwxt.neu.edu.cn"].contains(request.url!.host!))
-    probes += 1
     return (403, [:], "Access Denied")
 }
-let detectedEntry = await probeClient.browserLoginEntryURL()
-precondition(detectedEntry == URL(string: WebVPN.casService)! && probes == 2)
+let probeGate = MockResponseGate()
+MockPortalProtocol.responseGate = probeGate
+let detectingEntry = Task { await probeClient.browserLoginEntryURL() }
+try await probeGate.waitForRequests(2)
+let simulatedDelay = Duration.milliseconds(300)
+try await Task.sleep(for: simulatedDelay)
+probeGate.release()
+let detectedEntry = await detectingEntry.value
+MockPortalProtocol.responseGate = nil
+precondition(detectedEntry == URL(string: WebVPN.casService)!)
 MockPortalProtocol.handle = { request in
     precondition(request.url?.host == "webvpn.neu.edu.cn")
     return (200, [:], "<html>login required</html>")
@@ -179,6 +216,7 @@ let gatewayFallback = await probeClient.prepareBrowserURL(browserURLs[0])
 precondition(gatewayFallback.absoluteString == WebVPN.wrap(browserURLs[0].absoluteString))
 precondition(!probeClient.hasLoginSession, "选择校外地址不能伪造已登录状态")
 print("Login entry detection, sticky off-campus mode, account cleanup and public/native CAS realm reuse passed")
+print("Startup experiment: both campus probes were pending together before either 300 ms mock response")
 
 var requests = 0
 MockPortalProtocol.handle = { request in
@@ -691,10 +729,37 @@ func verifySessionRestart() async throws {
         precondition(cookies.contains("SESS_ID=scoped-session") && cookies.contains("SESS_ID=root-session"))
         return (200, [:], "<script>const userInfoDSL = \(raw);</script>")
     }
+    let profileGate = MockResponseGate()
+    MockPortalProtocol.responseGate = profileGate
     let restarted = makeSession()
-    await restarted.restoreSession()
+    let blockingRestore = Task { await restarted.restoreSession() }
+    try await profileGate.waitForRequests(1)
+    precondition(restarted.phase == .booting)
+    try await Task.sleep(for: simulatedDelay)
+    precondition(restarted.phase == .booting)
+    profileGate.release()
+    await blockingRestore.value
     precondition(restarted.phase == .loggedIn && restarted.user == user && restarted.client.webvpnOn)
     precondition(restarted.client.browserUserAgent == "Saved WebKit UA")
+
+    let foreground = makeSession()
+    let earlyRestore = Task { await foreground.restoreSession(showCachedHome: true) }
+    try await profileGate.waitForRequests(1)
+    precondition(foreground.phase == .loggedIn && foreground.user == user && foreground.client.webvpnOn)
+    foreground.networkDidChange(isConnected: true, isInitial: true)
+    precondition(!foreground.recoveringNetwork && foreground.networkRevision == 0)
+    var profileReleased = false
+    let waitingRead = Task { @MainActor in
+        await foreground.waitForRecovery()
+        precondition(profileReleased, "Personalized online reads must wait for startup validation")
+    }
+    try await Task.sleep(for: simulatedDelay)
+    profileReleased = true
+    profileGate.release()
+    await earlyRestore.value
+    await waitingRead.value
+    MockPortalProtocol.responseGate = nil
+    print("Startup experiment: cached home reached loggedIn before releasing the 300 ms profile response; regular restore waited")
 
     MockPortalProtocol.failure = URLError(.notConnectedToInternet)
     let offline = makeSession()

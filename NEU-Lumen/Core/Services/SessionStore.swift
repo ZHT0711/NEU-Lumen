@@ -31,7 +31,11 @@ final class SessionStore {
     @ObservationIgnored var onSessionScopeInvalidated: (@MainActor () -> Void)?
     @ObservationIgnored var onAccountWillLogout: (@MainActor () -> Void)?
     private var sessionEpoch = UUID() {
-        didSet { onSessionScopeInvalidated?() }
+        didSet {
+            startupValidationTask?.cancel()
+            startupValidationTask = nil
+            onSessionScopeInvalidated?()
+        }
     }
     var requestEpoch: UUID { sessionEpoch }
     private var keepSession = false
@@ -40,6 +44,7 @@ final class SessionStore {
     private var lastSavedLearningSession: SavedWebSession?
     private var moocBrowserCheckpoint: Set<String>?
     private var recoveryTask: Task<Bool, Never>?
+    private var startupValidationTask: Task<Void, Never>?
     private(set) var networkRevision = 0
     private(set) var networkAvailable = true
     private(set) var recoveringNetwork = false
@@ -156,10 +161,10 @@ final class SessionStore {
     }
 
     /// 启动恢复：有保存凭据则静默续登，否则进登录页。
-    func restoreSession(validatePortal: Bool = true) async {
+    func restoreSession(validatePortal: Bool = true, showCachedHome: Bool = false) async {
         guard phase == .booting else { return }
         guard !defaults.bool(forKey: Self.suppressRestoreKey) else { phase = .loggedOut; return }
-        if await restoreWebSession(validatePortal: validatePortal) { return }
+        if await restoreWebSession(validatePortal: validatePortal, showCachedHome: showCachedHome) { return }
         guard validatePortal else { return }
         if !defaults.bool(forKey: Self.passwordLoginDisabledKey), let cred = credentials.load(),
            !defaults.bool(forKey: "lumen.passwordLoginPaused." + cred.username) {
@@ -361,7 +366,7 @@ final class SessionStore {
     }
 
     /// 优先恢复网页登录；网络/风控暂时失败时仍保留会话，只有明确过期才清除。
-    private func restoreWebSession(validatePortal: Bool) async -> Bool {
+    private func restoreWebSession(validatePortal: Bool, showCachedHome: Bool) async -> Bool {
         guard let saved = webSessions.load() else { return false }
         if !validatePortal, saved.user.sid.isEmpty, saved.user.uid.isEmpty { return false }
         let epoch = sessionEpoch
@@ -377,35 +382,62 @@ final class SessionStore {
             webSessions.clear()
             return false
         }
-        var restoredUser = saved.user
+        if showCachedHome, validatePortal, hasCookies, !saved.user.sid.isEmpty || !saved.user.uid.isEmpty {
+            // Show the saved account immediately. Online repository reads wait for validation.
+            let task = Task { @MainActor in
+                await self.finishWebSessionRestore(saved.user, epoch: epoch, hasCookies: hasCookies,
+                    validatePortal: true, canRestoreWithPassword: canRestoreWithPassword, homeIsVisible: true)
+            }
+            startupValidationTask = task
+            activateRestoredAccount(saved.user, validatedOnLaunch: true)
+            await task.value
+            if epoch == sessionEpoch { startupValidationTask = nil }
+        } else {
+            await finishWebSessionRestore(saved.user, epoch: epoch, hasCookies: hasCookies,
+                validatePortal: validatePortal, canRestoreWithPassword: canRestoreWithPassword, homeIsVisible: false)
+        }
+        return true
+    }
+
+    private func finishWebSessionRestore(_ savedUser: PortalUser, epoch: UUID, hasCookies: Bool,
+                                         validatePortal: Bool, canRestoreWithPassword: Bool, homeIsVisible: Bool) async {
+        let expectedPhase: Phase = homeIsVisible ? .loggedIn : .booting
+        var restoredUser = savedUser
         var authenticationExpired = !hasCookies
         if hasCookies && validatePortal {
             do {
                 if let fresh = try await client.validateSavedSession(),
-                   !saved.user.hasProfile || saved.user.isSameAccount(as: fresh) {
+                   !savedUser.hasProfile || savedUser.isSameAccount(as: fresh) {
                     restoredUser = restoredUser.merging(fresh)
                 }
             } catch {
-                guard epoch == sessionEpoch, phase == .booting, !Task.isCancelled else { return true }
+                guard epoch == sessionEpoch, phase == expectedPhase, !Task.isCancelled else { return }
                 authenticationExpired = NetworkError.from(error).isSessionExpired
                 profileSyncError = authenticationExpired
                     ? "当前网络需要更新认证，可更新网页登录"
                     : "暂时无法同步个人资料，已保留登录会话"
             }
         }
-        guard epoch == sessionEpoch, phase == .booting, !Task.isCancelled else { return true }
-        user = restoredUser
-        usesWebSession = true
-        keepSession = true
-        defaults.set(false, forKey: Self.suppressRestoreKey)
-        lastForegroundValidation = validatePortal ? Date() : .distantPast
-        lastIdentityAttempt = .distantPast
-        phase = .loggedIn
+        guard epoch == sessionEpoch, phase == expectedPhase, !Task.isCancelled else { return }
+        if homeIsVisible {
+            if user != restoredUser { user = restoredUser }
+        } else {
+            activateRestoredAccount(restoredUser, validatedOnLaunch: validatePortal)
+        }
         persistWebSession()
         if validatePortal, authenticationExpired, canRestoreWithPassword {
             _ = await silentRelogin(authenticationRequired: true)
         }
-        return true
+    }
+
+    private func activateRestoredAccount(_ restoredUser: PortalUser, validatedOnLaunch: Bool) {
+        user = restoredUser
+        usesWebSession = true
+        keepSession = true
+        defaults.set(false, forKey: Self.suppressRestoreKey)
+        lastForegroundValidation = validatedOnLaunch ? Date() : .distantPast
+        lastIdentityAttempt = .distantPast
+        phase = .loggedIn
     }
 
     /// 登录成功立即保存，切到后台时再保存一次续期后的 Cookie。
@@ -574,6 +606,7 @@ final class SessionStore {
 
     /// 等待正在进行的续登完成，避免业务请求使用即将失效的旧会话。
     func waitForRecovery() async {
+        if let task = startupValidationTask { await task.value }
         if let task = recoveryTask { _ = await task.value }
     }
 
@@ -657,9 +690,10 @@ final class SessionStore {
         recoveringNetwork = false
     }
 
-    func networkDidChange(isConnected: Bool = true) {
-        if phase == .loggedIn { client.networkPathChanged() } else { client.invalidateAccessRoute() }
+    func networkDidChange(isConnected: Bool = true, isInitial: Bool = false) {
         networkAvailable = isConnected
+        guard !isInitial else { return }
+        if phase == .loggedIn { client.networkPathChanged() } else { client.invalidateAccessRoute() }
         stopNetworkRecovery()
         recoveryRequest = UUID()
         recoveryTask?.cancel()

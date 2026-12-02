@@ -51,8 +51,10 @@ struct AppRootView: View {
             environment.pendingActivityURL = url
         }
         .task {
-            networkMonitor.start { environment.session.networkDidChange(isConnected: $0) }
-            await environment.session.restoreSession()
+            networkMonitor.start { connected, isInitial in
+                environment.session.networkDidChange(isConnected: connected, isInitial: isInitial)
+            }
+            await environment.session.restoreSession(showCachedHome: true)
             if scenePhase == .active { environment.session.applicationDidBecomeActive() }
         }
         .task(id: environment.session.networkRevision) {

@@ -76,12 +76,14 @@ final class PortalClient {
         if let probe = campusProbe, Date().timeIntervalSince(probe.date) < 600 {
             return probe.isCampus
         }
-        let ecardReachable = await quickReachable("http://ecard.neu.edu.cn/")
-        let ok: Bool
-        if ecardReachable {
-            ok = true
-        } else {
-            ok = await quickReachable("https://jwxt.neu.edu.cn/")
+        let ok = await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await Self.quickReachable("http://ecard.neu.edu.cn/", using: self.http) }
+            group.addTask { await Self.quickReachable("https://jwxt.neu.edu.cn/", using: self.http) }
+            for await reachable in group where reachable {
+                group.cancelAll()
+                return true
+            }
+            return false
         }
         guard epoch == sessionEpoch, revision == accessRouteRevision, !Task.isCancelled else { return ok }
         campusProbe = (Date(), ok)
@@ -89,7 +91,7 @@ final class PortalClient {
         return ok
     }
 
-    private func quickReachable(_ url: String) async -> Bool {
+    private static func quickReachable(_ url: String, using http: HTTPClient) async -> Bool {
         guard let requestURL = URL(string: url) else { return false }
         let request = URLRequest(url: requestURL, timeoutInterval: 2.5)
         do {

@@ -6,7 +6,7 @@ final class CampusNetworkMonitor {
     private var monitor: NWPathMonitor?
     private var signature: CampusNetworkPath?
 
-    func start(onChange: @escaping @MainActor (Bool) -> Void) {
+    func start(onChange: @escaping @MainActor (Bool, Bool) -> Void) {
         guard monitor == nil else { return }
         let monitor = NWPathMonitor()
         self.monitor = monitor
@@ -18,8 +18,10 @@ final class CampusNetworkMonitor {
                 expensive: path.isExpensive, constrained: path.isConstrained)
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                defer { self.signature = signature }
-                if self.signature != signature { onChange(signature.connected) }
+                guard self.signature != signature else { return }
+                let isInitial = self.signature == nil
+                self.signature = signature
+                onChange(signature.connected, isInitial)
             }
         }
         monitor.start(queue: DispatchQueue(label: "edu.neu.lumen.network"))
