@@ -11,6 +11,13 @@ final class CampusSceneState {
 final class CampusRootController: UIViewController {
     private enum Screen { case launch, login, dashboard }
 
+    private struct WidgetAccess: Equatable {
+        let phase: SessionStore.Phase
+        let epoch: UUID
+        let enabled: Bool
+        let foreground: Bool
+    }
+
     private struct State {
         let phase: SessionStore.Phase
         let online: Bool
@@ -20,6 +27,8 @@ final class CampusRootController: UIViewController {
         let activityRefreshEnabled: Bool
         let downloadAccount: String?
         let sessionEpoch: UUID
+        let widgets: WidgetAccess
+        let holidayRevision: Int
     }
 
     private let environment: AppEnvironment
@@ -34,6 +43,7 @@ final class CampusRootController: UIViewController {
     private var screen: Screen?
     private var previousState: State?
     private var networkTask: Task<Void, Never>?
+    private var widgetTask: Task<Void, Never>?
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -41,6 +51,11 @@ final class CampusRootController: UIViewController {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    deinit {
+        networkTask?.cancel()
+        widgetTask?.cancel()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -78,11 +93,16 @@ final class CampusRootController: UIViewController {
 
     private func observeSession() {
         let state = withObservationTracking {
-            State(phase: environment.session.phase, online: environment.session.networkAvailable,
-                  reconnecting: environment.session.recoveringNetwork, networkRevision: environment.session.networkRevision,
+            let session = environment.session
+            let repository = environment.repository
+            return State(phase: session.phase, online: session.networkAvailable,
+                  reconnecting: session.recoveringNetwork, networkRevision: session.networkRevision,
                   activityRunning: environment.liveActivityManager.isRunning,
                   activityRefreshEnabled: environment.dynamicIslandStore.backgroundRefresh,
-                  downloadAccount: environment.liveActivityAccount, sessionEpoch: environment.session.requestEpoch)
+                  downloadAccount: environment.liveActivityAccount, sessionEpoch: session.requestEpoch,
+                  widgets: WidgetAccess(phase: session.phase, epoch: session.requestEpoch,
+                                        enabled: repository.widgetSharingEnabled, foreground: sceneState.phase == .active),
+                  holidayRevision: repository.holidays.revision)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observeSession() }
         }
@@ -97,6 +117,15 @@ final class CampusRootController: UIViewController {
         }
         if previousState?.sessionEpoch != state.sessionEpoch || previousState?.downloadAccount != state.downloadAccount {
             BrowserDownloadStore.shared.activate(account: state.downloadAccount, epoch: state.sessionEpoch)
+        }
+        if previousState?.widgets != state.widgets {
+            widgetTask?.cancel()
+            widgetTask = Task { [repository = environment.repository] in
+                await repository.refreshWidgetSnapshot(foreground: state.widgets.foreground)
+            }
+        }
+        if let previousState, previousState.holidayRevision != state.holidayRevision {
+            environment.repository.enqueueWidgetSnapshotPublication()
         }
         previousState = state
     }
@@ -194,7 +223,6 @@ private struct CampusSystemCoordinators: View {
             .background { LiveActivityCoordinator() }
             .background { CampusReminderCoordinator() }
             .background { CampusIntelligenceCoordinator() }
-            .background { CampusWidgetCoordinator() }
             .background { if #available(iOS 26.0, *) { AcademicExamAlarmCoordinator() } }
     }
 }
