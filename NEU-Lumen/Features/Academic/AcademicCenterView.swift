@@ -1,46 +1,118 @@
 import SwiftUI
+import UIKit
 
 struct AcademicCenterView: View {
     var active = true
     var embedded = false
     @Environment(AppEnvironment.self) private var environment
-    private var repo: PortalRepository { environment.repository }
+    @State private var destination: AcademicHubEntry?
 
     var body: some View {
-        List {
-            Section(repo.academicTerms.first(where: { $0.current })?.name ?? "学习记录") {
-                Button {
-                    environment.pendingActivityURL = URL(string: "neulumen://activity/learning?section=grades")
-                } label: {
-                    AcademicEntryCard(title: "成绩与绩点", subtitle: "学期成绩、学分与加权均分", icon: "chart.bar.doc.horizontal")
-                }.buttonStyle(.plain)
-                Button {
-                    environment.pendingActivityURL = URL(string: "neulumen://activity/course")
-                } label: {
-                    AcademicEntryCard(title: "我的课表", subtitle: "每周课程与课程详情", icon: "calendar.day.timeline.left")
-                }.buttonStyle(.plain)
-            }
-            Section("教学安排") {
-                NavigationLink { AcademicExamsView() } label: {
-                    AcademicEntryCard(title: "考试安排", subtitle: "时间、地点、座位与提醒", icon: "pencil.and.list.clipboard")
-                }
-                NavigationLink { AcademicCalendarView() } label: {
-                    AcademicEntryCard(title: "校历与周次", subtitle: "学期日期与教学周", icon: "calendar")
-                }
-                NavigationLink { AcademicPlanView() } label: {
-                    AcademicEntryCard(title: "培养计划", subtitle: "个人方案与学分要求", icon: "list.bullet.rectangle.portrait")
-                }
-            }
-            Section {
-                NavigationLink { AcademicServicesView() } label: {
-                    AcademicEntryCard(title: "全部教务功能", subtitle: "空闲教室、选课与学校业务", icon: "square.grid.2x2")
-                }
+        AcademicHubTable(term: environment.repository.academicTerms.first(where: { $0.current })?.name ?? "学习记录") { entry in
+            switch entry {
+            case .grades: environment.pendingActivityURL = URL(string: "neulumen://activity/learning?section=grades")
+            case .schedule: environment.pendingActivityURL = URL(string: "neulumen://activity/course")
+            default: destination = entry
             }
         }
-        .navigationTitle(embedded ? "" : "学业查询").navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $destination) { entry in
+            switch entry {
+            case .exams: AcademicExamsView()
+            case .calendar: AcademicCalendarView()
+            case .plan: AcademicPlanView()
+            case .directory: AcademicServicesView()
+            case .grades, .schedule: EmptyView()
+            }
+        }
+        .navigationTitle(embedded ? "" : "学业查询")
+        .navigationBarTitleDisplayMode(.inline)
         .task(id: String(active) + environment.session.requestEpoch.uuidString) {
-            if active { await repo.loadAcademicQuery(.terms) }
+            if active { await environment.repository.loadAcademicQuery(.terms) }
         }
+    }
+}
+
+private enum AcademicHubEntry: Hashable {
+    case grades, schedule, exams, calendar, plan, directory
+
+    var copy: (String, String, String) {
+        switch self {
+        case .grades: ("成绩与绩点", "学期成绩、学分与加权均分", "chart.bar.doc.horizontal")
+        case .schedule: ("我的课表", "每周课程与课程详情", "calendar.day.timeline.left")
+        case .exams: ("考试安排", "时间、地点、座位与提醒", "pencil.and.list.clipboard")
+        case .calendar: ("校历与周次", "学期日期与教学周", "calendar")
+        case .plan: ("培养计划", "个人方案与学分要求", "list.bullet.rectangle.portrait")
+        case .directory: ("全部教务功能", "空闲教室、选课与学校业务", "square.grid.2x2")
+        }
+    }
+}
+
+private struct AcademicHubTable: UIViewControllerRepresentable {
+    let term: String
+    let open: (AcademicHubEntry) -> Void
+
+    func makeUIViewController(context: Context) -> AcademicHubController {
+        AcademicHubController(term: term, open: open)
+    }
+
+    func updateUIViewController(_ controller: AcademicHubController, context: Context) {
+        controller.open = open
+        controller.updateTerm(term)
+    }
+}
+
+private final class AcademicHubController: UITableViewController {
+    private let sections: [[AcademicHubEntry]] = [[.grades, .schedule], [.exams, .calendar, .plan], [.directory]]
+    private var term: String
+    var open: (AcademicHubEntry) -> Void
+
+    init(term: String, open: @escaping (AcademicHubEntry) -> Void) {
+        self.term = term
+        self.open = open
+        super.init(style: .insetGrouped)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "AcademicHub")
+    }
+
+    func updateTerm(_ term: String) {
+        guard self.term != term else { return }
+        self.term = term
+        if isViewLoaded { tableView.reloadSections(IndexSet(integer: 0), with: .none) }
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sections[section].count }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        switch section {
+        case 0: term
+        case 1: "教学安排"
+        default: nil
+        }
+    }
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let (title, detail, icon) = sections[indexPath.section][indexPath.row].copy
+        let cell = tableView.dequeueReusableCell(withIdentifier: "AcademicHub", for: indexPath)
+        var value = UIListContentConfiguration.subtitleCell()
+        value.text = title
+        value.secondaryText = detail
+        value.image = UIImage(systemName: icon)
+        value.imageProperties.tintColor = AppTheme.tintColor
+        value.textProperties.numberOfLines = 0
+        value.secondaryTextProperties.numberOfLines = 0
+        value.directionalLayoutMargins.top = 13
+        value.directionalLayoutMargins.bottom = 13
+        cell.contentConfiguration = value
+        cell.accessoryType = .disclosureIndicator
+        return cell
+    }
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        open(sections[indexPath.section][indexPath.row])
     }
 }
 
