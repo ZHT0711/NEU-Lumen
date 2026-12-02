@@ -9,7 +9,8 @@ final class NEULumenApp: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         let registered = backgroundDelegate.application(application, didFinishLaunchingWithOptions: options)
-        let pageRouter = CampusPageRouter { [environment] in environment.pendingActivityURL = $0 }
+        let environment = self.environment
+        let pageRouter = CampusPageRouter { environment.pendingActivityURL = $0 }
         AppDependencyManager.shared.add(dependency: environment)
         AppDependencyManager.shared.add(dependency: pageRouter)
         CampusAppShortcuts.updateAppShortcutParameters()
