@@ -49,11 +49,15 @@ class NativeServicesTests(unittest.TestCase):
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
     def test_grouped_native_navigation_with_accessible_grid(self):
-        source=(ROOT/'NEU-Lumen/Features/Services/NativeServicesCarousel.swift').read_text(encoding='utf-8')
-        for key in ['dynamicTypeSize', 'isAccessibilitySize', 'NativeCampusService.groups',
-                    'NativeServiceScrubber(', 'tabViewStyle(.page', 'accessibilityElement(children: .combine)', 'NativeServiceCardArt(service: service)', 'colorSchemeContrast']:
-            self.assertIn(key,source)
-        self.assertNotIn('Timer.publish',source)
+        folder = ROOT/'NEU-Lumen/Features/Services'
+        host = (folder/'NativeServicesCarousel.swift').read_text(encoding='utf-8')
+        services = (folder/'ServicesView.swift').read_text(encoding='utf-8')
+        for key in ['isAccessibilityCategory', 'NativeCampusService.groups', 'UICollectionViewCompositionalLayout',
+                    'NativeServiceCardArt(service: $0)', 'accessibilityContrast', 'accessibilityActivate()']:
+            self.assertIn(key, services)
+        self.assertIn('NativeServiceScrubber(', host)
+        self.assertIn('tabViewStyle(.page', host)
+        self.assertNotIn('Timer.publish', host + services)
 
     def test_mail_uses_isolated_world_and_epoch_guards(self):
         source=(ROOT/'NEU-Lumen/Core/Services/NativeMailStore.swift').read_text(encoding='utf-8')

@@ -5,18 +5,8 @@ struct ServiceAppIcon: View {
     let app: PortalApp
     @State private var loaded: (url: URL, image: UIImage)?
 
-    private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpShouldSetCookies = false
-        configuration.httpCookieStorage = nil
-        configuration.urlCache = nil
-        configuration.timeoutIntervalForRequest = 15
-        configuration.timeoutIntervalForResource = 25
-        return URLSession(configuration: configuration)
-    }()
-
     var body: some View {
-        let url = Self.resolve(app.iconUrl)
+        let url = ServiceIconImage.resolve(app.iconUrl)
         Group {
             if let loaded, loaded.url == url {
                 Image(uiImage: loaded.image).resizable().scaledToFit()
@@ -28,10 +18,26 @@ struct ServiceAppIcon: View {
         .task(id: url) {
             guard let url, loaded?.url != url else { return }
             loaded = nil
-            let image = await CampusImageCache.serviceIcons.image(at: url) { try await Self.fetch($0) }
+            let image = await ServiceIconImage.load(url)
             guard !Task.isCancelled, let image else { return }
             loaded = (url, image)
         }
+    }
+}
+
+enum ServiceIconImage {
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 15
+        configuration.timeoutIntervalForResource = 25
+        return URLSession(configuration: configuration)
+    }()
+
+    static func load(_ url: URL) async -> UIImage? {
+        await CampusImageCache.serviceIcons.image(at: url) { try await fetch($0) }
     }
 
     private static func fetch(_ url: URL) async throws -> Data {
@@ -42,7 +48,7 @@ struct ServiceAppIcon: View {
         return data
     }
 
-    private static func resolve(_ raw: String) -> URL? {
+    static func resolve(_ raw: String) -> URL? {
         let path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return nil }
         let address: String

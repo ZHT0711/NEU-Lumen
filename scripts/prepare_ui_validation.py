@@ -1203,8 +1203,8 @@ service_fixture('NEU-Lumen/Features/Services/NativeCampusPages.swift',
                 if ProcessInfo.processInfo.arguments.contains("--screen=native-bills") { section = "流水" }
 ''')
 service_fixture('NEU-Lumen/Features/Services/ServicesView.swift',
-                'catalogReadFailed = false; readingCatalog = false', r'''
-                    showDirectory = ProcessInfo.processInfo.arguments.contains("--screen=services-directory")
+                '            directory = false', r'''
+            directory = ProcessInfo.processInfo.arguments.contains("--screen=services-directory")
 ''')
 
 # Exercise the new telephone and map views with synthetic local data only.
