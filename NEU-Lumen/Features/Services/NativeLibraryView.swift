@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct CampusPhoneRow: View {
     let entry: CampusPhoneEntry
@@ -59,35 +60,100 @@ struct CampusPhoneRow: View {
 
 struct NativeLibraryView: View {
     @Environment(AppEnvironment.self) private var environment
+    @State private var destination: LibraryEntry?
 
     var body: some View {
-        List {
-            Section("查询与借阅") {
-                NavigationLink {
-                    PortalWebViewScreen(url: URL(string: "http://210.30.202.58:8991/F/-?func=find-b-0")!, nativeService: .library)
-                } label: {
-                    AcademicEntryCard(title: "馆藏书刊检索", subtitle: "书名、作者、索书号与馆藏复本", icon: "magnifyingglass")
-                }
-                NavigationLink {
-                    PortalWebViewScreen(url: NativeCampusService.library.entryURL(apps: environment.repository.apps), nativeService: .library)
-                } label: {
-                    AcademicEntryCard(title: "我的借阅与续借", subtitle: "借阅记录、归还日期与续借操作", icon: "book.closed")
-                }
+        LibraryTable(catalog: NativeCampusService.library.entryURL(apps: environment.repository.apps)) { destination = $0 }
+            .navigationDestination(item: $destination) { entry in
+                PortalWebViewScreen(url: entry.url, nativeService: entry.usesNativeForm ? .library : nil)
             }
-            Section {
-                NavigationLink {
-                    PortalWebViewScreen(url: URL(string: "http://www.lib.neu.edu.cn/page/jygz/")!)
-                } label: { Label("新生入馆与借阅指南", systemImage: "person.crop.rectangle") }
-                NavigationLink {
-                    PortalWebViewScreen(url: URL(string: "http://www.lib.neu.edu.cn/page/zy/gd/")!)
-                } label: { Label("电子资源导航", systemImage: "books.vertical") }
-                NavigationLink {
-                    PortalWebViewScreen(url: URL(string: "http://www.lib.neu.edu.cn/")!)
-                } label: { Label("图书馆公告与开放安排", systemImage: "building.columns") }
-            } header: { Text("读者服务") } footer: {
-                Text("馆藏和借阅来自学校图书馆。查询表单、复本表格与可识别操作在原生视图中呈现，续借结果以学校返回为准。")
-            }
-        }
+    }
+}
+
+private struct LibraryEntry: Hashable {
+    let title: String
+    var detail: String? = nil
+    let symbol: String
+    let url: URL
+    var usesNativeForm = false
+}
+
+private struct LibraryTable: UIViewControllerRepresentable {
+    let catalog: URL
+    let open: (LibraryEntry) -> Void
+
+    func makeUIViewController(context: Context) -> LibraryTableController {
+        LibraryTableController(catalog: catalog, open: open)
+    }
+
+    func updateUIViewController(_ controller: LibraryTableController, context: Context) {
+        controller.catalog = catalog
+        controller.open = open
+    }
+}
+
+private final class LibraryTableController: UITableViewController {
+    var catalog: URL
+    var open: (LibraryEntry) -> Void
+
+    init(catalog: URL, open: @escaping (LibraryEntry) -> Void) {
+        self.catalog = catalog
+        self.open = open
+        super.init(style: .insetGrouped)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "LibraryEntry")
+    }
+
+    private var sections: [[LibraryEntry]] {
+        [[
+            LibraryEntry(title: "馆藏书刊检索", detail: "书名、作者、索书号与馆藏复本", symbol: "magnifyingglass",
+                         url: URL(string: "http://210.30.202.58:8991/F/-?func=find-b-0")!, usesNativeForm: true),
+            LibraryEntry(title: "我的借阅与续借", detail: "借阅记录、归还日期与续借操作", symbol: "book.closed",
+                         url: catalog, usesNativeForm: true)
+        ], [
+            LibraryEntry(title: "新生入馆与借阅指南", symbol: "person.crop.rectangle",
+                         url: URL(string: "http://www.lib.neu.edu.cn/page/jygz/")!),
+            LibraryEntry(title: "电子资源导航", symbol: "books.vertical",
+                         url: URL(string: "http://www.lib.neu.edu.cn/page/zy/gd/")!),
+            LibraryEntry(title: "图书馆公告与开放安排", symbol: "building.columns",
+                         url: URL(string: "http://www.lib.neu.edu.cn/")!)
+        ]]
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sections[section].count }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        section == 0 ? "查询与借阅" : "读者服务"
+    }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        section == 1 ? "馆藏与借阅数据来自学校图书馆，续借结果以学校返回为准。" : nil
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let entry = sections[indexPath.section][indexPath.row]
+        let cell = tableView.dequeueReusableCell(withIdentifier: "LibraryEntry", for: indexPath)
+        var content = UIListContentConfiguration.subtitleCell()
+        content.text = entry.title
+        content.secondaryText = entry.detail
+        content.image = UIImage(systemName: entry.symbol)
+        content.imageProperties.tintColor = AppTheme.tintColor
+        content.secondaryTextProperties.numberOfLines = 0
+        cell.contentConfiguration = content
+        cell.accessoryType = .disclosureIndicator
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        open(sections[indexPath.section][indexPath.row])
     }
 }
 

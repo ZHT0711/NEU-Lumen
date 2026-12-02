@@ -75,8 +75,8 @@ class DownloadContracts(unittest.TestCase):
         view = VIEW.read_text()
         for label in ['下载管理', '下载原始PDF', '导出网页为 PDF']:
             self.assertIn(label, portal)
-        for token in ['.quickLookPreview($preview)', 'UIActivityViewController', '.confirmationDialog(',
-                      'store.cancel(record.id)', 'store.delete(deleting.id)', '.onChange(of: store.scope)',
+        for token in ['UITableViewDiffableDataSource', 'QLPreviewController()', 'UIActivityViewController', 'UIAlertController(',
+                      'store.cancel(record.id)', 'store.delete(record.id)', 'displayedScope != scope', 'self.store.scope == scope',
                       'BrowserDownloadCoordinator', 'activate(account: value.account, epoch: value.epoch)']:
             self.assertIn(token, view)
         self.assertNotIn('UIApplication.shared.open', STORE.read_text())

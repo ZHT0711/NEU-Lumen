@@ -18,6 +18,8 @@ final class CampusRootController: UIViewController {
         let networkRevision: Int
         let activityRunning: Bool
         let activityRefreshEnabled: Bool
+        let downloadAccount: String?
+        let sessionEpoch: UUID
     }
 
     private let environment: AppEnvironment
@@ -79,7 +81,8 @@ final class CampusRootController: UIViewController {
             State(phase: environment.session.phase, online: environment.session.networkAvailable,
                   reconnecting: environment.session.recoveringNetwork, networkRevision: environment.session.networkRevision,
                   activityRunning: environment.liveActivityManager.isRunning,
-                  activityRefreshEnabled: environment.dynamicIslandStore.backgroundRefresh)
+                  activityRefreshEnabled: environment.dynamicIslandStore.backgroundRefresh,
+                  downloadAccount: environment.liveActivityAccount, sessionEpoch: environment.session.requestEpoch)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observeSession() }
         }
@@ -91,6 +94,9 @@ final class CampusRootController: UIViewController {
         if let previousState, previousState.activityRunning != state.activityRunning ||
                 previousState.activityRefreshEnabled != state.activityRefreshEnabled {
             CampusBackgroundRefresh.shared.schedule()
+        }
+        if previousState?.sessionEpoch != state.sessionEpoch || previousState?.downloadAccount != state.downloadAccount {
+            BrowserDownloadStore.shared.activate(account: state.downloadAccount, epoch: state.sessionEpoch)
         }
         previousState = state
     }
@@ -186,7 +192,6 @@ private struct CampusSystemCoordinators: View {
     var body: some View {
         Color.clear
             .background { LiveActivityCoordinator() }
-            .background { BrowserDownloadCoordinator() }
             .background { CampusReminderCoordinator() }
             .background { CampusIntelligenceCoordinator() }
             .background { CampusWidgetCoordinator() }
