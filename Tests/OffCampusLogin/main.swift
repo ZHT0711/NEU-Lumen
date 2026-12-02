@@ -291,6 +291,9 @@ MockPortalProtocol.handle = { request in
         // 正常的校园网 302 必须算可达，不能强制转向 WebVPN。
         return (302, ["Location":"/selflogin/login.aspx"], "")
     }
+    if url.host == "jwxt.neu.edu.cn" && url.path == "/" {
+        return (403, [:], "academic probe unavailable")
+    }
     if url.host == "pass.neu.edu.cn" {
         let service = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "service" }!.value!
         precondition(request.value(forHTTPHeaderField: "Cookie")?.contains("fixture-cas") == true)
