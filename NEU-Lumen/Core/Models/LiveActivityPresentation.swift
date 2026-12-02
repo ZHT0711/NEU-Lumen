@@ -220,41 +220,57 @@ struct LiveActivityContentState: Codable, Hashable {
         return URL(string: "neulumen://activity/\(path)\(query)")!
     }
 
-    /// The system, not an app-background poll, owns the boundary notification.
+    static let accountFreshness: TimeInterval = 30 * 60
+    static let scheduleFreshness: TimeInterval = 24 * 3600
+    static let gradesFreshness: TimeInterval = 24 * 3600
+
+    /// The displayed claim expires at the earlier of the next event boundary and
+    /// the age limit of the source data used to make it.
     var freshnessDeadline: Date? {
-        let boundary: Date?
-        if isScheduledCountdown { boundary = startDate }
-        else if ["nextCourse", "planner"].contains(kind), let startDate, startDate > updatedAt { boundary = startDate }
-        else if let endDate { boundary = endDate }
-        else if kind == "custom" { boundary = nil }
-        else { boundary = updatedAt.addingTimeInterval(1800) }
-        return [boundary, staleAfter].compactMap { $0 }.min()
+        let lifetime: TimeInterval?
+        switch kind {
+        case "cardBalance", "netBalance", "assignments":
+            lifetime = Self.accountFreshness
+        case "electricBalance":
+            lifetime = value == "未绑定" && updatedAt == .distantPast ? nil : Self.accountFreshness
+        case "academicOverview":
+            lifetime = Self.gradesFreshness
+        default:
+            lifetime = nil
+        }
+        return [countdownDate, staleAfter, lifetime.map { updatedAt.addingTimeInterval($0) }].compactMap { $0 }.min()
+    }
+
+    func isExpired(at date: Date) -> Bool {
+        freshnessDeadline.map { $0 <= date } ?? false
     }
 
     func displayTitle(isStale: Bool) -> String {
         guard isStale else { return title }
         if isScheduledCountdown { return kind == "scheduledExam" ? "已到考试时间" : "已到上课时间" }
-        if ["nextCourse", "planner", "dayOverview", "assignments"].contains(kind),
-           phase == "finished" || phase == "empty" || title.contains("已结束") || title.contains("已完成") {
-            return kind == "nextCourse" ? "课程与日程" : kind == "planner" ? "个人日程" : kind == "assignments" ? "学习作业" : "今日总览"
+        switch kind {
+        case "nextCourse": return "课程与日程"
+        case "planner": return "个人日程"
+        case "dayOverview": return "今日总览"
+        case "assignments": return "学习作业"
+        case "cardBalance": return "校园卡余额"
+        case "netBalance": return "校园网余额"
+        case "electricBalance": return "宿舍电量"
+        case "academicOverview": return "学业总览"
+        default: return "自定义内容"
         }
-        return title
     }
     func displaySecondary(isStale: Bool) -> String? {
-        guard let text = LiveActivityText.optional(secondaryValue, bytes: 256) else { return nil }
-        if isStale && (phase != nil || ["即将", "进行中", "已结束", "已完成", "已截止", "已到期"].contains(where: text.contains)) { return nil }
-        return text
+        isStale ? nil : LiveActivityText.optional(secondaryValue, bytes: 256)
     }
     func displaySubtitle(isStale: Bool) -> String? {
-        if isStale && (kind == "dayOverview" || ["即将", "已结束", "已完成"].contains(where: subtitle.contains)) { return nil }
-        return LiveActivityText.optional(subtitle, bytes: 640)
+        isStale ? nil : LiveActivityText.optional(subtitle, bytes: 640)
     }
     func visibleDetails(isStale: Bool) -> [LiveActivityDetail] {
-        (detailItems ?? []).filter { !isStale || $0.isTimeSensitive != true }
+        isStale ? [] : (detailItems ?? [])
     }
     func displayValue(isStale: Bool) -> String {
-        if isStale && (countdownDate != nil || phase != nil || kind == "dayOverview" || kind == "assignments") { return "待更新" }
-        return value
+        isStale ? "待更新" : value
     }
 
     var isScheduledCountdown: Bool { kind == "scheduledCourse" || kind == "scheduledExam" }

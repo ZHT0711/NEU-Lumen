@@ -242,9 +242,12 @@ timedState.detailItems = [LiveActivityDetail(label: "教师", value: "合成教�
     LiveActivityDetail(label: "后续", value: "合成下一项", isTimeSensitive: true)]
 precondition(timedState.freshnessDeadline == timedState.startDate)
 precondition(timedState.displaySecondary(isStale: true) == nil)
-precondition(timedState.visibleDetails(isStale: true).map(\.label) == ["教师"])
+precondition(timedState.visibleDetails(isStale: true).isEmpty)
+precondition(timedState.displayTitle(isStale: true) == "课程与日程")
 precondition(timedState.displayValue(isStale: true) == "待更新")
-timedState.updatedAt = Date(timeIntervalSinceReferenceDate: 220)
+precondition(!timedState.isExpired(at: Date(timeIntervalSinceReferenceDate: 199)))
+precondition(timedState.isExpired(at: Date(timeIntervalSinceReferenceDate: 200)))
+// An ongoing class may still use a timetable fetched before class started.
 timedState.phase = "ongoing"
 timedState.countdownTarget = "end"
 precondition(timedState.freshnessDeadline == timedState.endDate)
@@ -263,6 +266,29 @@ var plainCustom = liveFixture("custom")
 precondition(plainCustom.freshnessDeadline == nil)
 plainCustom.staleAfter = Date(timeIntervalSinceReferenceDate: 120)
 precondition(plainCustom.freshnessDeadline == plainCustom.staleAfter)
+precondition(plainCustom.displayTitle(isStale: true) == "自定义内容")
+
+for kind in ["cardBalance", "netBalance", "electricBalance", "assignments", "academicOverview"] {
+    var snapshot = liveFixture(kind)
+    snapshot.secondaryValue = "旧来源内容"
+    let timeout = kind == "academicOverview" ? LiveActivityContentState.gradesFreshness : LiveActivityContentState.accountFreshness
+    let expiry = snapshot.updatedAt.addingTimeInterval(timeout)
+    // Even a far-away due date can't keep an older network snapshot alive.
+    snapshot.endDate = expiry.addingTimeInterval(3600)
+    precondition(!snapshot.isExpired(at: expiry.addingTimeInterval(-1)))
+    precondition(snapshot.isExpired(at: expiry))
+    precondition(snapshot.displayValue(isStale: true) == "待更新")
+    precondition(snapshot.displayTitle(isStale: true) != snapshot.title)
+    precondition(snapshot.displaySecondary(isStale: true) == nil)
+    precondition(snapshot.visibleDetails(isStale: true).isEmpty)
+}
+var unverifiedBalance = liveFixture("netBalance")
+unverifiedBalance.updatedAt = .distantPast
+precondition(unverifiedBalance.isExpired(at: Date()))
+var renewedBalance = liveFixture("netBalance")
+let originalExpiry = renewedBalance.freshnessDeadline!
+renewedBalance.updatedAt = originalExpiry
+precondition(!renewedBalance.isExpired(at: originalExpiry))
 for kind in liveFixtureKinds {
     var destination = liveFixture(kind)
     destination.destinationPath = "https://untrusted.invalid"

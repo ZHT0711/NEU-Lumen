@@ -151,7 +151,10 @@ extension PortalRepository {
         weekCache[start] = items
         weekCache[Calendar.current.date(byAdding: .day, value: 7, to: start)!] = []
         weekCache[Calendar.current.date(byAdding: .day, value: -7, to: start)!] = []
-        for key in weekCache.keys { weekStates[key] = .loaded }
+        for key in weekCache.keys {
+            weekStates[key] = .loaded
+            weekUpdatedAt[key] = Date()
+        }
         weekState = .loaded
         gradesUpdatedAt = Date()
         netUpdatedAt = Date()
@@ -935,10 +938,11 @@ func runLiveActivityChecks(_ manager: DynamicIslandActivityManager) async {
             "Native start failed: \(manager.status) \(manager.lastError ?? "")")
         let firstID = active()[0].id
         request.state?.title = "已更新的原生实时活动"
-        manager.synchronize(request)
-        try await manager.settleForValidation()
+        request.isForeground = false
+        await manager.synchronizeInBackground(request)
         try await waitFor({ active().first?.id == firstID && active().first?.content.state.title == request.state?.title },
             "Native update did not propagate: id=\(active().first?.id ?? "none"), title=\(active().first?.content.state.title ?? "none")")
+        request.isForeground = true
 
         request.state?.accent = "pink"
         request.state?.symbolName = "heart.fill"

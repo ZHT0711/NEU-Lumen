@@ -53,6 +53,7 @@ final class DynamicIslandStore {
 
     private struct Persisted: Codable {
         var enabled: Bool = true
+        var backgroundRefresh: Bool = true
         var kind: String = ContentKind.nextCourse.rawValue
         var customTitle: String = "东大提醒"
         var customSubtitle: String = "自定义你的实时活动内容"
@@ -65,12 +66,13 @@ final class DynamicIslandStore {
 
         init() {}
         private enum CodingKeys: String, CodingKey {
-            case enabled, kind, customTitle, customSubtitle, customValue, customIcon, accent,
+            case enabled, backgroundRefresh, kind, customTitle, customSubtitle, customValue, customIcon, accent,
                  showProgress, customDeadlineEnabled, customDeadline
         }
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+            backgroundRefresh = try values.decodeIfPresent(Bool.self, forKey: .backgroundRefresh) ?? true
             kind = try values.decodeIfPresent(String.self, forKey: .kind) ?? ContentKind.nextCourse.rawValue
             customTitle = try values.decodeIfPresent(String.self, forKey: .customTitle) ?? "东大提醒"
             customSubtitle = try values.decodeIfPresent(String.self, forKey: .customSubtitle) ?? "自定义你的实时活动内容"
@@ -87,6 +89,7 @@ final class DynamicIslandStore {
     private let defaults: UserDefaults
 
     var enabled = true { didSet { save() } }
+    var backgroundRefresh = true { didSet { save() } }
     var kind: ContentKind = .nextCourse { didSet { save() } }
     var customTitle = "东大提醒" { didSet { save() } }
     var customSubtitle = "自定义你的实时活动内容" { didSet { save() } }
@@ -102,6 +105,7 @@ final class DynamicIslandStore {
         guard let data = defaults.data(forKey: Self.storageKey),
               let value = try? JSONDecoder().decode(Persisted.self, from: data) else { return }
         enabled = value.enabled
+        backgroundRefresh = value.backgroundRefresh
         kind = ContentKind(rawValue: value.kind) ?? .nextCourse
         customTitle = String(value.customTitle.prefix(80))
         customSubtitle = String(value.customSubtitle.prefix(160))
@@ -116,6 +120,7 @@ final class DynamicIslandStore {
 
     func reset() {
         enabled = true
+        backgroundRefresh = true
         kind = .nextCourse
         customTitle = "东大提醒"
         customSubtitle = "自定义你的实时活动内容"
@@ -130,6 +135,7 @@ final class DynamicIslandStore {
     private func save() {
         var value = Persisted()
         value.enabled = enabled
+        value.backgroundRefresh = backgroundRefresh
         value.kind = kind.rawValue
         value.customTitle = String(customTitle.prefix(80))
         value.customSubtitle = String(customSubtitle.prefix(160))

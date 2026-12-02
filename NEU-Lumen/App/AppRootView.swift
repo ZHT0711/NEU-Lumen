@@ -64,6 +64,8 @@ struct AppRootView: View {
             if phase == .background { CampusBackgroundRefresh.shared.schedule() }
             if phase == .active { environment.session.applicationDidBecomeActive() }
         }
+        .onChange(of: environment.liveActivityManager.isRunning) { _, _ in CampusBackgroundRefresh.shared.schedule() }
+        .onChange(of: environment.dynamicIslandStore.backgroundRefresh) { _, _ in CampusBackgroundRefresh.shared.schedule() }
         .animation(.easeInOut(duration: 0.25), value: environment.session.phase)
     }
 }

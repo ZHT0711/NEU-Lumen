@@ -884,14 +884,24 @@ final class PortalRepository {
         return true
     }
 
-    private func activitySchedule(now: Date, dayOnly: Bool = false, localOnly: Bool = false) -> LiveActivitySchedule {
+    private func activityScheduleSourceRange(now: Date, dayOnly: Bool) -> (first: Date, end: Date) {
         let range = activityRange(now: now, dayOnly: dayOnly)
         // Yesterday is needed only to retain an overnight event intersecting today.
-        let sourceFirst = Calendar.current.date(byAdding: .day, value: -1, to: range.first)!
-        let portal = localOnly ? [] : effectivePortalOccurrences(from: sourceFirst, to: range.end)
-        return LiveActivitySchedule.snapshot(portal + localOccurrences(from: sourceFirst, to: range.end),
+        return (Calendar.current.date(byAdding: .day, value: -1, to: range.first)!, range.end)
+    }
+
+    private func activityScheduleReadAt(now: Date, dayOnly: Bool = false) -> Date? {
+        let range = activityScheduleSourceRange(now: now, dayOnly: dayOnly)
+        return requiredPortalWeeks(from: range.first, to: range.end).compactMap { weekUpdatedAt[$0] }.min()
+    }
+
+    private func activitySchedule(now: Date, dayOnly: Bool = false, localOnly: Bool = false) -> LiveActivitySchedule {
+        let range = activityRange(now: now, dayOnly: dayOnly)
+        let source = activityScheduleSourceRange(now: now, dayOnly: dayOnly)
+        let portal = localOnly ? [] : effectivePortalOccurrences(from: source.first, to: source.end)
+        return LiveActivitySchedule.snapshot(portal + localOccurrences(from: source.first, to: source.end),
             from: range.first, to: range.end, at: now,
-            portalLoaded: localOnly || portalRangeIsLoaded(from: sourceFirst, to: range.end))
+            portalLoaded: localOnly || portalRangeIsLoaded(from: source.first, to: source.end))
     }
 
     // MARK: - 定时实时活动
@@ -1063,37 +1073,36 @@ final class PortalRepository {
     /// 自定义变量和作业只读当前账号现有缓存，不暗中登录三方平台。
     func prepareLiveActivityData(for store: DynamicIslandStore, force: Bool = false) async {
         await ensureLoadedForCurrentUser()
-        guard hasCurrentLiveActivityAccount, store.enabled else { return }
-        let generation = accountGeneration
+        guard hasCurrentLiveActivityAccount, store.enabled, !Task.isCancelled else { return }
+        let now = Date()
         switch store.kind {
         case .nextCourse, .dayOverview:
-            let now = Date()
-            let range = activityRange(now: now, dayOnly: store.kind == .dayOverview)
-            let first = Calendar.current.date(byAdding: .day, value: -1, to: range.first)!
-            var weeks = Set<Date>()
-            var day = first
-            while day < range.end {
-                weeks.insert(LiveActivityDataPolicy.portalWeekStart(for: day))
-                if let source = holidays.replacementDates[PortalDate.isoDay(day)], let date = PortalDate.day(source) {
-                    weeks.insert(LiveActivityDataPolicy.portalWeekStart(for: date))
-                }
-                day = Calendar.current.date(byAdding: .day, value: 1, to: day)!
-            }
-            for week in weeks.sorted() {
-                await loadWeek(containing: week, force: force)
-                guard generation == accountGeneration, hasCurrentLiveActivityAccount, !Task.isCancelled else { return }
-            }
+            let range = activityScheduleSourceRange(now: now, dayOnly: store.kind == .dayOverview)
+            let refreshSince = now.addingTimeInterval(-LiveActivityContentState.accountFreshness)
+            _ = await loadSchedule(from: range.first, to: range.end, force: force, refreshSince: refreshSince)
         case .cardBalance:
-            await loadCardBalance(force: force)
+            if force || !DataFreshness.isFresh(cardUpdatedAt, for: LiveActivityContentState.accountFreshness / 2, now: now) {
+                await loadCardBalance(force: force)
+            }
         case .netBalance:
-            await loadNetInfo(force: force)
+            if force || !DataFreshness.isFresh(netUpdatedAt, for: LiveActivityContentState.accountFreshness / 2, now: now) {
+                await loadNetInfo(force: force)
+            }
         case .electricBalance:
-            await loadElectric(force: force)
+            if force || !DataFreshness.isFresh(electricUpdatedAt, for: LiveActivityContentState.accountFreshness / 2, now: now) {
+                await loadElectric(force: force)
+            }
         case .academicOverview:
-            await loadGrades(force: force)
-        case .planner, .assignments, .custom:
-            // PlannerEventStore loads synchronously. AssignmentCacheStore was
-            // restored by ensureLoadedForCurrentUser; missing templates stay unread.
+            if force || !DataFreshness.isFresh(gradesUpdatedAt, for: LiveActivityContentState.gradesFreshness / 2, now: now) {
+                await loadGrades(force: true)
+            }
+        case .assignments:
+            if force, let cookies = try? await session.moocCookies(includeBrowser: true),
+               cookies.contains(where: LearningPlatform.mooc.ownsCookie) {
+                await loadAssignments(.mooc, force: true)
+            }
+        case .planner, .custom:
+            // Both use the current account's local data after hydration.
             break
         }
     }
@@ -1758,6 +1767,14 @@ final class PortalRepository {
         LiveActivityAssignments(cg: cgReport, reports: assignmentReports)
     }
 
+    private var activityAssignmentsReadAt: Date? {
+        let dates = [LearningPlatform.mooc, .chaoxing].compactMap { platform -> Date? in
+            guard assignmentReports[platform] != nil else { return nil }
+            return assignmentUpdatedAt[platform] ?? .distantPast
+        }
+        return (dates + (cgReport == nil ? [] : [cgUpdatedAt ?? .distantPast])).min()
+    }
+
     private func activityTemplateSnapshot(now: Date, keys: Set<String>) -> (values: [String: String], expiration: Date?) {
         var values: [String: String] = [:]
         var expirations: [Date] = []
@@ -1776,6 +1793,9 @@ final class PortalRepository {
         }
         if !keys.isDisjoint(with: ["course", "room", "start", "end"]) {
             let schedule = activitySchedule(now: now)
+            if let timestamp = activityScheduleReadAt(now: now) {
+                expirations.append(timestamp.addingTimeInterval(LiveActivityContentState.scheduleFreshness))
+            }
             if let next = schedule.next {
                 values["course"] = next.occurrence.slot.name
                 values["room"] = next.occurrence.slot.room
@@ -1789,26 +1809,28 @@ final class PortalRepository {
         }
         if keys.contains("card") {
             values["card"] = LiveActivityDataPolicy.money(cardBalance?.balance)
-            if let timestamp = cardUpdatedAt { expirations.append(timestamp.addingTimeInterval(1800)) }
+            if values["card"] != nil { expirations.append((cardUpdatedAt ?? .distantPast).addingTimeInterval(LiveActivityContentState.accountFreshness)) }
         }
         if keys.contains("net") {
             values["net"] = LiveActivityDataPolicy.money(netInfo?.balance)
-            if let timestamp = netUpdatedAt { expirations.append(timestamp.addingTimeInterval(1800)) }
+            if values["net"] != nil { expirations.append((netUpdatedAt ?? .distantPast).addingTimeInterval(LiveActivityContentState.accountFreshness)) }
         }
         if keys.contains("electric"), let electric = electricInfo {
             if electric.unbound { values["electric"] = "未绑定" }
             else if let kwh = electric.remainKwh, kwh.isFinite { values["electric"] = String(format: "%.1f kWh", kwh) }
-            if let timestamp = electricUpdatedAt { expirations.append(timestamp.addingTimeInterval(1800)) }
+            if values["electric"] != nil, !electric.unbound {
+                expirations.append((electricUpdatedAt ?? .distantPast).addingTimeInterval(LiveActivityContentState.accountFreshness))
+            }
         }
         if keys.contains("pending") {
             values["pending"] = activityAssignments.pendingText
-            if let timestamp = ([cgUpdatedAt].compactMap { $0 } + Array(assignmentUpdatedAt.values)).min() {
-                expirations.append(timestamp.addingTimeInterval(1800))
+            if values["pending"] != nil, let timestamp = activityAssignmentsReadAt {
+                expirations.append(timestamp.addingTimeInterval(LiveActivityContentState.accountFreshness))
             }
         }
         if keys.contains("gpa"), gradesCache != nil, let gpa = LiveActivityAcademic(semesters: grades).gpa {
             values["gpa"] = String(format: "%.2f", gpa)
-            if let timestamp = gradesUpdatedAt { expirations.append(timestamp.addingTimeInterval(1800)) }
+            expirations.append((gradesUpdatedAt ?? .distantPast).addingTimeInterval(LiveActivityContentState.gradesFreshness))
         }
         return (values, expirations.min())
     }
@@ -1847,14 +1869,16 @@ final class PortalRepository {
             let local = store.kind == .planner
             let schedule = activitySchedule(now: now, localOnly: local)
             guard schedule.isReady else { return nil }
+            let readAt = local ? nil : activityScheduleReadAt(now: now)
+            let expiration = readAt?.addingTimeInterval(LiveActivityContentState.scheduleFreshness)
             guard let next = schedule.next else {
                 let empty = schedule.availability == .empty
                 return content(local ? (empty ? "近期暂无个人日程" : "范围内日程已结束") :
                     (empty ? "暂无后续课程或日程" : "课程与日程已结束"),
                     subtitle: local ? "未来七天的本机日程已读取" : "未来七个自然日的课表与日程已读取",
-                    value: empty ? "无事项" : "已结束", destination: "course",
+                    value: empty ? "无事项" : "已结束", updatedAt: readAt ?? .distantPast, destination: "course",
                     details: [detail("范围", "未来七个自然日"), detail("已加载", "\(schedule.items.count) 项")].compactMap { $0 },
-                    phase: empty ? "empty" : "finished", staleAfter: dayEnd)
+                    phase: empty ? "empty" : "finished", staleAfter: min(dayEnd, expiration ?? dayEnd))
             }
             let ongoing = next.isOngoing(at: now)
             let personal = next.occurrence.slot.kind == "custom"
@@ -1866,10 +1890,10 @@ final class PortalRepository {
             var details = schedule.expandedDetails(for: next, at: now, note: note)
             if !local && !schedule.portalLoaded, let row = detail("来源", "课表尚未完整读取") { details.insert(row, at: 0) }
             return content(next.occurrence.slot.name, subtitle: "\(room) · \(date)\(partial)",
-                value: LiveActivityDataPolicy.countdown(to: ongoing ? next.end : next.start, at: now),
+                value: "", updatedAt: readAt ?? .distantPast,
                 start: next.start, end: next.end, secondary: ongoing ? "进行中" : "即将开始",
                 progress: next.progress(at: now), countdown: label, destination: "course",
-                details: details, phase: ongoing ? "ongoing" : "upcoming")
+                details: details, phase: ongoing ? "ongoing" : "upcoming", staleAfter: expiration)
         case .cardBalance:
             guard let balance = LiveActivityDataPolicy.money(cardBalance?.balance), let updatedAt = cardUpdatedAt else { return nil }
             return content("校园卡余额", subtitle: cardWarning == nil ? "最近同步的真实可用余额" : "本次同步失败，保留上次真实余额",
@@ -1924,9 +1948,8 @@ final class PortalRepository {
         case .assignments:
             let assignments = activityAssignments
             guard assignments.hasLoadedData else { return nil }
-            let timestamps = [cgUpdatedAt].compactMap { $0 } + Array(assignmentUpdatedAt.values)
-            let timestamp = timestamps.max() ?? .distantPast
-            let expiration = timestamps.min()?.addingTimeInterval(1800)
+            let timestamp = activityAssignmentsReadAt ?? .distantPast
+            let expiration = assignments.pending.compactMap(\.deadline).filter { $0 > now }.min()
             let coverage = "仅汇总已同步的 \(assignments.loadedPlatformCount) 个平台" + (assignments.hasUnreadData ? " · 部分未读取" : "")
             let taskDetails = [detail("平台", "已同步 \(assignments.loadedPlatformCount) 个"),
                                detail("覆盖", assignments.hasUnreadData ? "部分未读取，不视为零待办" : "仅统计已同步作业"),
@@ -1955,6 +1978,7 @@ final class PortalRepository {
             let schedule = activitySchedule(now: now, dayOnly: true)
             guard schedule.isReady else { return nil }
             let next = schedule.next
+            let readAt = activityScheduleReadAt(now: now, dayOnly: true)
             let summary = next.map { ($0.isOngoing(at: now) ? "正在进行：" : "下一项：") + $0.occurrence.slot.name }
                 ?? (schedule.items.isEmpty ? "今天暂无已加载事项" : "今天已加载的事项已全部结束")
             let count = schedule.items.count
@@ -1967,11 +1991,13 @@ final class PortalRepository {
                 if let row = detail("时间地点", LiveActivityDataPolicy.dateText(next.start, format: "HH:mm") + " " + LiveActivityText.clean(next.occurrence.slot.room)) { dayDetails.append(row) }
             }
             if !schedule.portalLoaded, let row = detail("来源", "课表未完整读取") { dayDetails.insert(row, at: 0) }
-            let boundary = next.map { $0.isOngoing(at: now) ? $0.end : $0.start } ?? dayEnd
+            let boundary = schedule.items.flatMap { [$0.start, $0.end] }.filter { $0 > now }.min() ?? dayEnd
             return content("今日总览", subtitle: schedule.portalLoaded ? summary : summary + " · 课表未完整读取",
-                value: "剩余 \(schedule.remainingCount)", secondary: "已结束 \(schedule.finishedCount) / 已加载 \(count)",
+                value: "剩余 \(schedule.remainingCount)", updatedAt: readAt ?? .distantPast,
+                secondary: "已结束 \(schedule.finishedCount) / 已加载 \(count)",
                 progress: count > 0 ? Double(schedule.finishedCount) / Double(count) : nil, destination: "course",
-                details: dayDetails, phase: schedule.availability.rawValue, staleAfter: min(dayEnd, boundary))
+                details: dayDetails, phase: schedule.availability.rawValue,
+                staleAfter: min(dayEnd, boundary, readAt?.addingTimeInterval(LiveActivityContentState.scheduleFreshness) ?? dayEnd))
         case .academicOverview:
             guard gradesCache != nil else { return nil }
             let academic = LiveActivityAcademic(semesters: grades)
@@ -2205,9 +2231,33 @@ final class AppEnvironment {
         self.repository = PortalRepository(session: store)
         self.dynamicIslandStore = DynamicIslandStore()
         store.onAccountWillLogout = { [weak manager = self.liveActivityManager] in
-            manager?.cancelScheduledCountdown()
+            manager?.synchronize(.init(enabled: false, accountID: nil, campus: "", state: nil,
+                                       isForeground: false, refreshDate: Date()))
             if #available(iOS 26.0, *) { AcademicExamAlarmStore.shared.activate(owner: nil) }
         }
-        CampusBackgroundRefresh.shared.configure(session: store, repository: self.repository)
+        CampusBackgroundRefresh.shared.configure(environment: self)
+    }
+
+    func liveActivityRequest(foreground: Bool, now: Date = Date()) -> DynamicIslandActivityManager.Request {
+        let store = dynamicIslandStore
+        let state = session.phase == .loggedIn && store.enabled ? repository.liveActivityState(store: store, now: now) : nil
+        let scheduledValidation: DynamicIslandActivityManager.ScheduledValidation?
+        if let event = liveActivityManager.scheduledCountdown?.event,
+           let isCurrent = repository.scheduledLiveActivityIsCurrent(event) {
+            scheduledValidation = .init(event: event, isCurrent: isCurrent)
+        } else {
+            scheduledValidation = nil
+        }
+        return .init(enabled: store.enabled, accountID: liveActivityAccount, campus: repository.campus.title,
+            state: state, isForeground: foreground, refreshDate: now,
+            contentReady: !store.enabled || state != nil || repository.liveActivityDataIsReady(for: store.kind, now: now),
+            canRetainPrevious: store.kind != .electricBalance || !repository.hasCurrentLiveActivityAccount,
+            contentKind: store.kind.rawValue, scheduledValidation: scheduledValidation)
+    }
+
+    var liveActivityAccount: String? {
+        guard session.phase == .loggedIn, let user = session.user else { return nil }
+        let account = user.sid.isEmpty ? user.uid : user.sid
+        return account.isEmpty ? nil : account
     }
 }

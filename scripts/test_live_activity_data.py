@@ -29,7 +29,8 @@ class LiveActivityDataContracts(unittest.TestCase):
         self.assertNotIn('.task(id: context.date)', COORDINATOR)
         self.assertIn('prepareLiveActivityData(for: store, force: true)', COORDINATOR)
         prepare = REPOSITORY.split('func prepareLiveActivityData(', 1)[1].split('// MARK: - 成绩', 1)[0]
-        self.assertIn('case .planner, .assignments, .custom:', prepare)
+        self.assertIn('case .planner, .custom:', prepare)
+        self.assertIn('await loadAssignments(.mooc, force: true)', prepare)
         self.assertNotIn('loadCGAssignments', prepare)
 
     def test_optional_payload_and_countdown_target_contract(self):
@@ -43,7 +44,7 @@ class LiveActivityDataContracts(unittest.TestCase):
         self.assertIn('countdownTitle == "距上课"', attributes)
         self.assertIn('state.countdownDate', widget)
         compact = widget.split('} compactTrailing: {', 1)[1].split('} minimal:', 1)[0]
-        self.assertIn('ActivityCompactValue(state: context.state, isStale: context.isStale)', compact)
+        self.assertIn('ActivityCompactValue(state: context.state, isStale: isStale)', compact)
         self.assertIn('.whenDynamicIslandFits()', compact)
         compact_value = widget.split('private struct ActivityCompactValue: View', 1)[1].split('private extension View', 1)[0]
         self.assertIn('Text(timerInterval:', compact_value)
@@ -66,7 +67,7 @@ class LiveActivityDataContracts(unittest.TestCase):
             'netBalance': ['net.flowFromPortal', 'net.usageFacts', 'syncDetail(netUpdatedAt)'],
             'electricBalance': ['electric.roomLabel', 'electric.roomNo', 'electric.lastReadAt', 'electric.unbound'],
             'assignments': ['assignments.loadedPlatformCount', 'assignments.completedCount', 'next.deadline', 'details: nearestDetails'],
-            'dayOverview': ['courseCount', 'schedule.remainingCount', 'next.occurrence.slot.name', 'min(dayEnd, boundary)'],
+            'dayOverview': ['courseCount', 'schedule.remainingCount', 'next.occurrence.slot.name', 'min(dayEnd, boundary,'],
             'academicOverview': ['academic.semester?.name', 'academic.credits', 'academic.weightedAverage', 'academic.scoredCount'],
             'custom': ['store.customSubtitle', 'store.customValue', 'customDetails', 'snapshot.expiration', 'store.customIcon'],
         }
@@ -80,7 +81,7 @@ class LiveActivityDataContracts(unittest.TestCase):
         self.assertIn('maximumDetails = 6', model)
         self.assertIn('payloadBudget = 3200', model)
         self.assertIn('fields.append(row.value); fields.append(row.label)', model)
-        self.assertIn('isTimeSensitive != true', model)
+        self.assertIn('isStale ? [] : (detailItems ?? [])', model)
         self.assertIn('displaySecondary(isStale:', model)
         self.assertIn('freshnessDeadline', model)
         manager = (ROOT / 'NEU-Lumen/Core/Services/DynamicIslandActivityManager.swift').read_text()

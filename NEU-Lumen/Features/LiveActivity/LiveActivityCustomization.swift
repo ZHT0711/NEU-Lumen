@@ -194,52 +194,58 @@ struct LiveActivityContentPreview: View {
 
     var body: some View {
         if let state {
+            let now = Date()
+            let isStale = state.isExpired(at: now)
+            let title = state.displayTitle(isStale: isStale)
+            let value = state.displayValue(isStale: isStale)
             VStack(spacing: 16) {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: state.symbol)
                         .font(.title2).foregroundStyle(LiveActivityAppearance.color(state.accent))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 5) {
-                        LiveActivitySymbolText(text: state.title, accent: state.accent).font(.headline).lineLimit(2)
-                        LiveActivitySymbolText(text: state.subtitle, accent: state.accent).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                        if let secondary = state.secondaryValue, !secondary.isEmpty {
+                        LiveActivitySymbolText(text: title, accent: state.accent).font(.headline).lineLimit(2)
+                        if let subtitle = state.displaySubtitle(isStale: isStale) {
+                            LiveActivitySymbolText(text: subtitle, accent: state.accent).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                        }
+                        if let secondary = state.displaySecondary(isStale: isStale) {
                             Text(secondary).font(.caption).foregroundStyle(LiveActivityAppearance.color(state.accent)).lineLimit(2)
                         }
                     }
                     Spacer(minLength: 0)
-                    LiveActivitySymbolText(text: state.value, accent: state.accent).font(.subheadline.monospacedDigit().bold())
+                    LiveActivitySymbolText(text: value, accent: state.accent).font(.subheadline.monospacedDigit().bold())
                         .foregroundStyle(LiveActivityAppearance.color(state.accent))
                         .lineLimit(2).minimumScaleFactor(0.7)
                 }
-                if let target = countdownTarget(state), target > Date() {
+                if !isStale, let target = state.countdownDate, target > now {
                     HStack {
                         Text(state.countdownTitle ?? "倒计时").font(.caption).foregroundStyle(.secondary)
                         Spacer()
-                        Text(timerInterval: Date()...target, countsDown: true).font(.caption.monospacedDigit())
+                        Text(timerInterval: now...target, countsDown: true).font(.caption.monospacedDigit())
                             .multilineTextAlignment(.trailing).frame(width: 100)
                     }
                 }
-                if let progress = state.progress, progress.isFinite {
+                if !isStale, let progress = state.progress, progress.isFinite {
                     ProgressView(value: min(max(progress, 0), 1)).tint(LiveActivityAppearance.color(state.accent))
                 }
                 HStack {
                     Image(systemName: state.symbol).foregroundStyle(LiveActivityAppearance.color(state.accent))
                     Spacer(minLength: 40)
-                    if state.staleAfter.map({ $0 <= Date() }) == true {
+                    if isStale {
                         Image(systemName: "arrow.clockwise").foregroundStyle(.white).accessibilityLabel("内容待更新")
-                    } else if let target = state.countdownDate, target > Date() {
-                        Text(timerInterval: Date()...target, countsDown: true)
+                    } else if let target = state.countdownDate, target > now {
+                        Text(timerInterval: now...target, countsDown: true)
                             .foregroundStyle(.white).font(.caption.monospacedDigit())
                             .multilineTextAlignment(.trailing).frame(width: 80)
                     } else {
-                        Text(state.countdownDate != nil ? "待更新" : state.value.isEmpty ? String(state.title.prefix(2)) : state.value)
+                        Text(value.isEmpty ? String(title.prefix(2)) : value)
                             .foregroundStyle(.white).font(.caption.monospacedDigit())
                             .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: 80)
                     }
                 }
                 .padding(.horizontal, 18).frame(width: 220, height: 42)
                 .background(.black, in: Capsule())
-                .accessibilityLabel("紧凑内容示意：" + state.title + "，" + state.value)
+                .accessibilityLabel("紧凑内容示意：" + title + "，" + value)
             }
             .padding(.vertical, 6)
         } else {
@@ -251,5 +257,4 @@ struct LiveActivityContentPreview: View {
         }
     }
 
-    private func countdownTarget(_ state: NEULumenActivityAttributes.ContentState) -> Date? { state.countdownDate }
 }

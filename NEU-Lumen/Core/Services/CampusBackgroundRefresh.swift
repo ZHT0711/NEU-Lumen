@@ -1,3 +1,4 @@
+import ActivityKit
 import Foundation
 import BackgroundTasks
 import UIKit
@@ -37,40 +38,70 @@ private final class CampusRefreshLease: @unchecked Sendable {
 final class CampusBackgroundRefresh {
     static let shared = CampusBackgroundRefresh()
     static let identifier = "edu.neu.lumen.refresh"
-    private weak var session: SessionStore?
-    private weak var repository: PortalRepository?
+    private weak var environment: AppEnvironment?
     private var running = false
+    private var scheduleTask: Task<Void, Never>?
 
-    func configure(session: SessionStore, repository: PortalRepository) {
-        self.session = session; self.repository = repository
+    func configure(environment: AppEnvironment) {
+        self.environment = environment
     }
 
     func schedule() {
+        scheduleTask?.cancel()
+        scheduleTask = Task {
+            let requests = await BGTaskScheduler.shared.pendingTaskRequests()
+            guard !Task.isCancelled else { return }
+            submitRefresh(pending: requests.first { $0.identifier == Self.identifier })
+        }
+    }
+
+    private func submitRefresh(pending: BGTaskRequest?) {
+        guard environment?.session.phase != .booting else { return }
+        guard let environment, let account = environment.liveActivityAccount,
+              let user = environment.session.user else {
+            if pending != nil { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.identifier) }
+            return
+        }
         let store = CampusReminderStore.shared
-        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.identifier)
-        guard let session, session.phase == .loggedIn, let user = session.user,
-              store.preferences.background else { return }
-        let account = user.sid.isEmpty ? user.uid : user.sid
-        guard !account.isEmpty, store.accountKey == CampusReminderStore.key(account) else { return }
-        let remindersEnabled = store.preferences.enabled && store.authorized
-        let moocEnabled = store.preferences.backgroundLearning
+        let activity = refreshableActivity(environment, account: account)
+        let reminderBackground = store.accountKey == CampusReminderStore.key(account) && store.preferences.background
+        let remindersEnabled = reminderBackground && store.preferences.enabled && store.authorized
+        let moocEnabled = reminderBackground && store.preferences.backgroundLearning
             && canRefreshMOOC(savedLearningCookies(account: account, user: user), account: account)
-        guard remindersEnabled || moocEnabled else { return }
+        guard activity != nil || remindersEnabled || moocEnabled else {
+            if pending != nil { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.identifier) }
+            return
+        }
+        let now = Date()
+        let normal = now.addingTimeInterval(15 * 60)
+        let staleDate = activity?.content.staleDate
+        let deadline = staleDate.flatMap { $0 > now ? $0 : nil } ?? normal
+        let earliest = min(normal, deadline)
+        if let pending, (pending.earliestBeginDate ?? .distantPast) <= earliest { return }
         let request = BGAppRefreshTaskRequest(identifier: Self.identifier)
-        // Earliest opportunity, not a promise of a fixed polling interval.
-        request.earliestBeginDate = Date().addingTimeInterval(15 * 60)
+        request.earliestBeginDate = earliest
         do { try BGTaskScheduler.shared.submit(request) }
-        catch { store.recordBackground(started: false, message: "后台刷新暂未安排：" + error.localizedDescription) }
+        catch {
+            if reminderBackground {
+                store.recordBackground(started: false, message: "后台刷新暂未安排：" + error.localizedDescription)
+            }
+        }
+    }
+
+    private func refreshableActivity(_ environment: AppEnvironment, account: String) -> Activity<NEULumenActivityAttributes>? {
+        let settings = environment.dynamicIslandStore
+        guard settings.enabled, settings.backgroundRefresh, ActivityAuthorizationInfo().areActivitiesEnabled else { return nil }
+        return environment.liveActivityManager.refreshableActivity(for: account)
     }
 
     func run(manual: Bool = false) async -> Bool {
-        guard !running, let session, let repository else { return false }
+        guard !running, let environment else { return false }
+        let session = environment.session
+        let repository = environment.repository
         running = true
-        CampusReminderStore.shared.setSyncing(true)
-        defer { running = false; CampusReminderStore.shared.setSyncing(false); schedule() }
+        defer { running = false; schedule() }
         if session.phase == .booting { await session.restoreSession(validatePortal: manual) }
-        guard session.phase == .loggedIn, let user = session.user, !Task.isCancelled else { return false }
-        let account = user.sid.isEmpty ? user.uid : user.sid
+        guard let account = environment.liveActivityAccount, let user = session.user, !Task.isCancelled else { return false }
         let epoch = session.requestEpoch
         let retainedCookies = session.client.browserCookies().filter { !LearningPlatform.mooc.ownsCookie($0) }
         defer {
@@ -81,18 +112,41 @@ final class CampusBackgroundRefresh {
         }
         let store = CampusReminderStore.shared
         await store.activate(account: account)
-        guard !account.isEmpty, store.accountKey == CampusReminderStore.key(account),
-              session.requestEpoch == epoch, store.preferences.background || manual, !Task.isCancelled else { return false }
+        guard session.requestEpoch == epoch, !Task.isCancelled else { return false }
         let preferences = store.preferences
-        let remindersEnabled = preferences.enabled && store.authorized
-        let learningCookies = preferences.backgroundLearning ? savedLearningCookies(account: account, user: user) : []
-        let moocEnabled = manual ? learningCookies.contains(where: LearningPlatform.mooc.ownsCookie)
+        let reminderBackground = store.accountKey == CampusReminderStore.key(account) && (preferences.background || manual)
+        let remindersEnabled = reminderBackground && preferences.enabled && store.authorized
+        let activitySettings = environment.dynamicIslandStore
+        let activityKind = activitySettings.kind
+        let activityEnabled = !manual && refreshableActivity(environment, account: account) != nil
+        let refreshActivityAssignments = activityEnabled && activityKind == .assignments
+        let learningEnabled = reminderBackground && preferences.backgroundLearning
+        let learningCookies = learningEnabled || refreshActivityAssignments ? savedLearningCookies(account: account, user: user) : []
+        let moocEligible = manual ? learningCookies.contains(where: LearningPlatform.mooc.ownsCookie)
             : canRefreshMOOC(learningCookies, account: account)
-        guard remindersEnabled || moocEnabled else { return false }
-        store.recordBackground(started: true, manual: manual)
+        let moocEnabled = learningEnabled && moocEligible
+        guard remindersEnabled || moocEnabled || activityEnabled else { return false }
+        let syncsReminders = remindersEnabled || moocEnabled
+        if syncsReminders {
+            store.setSyncing(true)
+            store.recordBackground(started: true, manual: manual)
+        }
+        defer { if syncsReminders { store.setSyncing(false) } }
         let started = Date()
         await repository.ensureLoadedForCurrentUser()
         session.restoreLearningSession()
+        let publishActivity: @MainActor () async -> Bool = {
+            guard activityEnabled, !Task.isCancelled, session.requestEpoch == epoch,
+                  environment.liveActivityAccount == account, UIApplication.shared.applicationState != .active,
+                  activitySettings.kind == activityKind,
+                  self.refreshableActivity(environment, account: account) != nil else { return false }
+            let request = environment.liveActivityRequest(foreground: false)
+            await environment.liveActivityManager.synchronizeInBackground(request)
+            return request.state?.isExpired(at: Date()) == false
+        }
+        // Publish outside the view lifecycle, while iOS still grants background time.
+        // Learning uses its existing native MOOC reader and saved session.
+        var activityUpdated = false
         // Publish each completed source while the OS lease is still available.
         // A slow/expired learning reader must not gate already-fetched portal data.
         let applyAvailable: @MainActor () async -> Void = {
@@ -101,16 +155,26 @@ final class CampusBackgroundRefresh {
             await store.apply(repository.reminderSnapshot(preferences: store.preferences))
         }
         var jobs: [Task<Void, Never>] = []
+        if activityEnabled && !(refreshActivityAssignments && moocEligible) {
+            jobs.append(Task { @MainActor in
+                await repository.prepareLiveActivityData(for: activitySettings)
+                activityUpdated = await publishActivity() || activityUpdated
+            })
+        }
         if remindersEnabled {
             jobs.append(Task { @MainActor in
                 await repository.prepareReminderData(preferences: preferences, background: true, onUpdate: applyAvailable)
             })
         }
         for platform in LearningPlatform.allCases where learningCookies.contains(where: platform.ownsCookie) {
-            let eligible = platform == .mooc ? moocEnabled : (remindersEnabled && preferences.allows(.assignment))
+            let eligible = platform == .mooc ? (moocEnabled || (refreshActivityAssignments && moocEligible))
+                : (learningEnabled && remindersEnabled && preferences.allows(.assignment))
             guard eligible else { continue }
             jobs.append(Task { @MainActor in
                 await repository.loadAssignments(platform, force: true, background: !manual)
+                if platform == .mooc && refreshActivityAssignments {
+                    activityUpdated = await publishActivity() || activityUpdated
+                }
                 await applyAvailable()
             })
         }
@@ -124,8 +188,8 @@ final class CampusBackgroundRefresh {
         await withTaskCancellationHandler {
             for task in requests { await task.value }
         } onCancel: { requests.forEach { $0.cancel() } }
-        guard !Task.isCancelled, session.phase == .loggedIn, session.requestEpoch == epoch,
-              store.accountKey == CampusReminderStore.key(account) else { return false }
+        guard !Task.isCancelled, session.phase == .loggedIn, session.requestEpoch == epoch else { return false }
+        guard syncsReminders, store.accountKey == CampusReminderStore.key(account) else { return activityUpdated }
         await applyAvailable()
         guard !Task.isCancelled else { return false }
         let reminderUpdates = [repository.gradesUpdatedAt, repository.cardUpdatedAt, repository.netUpdatedAt,
@@ -143,7 +207,7 @@ final class CampusBackgroundRefresh {
         }
         store.recordBackground(started: false, success: fresh,
             message: message)
-        return fresh
+        return fresh || activityUpdated
     }
 
     private func savedLearningCookies(account: String, user: PortalUser) -> [HTTPCookie] {

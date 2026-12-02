@@ -1,27 +1,5 @@
 import SwiftUI
 
-/// The root owns updates across tabs and sheets. ActivityKit owns presentation.
-@MainActor
-private func activityRequest(environment: AppEnvironment, foreground: Bool, now: Date) -> DynamicIslandActivityManager.Request {
-    let session = environment.session
-    let store = environment.dynamicIslandStore
-    let user = session.user
-    let identity = user?.sid.isEmpty == false ? user?.sid : user?.uid
-    let account = session.phase == .loggedIn && identity?.isEmpty == false ? identity : nil
-    let state = account != nil && store.enabled ? environment.repository.liveActivityState(store: store, now: now) : nil
-    let scheduledValidation: DynamicIslandActivityManager.ScheduledValidation?
-    if let event = environment.liveActivityManager.scheduledCountdown?.event,
-       let isCurrent = environment.repository.scheduledLiveActivityIsCurrent(event) {
-        scheduledValidation = .init(event: event, isCurrent: isCurrent)
-    } else {
-        scheduledValidation = nil
-    }
-    return .init(enabled: store.enabled, accountID: account, campus: environment.repository.campus.title,
-        state: state, isForeground: foreground, refreshDate: now,
-        contentReady: !store.enabled || state != nil || environment.repository.liveActivityDataIsReady(for: store.kind, now: now),
-        contentKind: store.kind.rawValue, scheduledValidation: scheduledValidation)
-}
-
 private struct ActivityLoadKey: Hashable {
     let epoch: UUID
     let account: String?
@@ -29,6 +7,8 @@ private struct ActivityLoadKey: Hashable {
     let enabled: Bool
     let foreground: Bool
     let day: String
+    let networkRevision: Int
+    let refreshWindow: Int
 }
 
 private struct ScheduledActivityLoadKey: Equatable {
@@ -42,12 +22,14 @@ struct LiveActivityCoordinator: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
+        TimelineView(.periodic(from: .now, by: 30)) { context in
             let session = environment.session
             let store = environment.dynamicIslandStore
-            let request = activityRequest(environment: environment, foreground: scenePhase == .active, now: context.date)
+            let request = environment.liveActivityRequest(foreground: scenePhase == .active, now: Date())
+            let refreshWindow = Int(context.date.timeIntervalSince1970 / (LiveActivityContentState.accountFreshness / 2))
             let loadKey = ActivityLoadKey(epoch: session.requestEpoch, account: request.accountID, source: store.kind.rawValue,
-                enabled: store.enabled, foreground: scenePhase == .active, day: PortalDate.isoDay(context.date))
+                enabled: store.enabled, foreground: scenePhase == .active, day: PortalDate.isoDay(context.date),
+                networkRevision: session.networkRevision, refreshWindow: refreshWindow)
             let scheduledKey = ScheduledActivityLoadKey(event: environment.liveActivityManager.scheduledCountdown?.event,
                 epoch: session.requestEpoch, foreground: scenePhase == .active)
             Color.clear
@@ -61,6 +43,7 @@ struct LiveActivityCoordinator: View {
                 }
                 .onChange(of: request, initial: true) { _, value in
                     guard session.phase != .booting else { return }
+                    guard scenePhase != .background || value.accountID == nil || !value.enabled else { return }
                     environment.liveActivityManager.synchronize(value)
                 }
                 .onChange(of: session.phase) { _, phase in
@@ -84,13 +67,15 @@ struct LiveActivitySettingsView: View {
         Form {
             Section {
                 Toggle("持续显示实时活动", isOn: $store.enabled)
+                Toggle("允许后台刷新", isOn: $store.backgroundRefresh)
+                    .disabled(!store.enabled)
                 Picker("展示内容", selection: $store.kind) {
                     ForEach(DynamicIslandStore.ContentKind.allCases) { kind in
                         Label(kind.title, systemImage: kind.icon).tag(kind)
                     }
                 }
             } footer: {
-                Text("由系统显示在锁屏和支持机型的灵动岛上。所选数据来自当前账号的应用内缓存；进入后台后保留最近内容，不会自行登录或轮询校园接口。")
+                Text("锁屏和灵动岛的倒计时由 iOS 运行。允许后台刷新后，系统有空时会同步所选来源。内容过期时会提示打开应用更新。")
             }
             Section {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -117,7 +102,7 @@ struct LiveActivitySettingsView: View {
                         isSynchronizing = true
                         defer { isSynchronizing = false }
                         await environment.repository.prepareLiveActivityData(for: store, force: true)
-                        manager.synchronize(activityRequest(environment: environment, foreground: scenePhase == .active, now: Date()))
+                        manager.synchronize(environment.liveActivityRequest(foreground: scenePhase == .active))
                         manager.restart()
                     }
                 }
@@ -132,7 +117,7 @@ struct LiveActivitySettingsView: View {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
             } footer: {
-                Text("系统或你结束活动后可在这里重新开启。课程边界、目标到期或缓存变旧时，活动可能提示打开应用更新。作业和自定义变量不暗中建立平台登录，请先在数据来源页同步；系统决定展示时长。")
+                Text("点按实时活动可打开对应来源。作业后台同步使用已登录的中国大学 MOOC 会话，其他学习平台及自定义变量使用已同步的数据。iOS 决定后台刷新时机和活动展示时长。")
             }
             if #available(iOS 26.0, *) { scheduledCountdownSection(manager) }
             Section {

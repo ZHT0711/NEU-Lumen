@@ -110,6 +110,7 @@ struct LiveActivityMetricRow: View {
     }
 
     var body: some View {
+        let now = Date()
         LiveActivityMetricLayout {
             Text(label)
                 .font(compact ? .system(size: 11) : .caption2)
@@ -117,9 +118,9 @@ struct LiveActivityMetricRow: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Group {
-                if let target = state.countdownDate, !isStale, target > Date() {
+                if let target = state.countdownDate, !isStale, target > now {
                     // System-managed Text continues to tick while the app is suspended.
-                    Text(timerInterval: Date()...target, countsDown: true)
+                    Text(timerInterval: now...target, countsDown: true)
                 } else if state.countdownDate != nil {
                     Text(isStale ? "待更新" : "已到时间 · 待更新")
                 } else {

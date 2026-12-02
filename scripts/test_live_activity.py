@@ -62,7 +62,7 @@ class ExpandedActivityContracts(unittest.TestCase):
         self.assertNotIn('Text(timerInterval:', top)
         self.assertNotIn('VStack', top)
         self.assertIn('.lineLimit(1)', top)
-        self.assertIn('LiveActivityExpandedContent(state: context.state, isStale: context.isStale)', bottom)
+        self.assertIn('LiveActivityExpandedContent(state: context.state, isStale: isStale)', bottom)
         self.assertIn('.frame(maxWidth: .infinity, alignment: .leading)', bottom)
         self.assertIn('.widgetURL(context.state.destination)', widget)
 

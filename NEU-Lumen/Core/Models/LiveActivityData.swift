@@ -210,7 +210,7 @@ struct LiveActivityAssignments {
             return $0.id < $1.id
         }.first
     }
-    func overdueCount(at now: Date) -> Int { pending.filter { $0.deadline.map { $0 < now } == true }.count }
+    func overdueCount(at now: Date) -> Int { pending.filter { $0.deadline.map { $0 <= now } == true }.count }
 
     init(cg: CGAssignmentReport?, reports: [LearningPlatform: LearningAssignmentReport]) {
         var rows: [Item] = []

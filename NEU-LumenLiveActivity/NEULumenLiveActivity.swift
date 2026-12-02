@@ -5,20 +5,21 @@ import WidgetKit
 struct NEULumenLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: NEULumenActivityAttributes.self) { context in
+            let isStale = context.isStale || context.state.isExpired(at: .now)
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Label("NEU-Lumen", systemImage: context.state.symbol)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if context.isStale && !context.state.isScheduledCountdown {
+                    if isStale && !context.state.isScheduledCountdown {
                         Text("打开应用更新").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 HStack(alignment: .center, spacing: 14) {
-                    ActivityDetails(state: context.state, isStale: context.isStale)
+                    ActivityDetails(state: context.state, isStale: isStale)
                     Spacer(minLength: 0)
-                    ActivityValue(state: context.state, isStale: context.isStale)
+                    ActivityValue(state: context.state, isStale: isStale)
                 }
             }
             .padding(16)
@@ -26,7 +27,8 @@ struct NEULumenLiveActivity: Widget {
             .activitySystemActionForegroundColor(activityAccent(context.state.accent))
             .widgetURL(context.state.destination)
         } dynamicIsland: { context in
-            DynamicIsland {
+            let isStale = context.isStale || context.state.isExpired(at: .now)
+            return DynamicIsland {
                 // Only short, single-line content belongs beside the camera.
                 // The title, countdown label AND timer live below it, full-width.
                 DynamicIslandExpandedRegion(.leading) {
@@ -36,7 +38,7 @@ struct NEULumenLiveActivity: Widget {
                         .accessibilityHidden(true)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text(context.isStale && !context.state.isScheduledCountdown ? "待更新" : context.state.sourceTitle)
+                    Text(isStale && !context.state.isScheduledCountdown ? "待更新" : context.state.sourceTitle)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -44,7 +46,7 @@ struct NEULumenLiveActivity: Widget {
                         .padding(.trailing, 8)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    LiveActivityExpandedContent(state: context.state, isStale: context.isStale)
+                    LiveActivityExpandedContent(state: context.state, isStale: isStale)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } compactLeading: {
@@ -52,12 +54,12 @@ struct NEULumenLiveActivity: Widget {
                     .foregroundStyle(activityAccent(context.state.accent))
                     .accessibilityLabel(context.state.sourceTitle)
             } compactTrailing: {
-                ActivityCompactValue(state: context.state, isStale: context.isStale)
+                ActivityCompactValue(state: context.state, isStale: isStale)
                     .whenDynamicIslandFits()
             } minimal: {
-                Image(systemName: context.state.symbol)
+                Image(systemName: isStale && !context.state.isScheduledCountdown ? "arrow.clockwise" : context.state.symbol)
                     .foregroundStyle(activityAccent(context.state.accent))
-                    .accessibilityLabel(context.state.sourceTitle)
+                    .accessibilityLabel(isStale && !context.state.isScheduledCountdown ? "内容待更新" : context.state.sourceTitle)
             }
             .widgetURL(context.state.destination)
             .keylineTint(activityAccent(context.state.accent))
@@ -135,7 +137,7 @@ private struct ActivityDetails: View {
             if let secondary = state.displaySecondary(isStale: isStale) {
                 Text(secondary).font(.caption.weight(.medium)).foregroundStyle(activityAccent(state.accent)).lineLimit(2)
             }
-            if let start = state.startDate, let end = state.endDate {
+            if !isStale, let start = state.startDate, let end = state.endDate {
                 HStack(spacing: 3) {
                     Text(start, style: .time)
                     Text("–")
@@ -167,12 +169,8 @@ private struct ActivityValue: View {
                     .minimumScaleFactor(0.7)
                     .frame(width: 96)
             }
-        } else if target != nil, !state.isScheduledCountdown {
-            Text(isStale ? "待更新" : "已到时间")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-        } else if !state.value.isEmpty {
-            LiveActivitySymbolText(text: state.displayValue(isStale: isStale), accent: state.accent)
+        } else if !isStale, !state.value.isEmpty {
+            LiveActivitySymbolText(text: state.value, accent: state.accent)
                 .font(.headline.monospacedDigit())
                 .foregroundStyle(activityAccent(state.accent))
                 .lineLimit(1)

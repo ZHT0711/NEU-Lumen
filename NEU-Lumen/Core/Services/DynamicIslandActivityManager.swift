@@ -21,6 +21,7 @@ final class DynamicIslandActivityManager {
         var isForeground: Bool
         var refreshDate: Date
         var contentReady = true
+        var canRetainPrevious = true
         var contentKind: String?
         var scheduledValidation: ScheduledValidation? = nil
     }
@@ -49,6 +50,18 @@ final class DynamicIslandActivityManager {
         latestRequest = request
         pendingRequest = request
         startWorker()
+    }
+
+    func synchronizeInBackground(_ request: Request) async {
+        synchronize(request)
+        await worker?.value
+    }
+
+    func refreshableActivity(for account: String) -> Activity<NEULumenActivityAttributes>? {
+        Activity<NEULumenActivityAttributes>.activities.first {
+            $0.attributes.scheduledCountdown == nil && $0.attributes.accountID == account
+                && ($0.activityState == .active || $0.activityState == .stale)
+        }
     }
 
     private func startWorker() {
@@ -119,17 +132,18 @@ final class DynamicIslandActivityManager {
         guard pendingRequest == nil else { return }
 
         guard var state = request.state else {
-            if request.contentReady || activity?.content.state.kind != request.contentKind {
+            if request.contentReady || !request.canRetainPrevious || activity?.content.state.kind != request.contentKind {
                 await endAll()
             }
             lastError = nil
-            status = isRunning ? "显示上次内容，等待最新数据" : waitingStatus(for: request)
+            if let activity {
+                status = activity.content.state.isExpired(at: Date()) ? "内容待更新" : "显示上次内容，等待最新数据"
+            } else {
+                status = waitingStatus(for: request)
+            }
             return
         }
 
-        let usesRefreshDate = state.updatedAt == .distantPast
-        if usesRefreshDate { state.updatedAt = request.refreshDate }
-        // Bound the final timestamp too, before testing ActivityKit's full envelope.
         state = state.boundedText()
         let payloadAttributes = NEULumenActivityAttributes(campus: request.campus, accountID: request.accountID)
         let encoder = JSONEncoder()
@@ -141,20 +155,20 @@ final class DynamicIslandActivityManager {
             lastError = "内容超过系统实时活动大小限制，请缩短自定义文字。"
             return
         }
+        let content = content(for: state)
         if let activity {
-            var previous = activity.content.state
-            var comparison = state
-            if usesRefreshDate { previous.updatedAt = .distantPast; comparison.updatedAt = .distantPast }
-            guard previous != comparison else { return }
-            await activity.update(content(for: state))
+            guard activity.content.state != state || activity.content.staleDate != content.staleDate else {
+                status = state.isExpired(at: Date()) ? "内容待更新" : "正在显示"
+                return
+            }
+            await activity.update(content)
             lastError = nil
+            status = state.isExpired(at: Date()) ? "内容待更新" : "正在显示"
             return
         }
         guard request.isForeground, !automaticStartBlocked else { return }
         do {
-            let attributes = NEULumenActivityAttributes(campus: request.campus, accountID: request.accountID)
-            let started = try Activity.request(attributes: attributes,
-                content: content(for: state), pushType: nil)
+            let started = try Activity.request(attributes: payloadAttributes, content: content, pushType: nil)
             observe(started)
             lastError = nil
         } catch {
@@ -190,7 +204,7 @@ final class DynamicIslandActivityManager {
         stateTask?.cancel()
         self.activity = activity
         isRunning = true
-        status = activity.activityState == .stale ? "内容待更新" : "正在显示"
+        status = activity.activityState == .stale || activity.content.state.isExpired(at: Date()) ? "内容待更新" : "正在显示"
         stateTask = Task { [weak self] in
             for await state in activity.activityStateUpdates {
                 guard let self, !Task.isCancelled, self.activity?.id == activity.id else { return }
