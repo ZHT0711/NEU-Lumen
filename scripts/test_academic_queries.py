@@ -83,7 +83,9 @@ class AcademicContracts(unittest.TestCase):
         view = (ROOT/'NEU-Lumen/Features/Academic/AcademicCalendarView.swift').read_text()
         self.assertNotIn('SemesterSettings', view)
         self.assertNotIn('UserDefaults', view)
-        self.assertIn('environment.session.requestEpoch.uuidString', view)
+        self.assertIn('environment.session.requestEpoch', view)
+        self.assertIn('UIDatePicker', view)
+        self.assertIn('picker.timeZone = TimeZone(identifier: "Asia/Shanghai")', view)
         self.assertIn('暂不可原生读取', view)
 
     def test_original_portal_routes_and_single_native_entry(self):

@@ -1,108 +1,84 @@
-import SwiftUI
+import Foundation
+import UIKit
 
-struct CGAssignmentsView: View {
-    @Environment(AppEnvironment.self) private var environment
-    var openPlatform: () -> Void
-    private var repo: PortalRepository { environment.repository }
+@MainActor
+struct CGAssignmentRows {
+    let repo: PortalRepository
+    let expanded: Set<CGAssignment.ID>
+    let openPlatform: () -> Void
+    let toggleAssignment: (CGAssignment.ID) -> Void
+    let openProblem: (URL) -> Void
 
-    var body: some View {
-        List {
-            AssignmentIntelligenceSection()
-            if repo.cgState == .loading { LoadingView(text: "正在读取 CG 作业与完成情况…") }
-            if case .failed(let message) = repo.cgState {
-                ErrorStateView(message: message) { Task { await repo.loadCGAssignments(force: true) } }
-            }
-            if let warning = repo.assignmentCacheWarning {
-                Text(warning).font(.caption).foregroundStyle(.orange)
-            }
-            Button("打开 CG 平台登录与同步", systemImage: "globe", action: openPlatform)
-                .buttonStyle(.borderedProminent)
-            if let report = repo.cgReport {
-                overview(report)
-                ForEach(report.warnings, id: \.self) { warning in
-                    Label(warning, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
-                }
-                ForEach(report.assignments) { assignment in assignmentCard(assignment) }
-            } else if repo.cgState != .loading {
-                Text("首次使用请在网页完成 CG 平台登录，再点击“同步作业到学习”。登录状态会保存在本机。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+    var sections: [CampusListSection] {
+        var rows: [CampusListRow] = [.text("打开 CG 平台登录与同步", icon: "globe", action: openPlatform)]
+        if repo.cgState == .loading { rows.append(.text("正在读取 CG 作业与完成情况…", icon: "arrow.clockwise")) }
+        if case .failed(let message) = repo.cgState {
+            rows.append(.text("重试同步 CG 作业", detail: message, icon: "arrow.clockwise", action: {
+                Task { await repo.loadCGAssignments(force: true) }
+            }))
         }
-        .listStyle(.insetGrouped)
-        .tracksTabBarScrolling()
-        .task { await repo.loadCGAssignments() }
-        .refreshable { await repo.loadCGAssignments(force: true) }
-    }
-
-    private func overview(_ report: CGAssignmentReport) -> some View {
+        if let warning = repo.assignmentCacheWarning {
+            rows.append(.text(warning, icon: "exclamationmark.triangle", tint: .systemOrange))
+        }
+        var result = assignmentIntelligenceSections(repo)
+        guard let report = repo.cgReport else {
+            if repo.cgState != .loading {
+                rows.append(.text("首次使用请在网页完成 CG 平台登录，再点击“同步作业到学习”。登录状态会保存在本机。"))
+            }
+            return result + [CampusListSection(rows: rows)]
+        }
         let total = report.assignments.reduce(0) { $0 + $1.problemCount }
         let completed = report.assignments.reduce(0) { $0 + $1.completedCount }
-        return GlassCard {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(total == 0 ? "题目数据待同步" : "已完成 \(completed) / \(total) 题").font(.title3.bold())
-                if total > 0 { ProgressView(value: Double(completed), total: Double(total)) }
-                Text("已提交但未完全正确的题目会单独标记；展开作业可查看逐题结果。")
-                    .font(.caption).foregroundStyle(.secondary)
-                if report.assignments.contains(where: { !$0.loaded }) {
-                    Label("部分作业未读取，完成统计尚不完整", systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(.orange)
-                }
-                if let updated = repo.cgUpdatedAt {
-                    Text("同步于 \(updated.formatted(date: .omitted, time: .shortened))")
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
-            }.padding(16)
+        let updated = repo.cgUpdatedAt.map { "同步于 \($0.formatted(date: .omitted, time: .shortened))" }
+        rows.append(.text(total == 0 ? "题目数据待同步" : "已完成 \(completed) / \(total) 题", detail: updated))
+        if report.assignments.contains(where: { !$0.loaded }) {
+            rows.append(.text("部分作业未读取，完成统计尚不完整", icon: "exclamationmark.triangle", tint: .systemOrange))
         }
-    }
+        rows += report.warnings.map { .text($0, icon: "exclamationmark.triangle", tint: .systemOrange) }
+        result.append(CampusListSection(title: "CG 作业进度", rows: rows))
 
-    private func assignmentCard(_ assignment: CGAssignment) -> some View {
-        DisclosureGroup {
-            ForEach(assignment.problems) { problem in
-                if let url = problem.url {
-                    NavigationLink { PortalWebViewScreen(url: url, cgMode: true) } label: { problemRow(problem) }
-                        .buttonStyle(.lumenPress)
-                } else { problemRow(problem) }
-            }
-            if assignment.problems.isEmpty { Text("尚未读取到题目，请打开平台核对。").font(.caption).foregroundStyle(.secondary) }
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(assignment.title).font(.headline)
-                    Spacer()
-                    Text(!assignment.loaded ? "未读取" : assignment.isComplete ? "全部完成" : "\(assignment.completedCount)/\(assignment.problemCount) 完成")
-                        .font(.caption).foregroundStyle(assignment.isComplete ? .green : .secondary)
-                }
-                Text(assignment.deadlineText.isEmpty ? "截止日期未提供" : "截止 \(assignment.deadlineText)")
-                    .font(.caption).foregroundStyle(deadlineColor(assignment))
-                if assignment.late { Text("平台允许补交").font(.caption2).foregroundStyle(.orange) }
-                if assignment.history { Text("历史作业").font(.caption2).foregroundStyle(.secondary) }
+        var assignments: [CampusListRow] = []
+        for assignment in report.assignments {
+            let details = [
+                !assignment.loaded ? "未读取" : assignment.isComplete ? "全部完成" : "\(assignment.completedCount)/\(assignment.problemCount) 完成",
+                assignment.deadlineText.isEmpty ? "截止日期未提供" : "截止 \(assignment.deadlineText)",
+                assignment.late ? "平台允许补交" : "",
+                assignment.history ? "历史作业" : ""
+            ].filter { !$0.isEmpty }.joined(separator: " · ")
+            let isExpanded = expanded.contains(assignment.id)
+            assignments.append(.text(assignment.title, detail: details, icon: isExpanded ? "chevron.down" : "chevron.right", action: {
+                toggleAssignment(assignment.id)
+            }))
+            if isExpanded {
+                if assignment.problems.isEmpty { assignments.append(.text("尚未读取到题目，请打开平台核对。")) }
+                assignments += assignment.problems.map(problemRow)
             }
         }
+        if !assignments.isEmpty {
+            result.append(CampusListSection(title: "作业", footer: "已提交但未完全正确的题目会单独标记。展开作业可查看逐题结果。", rows: assignments))
+        }
+        return result
     }
 
-    private func problemRow(_ problem: CGProblem) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: problem.status == .complete ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(problem.status == .complete ? .green : .secondary)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(problem.title).font(.subheadline.weight(.medium))
-                Text(problem.statusLabel).font(.caption).foregroundStyle(problem.status == .needsWork ? .orange : .secondary)
-                if !problem.scoreText.isEmpty { Text("得分 \(problem.scoreText)").font(.caption.weight(.medium)) }
-                if !problem.submittedAt.isEmpty { Text("最后提交 \(problem.submittedAt)").font(.caption2).foregroundStyle(.secondary) }
-                ForEach(Array(problem.testResults.enumerated()), id: \.offset) { _, result in
-                    Text(result).font(.caption2).foregroundStyle(result.contains("完全正确") ? .green : .orange)
-                }
-                if problem.testResults.isEmpty && !problem.statusText.isEmpty {
-                    Text(problem.statusText).font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 0)
-            if problem.url != nil { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) }
-        }.foregroundStyle(.primary)
+    private func problemRow(_ problem: CGProblem) -> CampusListRow {
+        var details = [problem.statusLabel]
+        if !problem.scoreText.isEmpty { details.append("得分 \(problem.scoreText)") }
+        if !problem.submittedAt.isEmpty { details.append("最后提交 \(problem.submittedAt)") }
+        details += problem.testResults
+        if problem.testResults.isEmpty && !problem.statusText.isEmpty { details.append(problem.statusText) }
+        let action: (() -> Void)? = problem.url.map { url in { openProblem(url) } }
+        return .text(problem.title, detail: details.joined(separator: "\n"),
+                     icon: problem.status == .complete ? "checkmark.circle.fill" : "circle",
+                     tint: problem.status == .needsWork ? .systemOrange : nil, action: action)
     }
+}
 
-    private func deadlineColor(_ assignment: CGAssignment) -> Color {
-        if !assignment.isComplete, let date = assignment.deadline, date < Date() { return .red }
-        return .secondary
-    }
+@MainActor
+func assignmentIntelligenceSections(_ repository: PortalRepository) -> [CampusListSection] {
+    guard let digest = repository.intelligenceDigest(for: .assignments) else { return [] }
+    let rows: [CampusListRow] = [.text(digest.text, icon: "sparkles")] +
+        repository.intelligenceAssignments.prefix(5).map { item in
+            .text(item.title, detail: item.platform + " · 截止 " + item.deadline.formatted(date: .abbreviated, time: .shortened))
+        }
+    return [CampusListSection(title: "临期作业速览", footer: digest.caption + " · Apple 智能生成，请以原始信息为准", rows: rows)]
 }

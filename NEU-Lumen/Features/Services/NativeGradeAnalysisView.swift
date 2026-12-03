@@ -33,7 +33,7 @@ private struct GradeAnalysisTable: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: GradeAnalysisController, context: Context) { controller.onPlan = onPlan }
 }
 
-private final class GradeAnalysisController: UITableViewController {
+final class GradeAnalysisController: UITableViewController {
     private enum Row {
         case terms, chart([GradeAnalysis.Band]), filter, sync, plan, loading
         case fact(String, String), note(String, warning: Bool)

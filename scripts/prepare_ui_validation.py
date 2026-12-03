@@ -326,7 +326,9 @@ private final class FixtureSceneDelegate: UIResponder, UIWindowSceneDelegate {
     let result = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }
         .lazy.compactMap { find(in: $0) }.first
     guard let result, result.viewControllers?.count == 5, result.selectedIndex == 0,
-          result.tabBar.items?.compactMap(\.title) == ["首页", "课表", "服务", "学习", "我的"] else {
+          result.tabBar.items?.compactMap(\.title) == ["首页", "课表", "服务", "学习", "我的"],
+          let learning = result.viewControllers?[3] as? UINavigationController,
+          learning.viewControllers.first is CampusLearningController else {
         throw NetworkError(message: "Main scene did not mount all five UIKit tabs")
     }
 }
@@ -551,6 +553,12 @@ struct UIValidationRoot: View {
                 environment.dynamicIslandStore.accent = "purple"
                 environment.dynamicIslandStore.customDeadlineEnabled = true
                 environment.dynamicIslandStore.customDeadline = Date().addingTimeInterval(3600)
+            }
+            switch screen {
+            case "grades": environment.pendingLearningSection = "成绩"
+            case "mooc": environment.pendingLearningPlatform = .mooc
+            case "chaoxing": environment.pendingLearningPlatform = .chaoxing
+            default: break
             }
             if screen == "home-nanhu" { environment.repository.setCampusOverride(.nanhu) }
             if screen == "downloads" || screen == "native-downloads" {

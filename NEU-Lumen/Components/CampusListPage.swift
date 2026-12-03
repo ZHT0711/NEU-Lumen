@@ -15,6 +15,23 @@ enum CampusListRow {
     case custom(() -> UIView)
 }
 
+final class CampusSegmentedControl: UISegmentedControl {
+    var onSelect: ((Int) -> Void)?
+
+    init(titles: [String], label: String) {
+        super.init(items: titles)
+        accessibilityLabel = label
+        addTarget(self, action: #selector(selectionChanged), for: .valueChanged)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func selectionChanged() {
+        UISelectionFeedbackGenerator().selectionChanged()
+        onSelect?(selectedSegmentIndex)
+    }
+}
+
 struct CampusListPage: UIViewControllerRepresentable {
     var sections: [CampusListSection]
     var refresh: (() async -> Void)?

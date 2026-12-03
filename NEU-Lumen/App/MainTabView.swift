@@ -53,7 +53,12 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
         delegate = self
         view.tintColor = AppTheme.tintColor
         setViewControllers(AppTab.allCases.map { tab in
-            let page = host(CampusTabPage(tab: tab, navigation: navigation, scrollActivity: scrollActivity))
+            let page: UIViewController
+            if tab == .grades {
+                page = CampusLearningController.navigation(environment: environment, sceneState: sceneState, scrollActivity: scrollActivity)
+            } else {
+                page = host(CampusTabPage(tab: tab, navigation: navigation, scrollActivity: scrollActivity))
+            }
             page.tabBarItem = UITabBarItem(title: tab.title, image: UIImage(systemName: tab.symbol), selectedImage: nil)
             return page
         }, animated: false)
