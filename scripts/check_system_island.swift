@@ -22,7 +22,7 @@ let normalized = text.replacingOccurrences(of: " ", with: "")
 if kind.hasPrefix("screen:") {
     let screen = String(kind.dropFirst("screen:".count))
     let expected: [String: [String]] = [
-        "services": ["服务大厅", "学习与生活", "成绩分析", "校园地图"],
+        "services": ["服务大厅", "搜索服务和应用", "校园服务", "应用目录", "学习与生活", "学业查询", "办事大厅", "成绩分析", "校园资源", "WebVPN", "校园资讯"],
         "services-art": ["切换服务", "当前", "学业查询", "办事大厅", "校园日程", "校园地图"],
         "grades": ["学习", "成绩"],
         "mooc": ["学习", "作业"],

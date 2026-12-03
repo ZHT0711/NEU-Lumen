@@ -116,6 +116,10 @@ class UIPreviewTests(unittest.TestCase):
         panel_state = 'PASS: UIKit service indicator opened 12-item collection; index, VoiceOver and visible cells checked'
         self.assertIn("grep -Fxq '" + panel_state + "' \"$STATE\"", verifier)
         ocr = (root / 'scripts/check_system_island.swift').read_text()
+        services = ocr.split('"services":', 1)[1].split('],', 1)[0]
+        self.assertIn('"服务大厅", "搜索服务和应用", "校园服务", "应用目录", "学习与生活"', services)
+        self.assertIn('"办事大厅", "成绩分析", "校园资源", "WebVPN", "校园资讯"', services)
+        self.assertNotIn('校园地图', services)
         services_art = ocr.split('"services-art":', 1)[1].split('],', 1)[0]
         self.assertIn('"切换服务", "当前", "学业查询", "办事大厅", "校园日程", "校园地图"', services_art)
         self.assertNotIn('缴费大厅', services_art)
