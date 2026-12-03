@@ -882,7 +882,7 @@ final class PortalRepository {
         let cal = Calendar.current
         let first = cal.date(byAdding: .day, value: 1, to: sunday)!
         let end = cal.date(byAdding: .day, value: 8, to: sunday)!
-        let portal = timetableOccurrences(from: first, to: end)
+        let portal = timetableOccurrences(from: first, to: end, includeExamsWithoutEnd: true)
         let custom = localOccurrences(from: first, to: end)
         let occurrences = (portal + custom).filter { $0.date >= first && $0.date < end }.mergeConsecutive()
         return ScheduleWeekSnapshot(sunday: sunday, occurrences: occurrences, calendar: cal)
@@ -906,17 +906,13 @@ final class PortalRepository {
             replacements: holidays.replacementDates))
     }
 
-    private func timetableOccurrences(from first: Date, to end: Date) -> [CourseOccurrence] {
+    private func timetableOccurrences(from first: Date, to end: Date, includeExamsWithoutEnd: Bool = false) -> [CourseOccurrence] {
         let portal = effectivePortalOccurrences(from: first, to: end)
         let exams = academicExamCache.values.flatMap { $0 }.compactMap { exam -> CourseOccurrence? in
-            guard let date = PortalDate.day(String(exam.dateText.prefix(10))), date >= first, date < end,
-                  let start = exam.start, let end = exam.end else { return nil }
-            let calendar = CampusReminderPolicy.calendar
-            let startMinute = calendar.component(.hour, from: start) * 60 + calendar.component(.minute, from: start)
-            let endMinute = calendar.component(.hour, from: end) * 60 + calendar.component(.minute, from: end)
-            guard endMinute > startMinute else { return nil }
-            let slot = CourseSlot(weekday: PlannerEvent.mondayBasedWeekday(date), startMinutes: startMinute,
-                endMinutes: endMinute, name: exam.title, room: exam.place, teacher: exam.teachers,
+            guard let clock = exam.timetableClock, let date = PortalDate.day(clock.day), date >= first, date < end,
+                  includeExamsWithoutEnd || clock.end != nil else { return nil }
+            let slot = CourseSlot(weekday: PlannerEvent.mondayBasedWeekday(date), startMinutes: clock.start,
+                endMinutes: clock.end ?? clock.start, name: exam.title, room: exam.place, teacher: exam.teachers,
                 kind: "exam", examID: exam.id)
             return CourseOccurrence(date: date, slot: slot)
         }
@@ -946,7 +942,7 @@ final class PortalRepository {
         let currentTerm = timetableExamTerm?.code
         return academicExamCache.flatMap { term, exams in
             exams.filter { exam in
-                guard exam.start == nil || exam.end == nil else { return false }
+                guard exam.start == nil else { return false }
                 guard let date = PortalDate.day(String(exam.dateText.prefix(10))) else { return term == currentTerm }
                 return (first..<end).contains(date)
             }

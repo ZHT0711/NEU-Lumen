@@ -545,14 +545,16 @@ private final class TimetableGridView: UIView {
         name.numberOfLines = placement.periodCount > 2 ? 5 : 3
 
         let room = UILabel()
-        room.text = occurrence.slot.room
+        room.text = occurrence.slot.hasUnpublishedExamEnd
+            ? Semester.hm(occurrence.slot.startMinutes) + " 开考"
+            : occurrence.slot.room
         room.font = .systemFont(ofSize: 9, weight: .medium)
         room.textColor = .white.withAlphaComponent(0.90)
         room.numberOfLines = 2
-        room.isHidden = occurrence.slot.room.isEmpty
+        room.isHidden = room.text?.isEmpty == true
 
         let period = UILabel()
-        period.text = exam ? "考试" : "第\(placement.firstPeriod)–\(placement.lastPeriod)节"
+        period.text = exam ? "考试 · " + occurrence.slot.timeText : "第\(placement.firstPeriod)–\(placement.lastPeriod)节"
         period.font = .systemFont(ofSize: 8.5, weight: .regular)
         period.textColor = .white.withAlphaComponent(0.84)
         period.numberOfLines = 2
@@ -572,7 +574,9 @@ private final class TimetableGridView: UIView {
         ])
         let day = occurrence.date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).year().month().day().weekday(.wide))
         let time: String
-        if let interval = LiveActivitySchedule.interval(for: occurrence) {
+        if occurrence.slot.hasUnpublishedExamEnd {
+            time = occurrence.slot.timeText
+        } else if let interval = LiveActivitySchedule.interval(for: occurrence) {
             let endDate: Date.FormatStyle.DateStyle = Calendar.current.isDate(interval.start, inSameDayAs: interval.end) ? .omitted : .abbreviated
             time = interval.start.formatted(date: .omitted, time: .shortened) + " 至 " +
                 interval.end.formatted(date: endDate, time: .shortened)

@@ -21,8 +21,11 @@ struct CourseSlot: Codable, Hashable {
         weekStart == 0 || (week >= weekStart && week <= weekEnd)
     }
 
+    var hasUnpublishedExamEnd: Bool { examID != nil && startMinutes == endMinutes }
+
     var timeText: String {
-        String(format: "%02d:%02d-%02d:%02d", startMinutes / 60, startMinutes % 60, endMinutes / 60, endMinutes % 60)
+        if hasUnpublishedExamEnd { return Semester.hm(startMinutes) + " 开始 · 结束待公布" }
+        return String(format: "%02d:%02d-%02d:%02d", startMinutes / 60, startMinutes % 60, endMinutes / 60, endMinutes % 60)
     }
 }
 

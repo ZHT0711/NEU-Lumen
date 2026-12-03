@@ -50,7 +50,7 @@ final class CourseDetailController: CampusListController {
         var rows: [CampusListRow] = [
             .text("名称", detail: slot.name),
             .text("日期", detail: PortalDate.isoDay(occurrence.date)),
-            .text("时间", detail: "\(Semester.hm(slot.startMinutes)) – \(Semester.hm(slot.endMinutes))"),
+            .text("时间", detail: slot.hasUnpublishedExamEnd ? slot.timeText : "\(Semester.hm(slot.startMinutes)) – \(Semester.hm(slot.endMinutes))"),
             .text("地点", detail: slot.room)
         ]
         let selection: ScheduledLiveActivitySelection?

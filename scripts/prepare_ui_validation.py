@@ -152,7 +152,8 @@ extension PortalRepository {
            let examDay = Calendar.current.date(byAdding: .day, value: 3, to: start) {
             let date = PortalDate.isoDay(examDay)
             academicExamCache["fixture-timetable"] = try? AcademicServiceParser.exams(["code": 0, "datas": [
-                ["taskId": "exam", "courseDesc": "合成期末考试", "examDate": date, "examTimeDescription": "13:30–15:40", "examPlace": "合成考场"]
+                ["taskId": "exam", "courseDesc": "合成期末考试", "examDate": date, "examTimeDescription": "13:30–15:40", "examPlace": "合成考场"],
+                ["taskId": "start-only", "courseDesc": "合成开考提醒", "examDate": date, "examTimeDescription": "16:00", "examPlace": "合成考场"]
             ]], term: "fixture-timetable")
             academicExamRevision &+= 1
         }
@@ -464,8 +465,11 @@ struct UIValidationRoot: View {
                             let week = Semester.weekStart(forDay: Date())
                             let placements = environment.repository.displayWeekSnapshot(starting: week).days.flatMap(\.placements)
                             guard let exam = placements.first(where: { $0.occurrence.slot.examID == "fixture-timetable:exam" }),
-                                  exam.firstPeriod == 5, exam.lastPeriod == 6 else {
-                                throw NetworkError(message: "Official exam is missing from periods 5–6 in the timetable")
+                                  exam.firstPeriod == 5, exam.lastPeriod == 6,
+                                  let startOnly = placements.first(where: { $0.occurrence.slot.examID == "fixture-timetable:start-only" }),
+                                  startOnly.firstPeriod == 7, startOnly.lastPeriod == 7,
+                                  startOnly.occurrence.slot.hasUnpublishedExamEnd else {
+                                throw NetworkError(message: "Official exam time range or start-only exam is missing from the timetable")
                             }
                         }
                         try ("PASS: screenshot page mounted " + screen).write(to: marker, atomically: true, encoding: .utf8)

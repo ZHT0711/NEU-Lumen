@@ -245,7 +245,7 @@ final class NativeAgendaController: UIViewController, UIAdaptivePresentationCont
         if occurrences.isEmpty && untimed.isEmpty { rows.append(.text("当天暂无已读取的课表安排")) }
         rows += occurrences.map { item in
             let slot = item.slot
-            let time = Semester.hm(slot.startMinutes) + "–" + Semester.hm(slot.endMinutes)
+            let time = slot.hasUnpublishedExamEnd ? slot.timeText : Semester.hm(slot.startMinutes) + "–" + Semester.hm(slot.endMinutes)
             let label = slot.kind == "exam" ? "考试" : (slot.eventID != nil ? "本机日程" : "")
             let detail = [time, slot.room, slot.teacher, label].filter { !$0.isEmpty }.joined(separator: " · ")
             return .text(slot.name, detail: detail, icon: slot.kind == "exam" ? "pencil.line" : "clock",

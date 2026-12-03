@@ -18,6 +18,17 @@ let incompleteExam = try AcademicServiceParser.exams(["code": 0, "datas": [
     ["courseDesc": "无效结束", "examDate": "2026-12-01", "startTime": "14:00", "endTime": "13:00"]
 ]], term: "synthetic")
 precondition(incompleteExam[0].start != nil && incompleteExam[0].end == nil)
+precondition(incompleteExam[0].timetableClock?.day == "2026-12-01")
+precondition(incompleteExam[0].timetableClock?.start == 840 && incompleteExam[0].timetableClock?.end == nil)
+precondition(exams[0].timetableClock?.start == 840 && exams[0].timetableClock?.end == 960)
+let descriptionOnly = try AcademicServiceParser.exams(["code": 0, "datas": [
+    ["courseDesc": "仅公布开考时间", "examDate": "2026-12-01", "examTimeDescription": "16:00"],
+    ["courseDesc": "仅公布日期", "examDate": "2026-12-01"],
+    ["courseDesc": "优先使用有效结束", "examDate": "2026-12-01", "startTime": "14:00", "endTime": "13:00", "examTimeDescription": "14:00–16:00"]
+]], term: "synthetic")
+precondition(descriptionOnly[0].timetableClock?.start == 960 && descriptionOnly[0].timetableClock?.end == nil)
+precondition(descriptionOnly[1].timetableClock == nil)
+precondition(descriptionOnly[2].timetableClock?.end == 960)
 precondition(incompleteExam[1].start == AcademicServiceParser.examDate(day: "2026-12-01", time: "09:00"))
 precondition(incompleteExam[1].end == AcademicServiceParser.examDate(day: "2026-12-01", time: "11:00"))
 precondition(incompleteExam[2].end == nil)

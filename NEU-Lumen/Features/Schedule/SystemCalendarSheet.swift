@@ -117,7 +117,7 @@ final class SystemCalendarController: UIViewController {
             })
 
         let loaded = repository.displayWeekIsLoaded(starting: sunday)
-        let count = repository.displayWeekOccurrences(starting: sunday).count
+        let count = exportableOccurrences.count
         let canSync = !bridge.busy && !bridge.accountKey.isEmpty && loaded && (exportEvents || exportReminders)
         var rows: [CampusListRow] = [
             .text("\(PortalDate.isoDay(start)) 至 \(PortalDate.isoDay(end.addingTimeInterval(-1))) · \(count) 项"),
@@ -152,9 +152,13 @@ final class SystemCalendarController: UIViewController {
         }
     }
 
+    private var exportableOccurrences: [CourseOccurrence] {
+        repository.displayWeekOccurrences(starting: sunday).filter { !$0.slot.hasUnpublishedExamEnd }
+    }
+
     private func sync() {
         guard repository.displayWeekIsLoaded(starting: sunday) else { return }
-        let occurrences = repository.displayWeekOccurrences(starting: sunday)
+        let occurrences = exportableOccurrences
         let start = self.start, end = self.end, events = exportEvents, reminders = exportReminders, minutes = alarmMinutes
         Task { [bridge] in
             await bridge.sync(occurrences, start: start, end: end, events: events, reminders: reminders, alarmMinutes: minutes)

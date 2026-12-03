@@ -20,6 +20,24 @@ struct AcademicExam: Codable, Identifiable, Equatable {
     let type: String
     let start: Date?
     var end: Date? = nil
+
+    /// Convert school timestamps into clock minutes without filling in an unpublished end.
+    var timetableClock: (day: String, start: Int, end: Int?)? {
+        guard let start else { return nil }
+        let day = AcademicQueryPolicy.schoolDay(start)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        func minutes(_ date: Date) -> Int {
+            calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+        }
+        let startMinute = minutes(start)
+        let endMinute = end.flatMap { date -> Int? in
+            guard calendar.isDate(date, inSameDayAs: start) else { return nil }
+            let minute = minutes(date)
+            return minute > startMinute ? minute : nil
+        }
+        return (day, startMinute, endMinute)
+    }
 }
 
 enum AcademicServiceParser {
@@ -77,12 +95,12 @@ enum AcademicServiceParser {
             let description = AcademicQueryParser.scalar(row["examTimeDescription"]) ?? time
             let range = description.components(separatedBy: CharacterSet(charactersIn: "-–—~～至"))
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            let start = examDate(day: date, time: time) ?? (range.count == 2 ? examDate(day: date, time: range[0]) : nil)
+            let start = examDate(day: date, time: time) ?? examDate(day: date, time: range[0])
             let explicitEnd = AcademicQueryParser.scalar(row["endTime"]).flatMap { examDate(day: date, time: $0) }
             let rangeEnd = range.count == 2 && examDate(day: date, time: range[0]) == start
                 ? examDate(day: date, time: range[1]) : nil
-            let end = (explicitEnd ?? rangeEnd).flatMap { candidate in
-                start.map { candidate > $0 } == true ? candidate : nil
+            let end = [explicitEnd, rangeEnd].compactMap { $0 }.first { candidate in
+                start.map { candidate > $0 } == true
             }
             return AcademicExam(id: term + ":" + (AcademicQueryParser.scalar(row["taskId"]) ?? String(index)), title: title,
                 dateText: date, timeText: description, place: AcademicQueryParser.scalar(row["examPlace"]) ?? "",
