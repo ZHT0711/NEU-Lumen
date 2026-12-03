@@ -29,7 +29,11 @@ enum AppTab: CaseIterable, Hashable {
 @MainActor
 final class CampusMainTabController: UITabBarController, UITabBarControllerDelegate {
     private enum ActivityDestination {
-        case settings, card, reminders, widgetSettings, exams, todaySchedule, service(NativeCampusService)
+        case reminders, widgetSettings, hosted(HostedActivityDestination)
+    }
+
+    private enum HostedActivityDestination {
+        case settings, card, exams, todaySchedule, service(NativeCampusService)
     }
 
     private let environment: AppEnvironment
@@ -109,20 +113,20 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
         let parameters = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let destination: ActivityDestination?
         if url.host == "dynamic-island" || url.path == "/settings" {
-            destination = .settings
+            destination = .hosted(.settings)
         } else if url.host == "activity" {
             switch url.path {
-            case "/card": destination = .card
+            case "/card": destination = .hosted(.card)
             case "/reminders": destination = .reminders
             case "/widget-settings": destination = .widgetSettings
-            case "/exams": destination = .exams
+            case "/exams": destination = .hosted(.exams)
             case "/services":
                 navigation.selection = .services
                 let name = parameters.first { $0.name == "native" }?.value
-                destination = name.flatMap(NativeCampusService.init(rawValue:)).map { .service($0) }
+                destination = name.flatMap(NativeCampusService.init(rawValue:)).map { .hosted(.service($0)) }
             case "/course":
                 navigation.selection = .schedule
-                destination = parameters.contains { $0.name == "today" && $0.value == "1" } ? .todaySchedule : nil
+                destination = parameters.contains { $0.name == "today" && $0.value == "1" } ? .hosted(.todaySchedule) : nil
             case "/profile":
                 navigation.selection = .profile
                 destination = nil
@@ -150,26 +154,38 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
 
     private func showActivity(_ destination: ActivityDestination) {
         guard viewIfLoaded?.window != nil else { return }
-        let controller = host(NavigationStack {
-            activityContent(destination)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { [weak self] in self?.activityController?.dismiss(animated: true) }
+        let controller: UIViewController
+        switch destination {
+        case .reminders:
+            let reminders = CampusReminderController(environment: environment)
+            reminders.onClose = { [weak reminders] in reminders?.dismiss(animated: true) }
+            controller = UINavigationController(rootViewController: reminders)
+        case .widgetSettings:
+            let widgets = WidgetSettingsController(repository: environment.repository)
+            widgets.title = "小组件"
+            widgets.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done,
+                primaryAction: UIAction { [weak widgets] _ in widgets?.dismiss(animated: true) })
+            controller = UINavigationController(rootViewController: widgets)
+        case .hosted(let page):
+            controller = host(NavigationStack {
+                activityContent(page)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { [weak self] in self?.activityController?.dismiss(animated: true) }
+                        }
                     }
-                }
-        })
+            })
+        }
         var presenter: UIViewController = self
         while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
         activityController = controller
         presenter.present(controller, animated: true)
     }
 
-    @ViewBuilder private func activityContent(_ destination: ActivityDestination) -> some View {
+    @ViewBuilder private func activityContent(_ destination: HostedActivityDestination) -> some View {
         switch destination {
         case .settings: LiveActivitySettingsView()
         case .card: CardView()
-        case .reminders: CampusReminderView()
-        case .widgetSettings: CampusWidgetSettingsView()
         case .exams: AcademicExamsView()
         case .todaySchedule: NativeAgendaView(showCoursesFirst: true).navigationTitle("今日课表")
         case .service(let service): NativeServiceHost(initial: service)

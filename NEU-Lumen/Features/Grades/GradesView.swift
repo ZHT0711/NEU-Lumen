@@ -217,7 +217,7 @@ final class CampusLearningController: UIViewController {
 
     private func openPlatform() {
         if section == .grades {
-            presentBrowser(PortalWebViewScreen(url: URL(string: PortalClient.jwxtBase + "/jwapp/sys/homeapp/index.do")!,
+            presentBrowser(.init(url: URL(string: PortalClient.jwxtBase + "/jwapp/sys/homeapp/index.do")!,
                                               academicMode: true))
         } else {
             openAssignment(platform == .cg ? repo.cgEntryURL : platform.entryURL)
@@ -225,13 +225,12 @@ final class CampusLearningController: UIViewController {
     }
 
     private func openAssignment(_ url: URL, fullScreen: Bool = false) {
-        presentBrowser(PortalWebViewScreen(url: url, cgMode: platform == .cg,
+        presentBrowser(.init(url: url, cgMode: platform == .cg,
                        learningPlatform: platform == .cg ? nil : platform), fullScreen: fullScreen)
     }
 
-    private func presentBrowser(_ page: PortalWebViewScreen, fullScreen: Bool = false) {
-        let controller = UIHostingController(rootView: CampusHostedContent(
-            environment: environment, sceneState: sceneState, content: NavigationStack { page }))
+    private func presentBrowser(_ request: PortalBrowserRequest, fullScreen: Bool = false) {
+        let controller = PortalBrowserController.navigation(request: request, environment: environment, sceneState: sceneState)
         if fullScreen { controller.modalPresentationStyle = .fullScreen }
         present(controller, animated: true)
     }

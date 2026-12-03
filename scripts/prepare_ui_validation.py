@@ -410,7 +410,7 @@ struct UIValidationRoot: View {
                 case "academic-plan": NavigationStack { PersonalAcademicProgramDetail(program: PersonalAcademicProgram(id: "SYNTH-PROGRAM", name: "合成个人培养方案 · UI 验证", minimumCredits: "154", facts: [])).nativeUIFixtureCaption("模拟器合成培养方案 · 非真实修读记录") }
                 case "academic-services": NavigationStack { AcademicServicesView().nativeUIFixtureCaption("模拟器合成功能目录 · 非账号实际权限") }
                 case "academic-exams": NavigationStack { AcademicExamsView().nativeUIFixtureCaption("模拟器合成考试 · 非真实考试安排") }
-                case "notifications": NavigationStack { CampusReminderView().nativeUIFixtureCaption("模拟器合成提醒设置 · 非系统通知到达证明") }
+                case "notifications": CampusReminderView().nativeUIFixtureCaption("模拟器合成提醒设置 · 非系统通知到达证明")
                 case "native-payment", "native-electricity", "native-bills": NavigationStack { NativeServiceHost(initial: .payment).nativeUIFixtureCaption("模拟器合成缴费账户 · 非真实账单") }
                 case "native-analysis": NativeServiceNavigationFixture(service: .analysis, caption: "模拟器合成成绩分析 · 非真实修读记录")
                 case "native-map": NavigationStack { NativeServiceHost(initial: .map).nativeUIFixtureCaption("楼门为公开图上配准 · 其他地点为合成演示") }

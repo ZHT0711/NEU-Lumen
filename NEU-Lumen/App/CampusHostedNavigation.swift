@@ -17,8 +17,8 @@ final class CampusNavigationController: UINavigationController, UINavigationCont
               tabBarRequest: (@MainActor (Bool, UUID) -> Void)?) {
         switch destination {
         case .web(let url):
-            let browser = UIHostingController(rootView: CampusHostedContent(environment: environment, sceneState: sceneState,
-                content: NavigationStack { PortalWebViewScreen(url: url) }))
+            let browser = PortalBrowserController.navigation(request: .init(url: url),
+                                                            environment: environment, sceneState: sceneState)
             browser.modalPresentationStyle = .fullScreen
             present(browser, animated: true)
         case .card: pushHosted(CardView(), environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)

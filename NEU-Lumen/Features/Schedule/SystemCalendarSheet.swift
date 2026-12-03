@@ -99,7 +99,7 @@ final class SystemCalendarController: UIViewController {
         let events = CampusListSection(title: "在课表下显示系统日历",
             rows: eventCalendars.isEmpty ? [.text("连接日历后选择来源")] : eventCalendars.map { calendar in
                 let id = calendar.calendarIdentifier
-                return toggleRow(calendar.title, isOn: eventIDs.contains(id)) { [weak self] enabled in
+                return .toggle(calendar.title, isOn: eventIDs.contains(id)) { [weak self] enabled in
                     guard let self, self.bridge.eventsAllowed else { return }
                     if enabled { self.bridge.eventCalendarIDs.insert(id) }
                     else { self.bridge.eventCalendarIDs.remove(id) }
@@ -109,7 +109,7 @@ final class SystemCalendarController: UIViewController {
             footer: "显示本周有截止日期的未完成事项；可在课表中勾选完成。无截止日期的事项请在系统提醒事项中查看。",
             rows: reminderCalendars.isEmpty ? [.text("连接提醒事项后选择来源")] : reminderCalendars.map { calendar in
                 let id = calendar.calendarIdentifier
-                return toggleRow(calendar.title, isOn: reminderIDs.contains(id)) { [weak self] enabled in
+                return .toggle(calendar.title, isOn: reminderIDs.contains(id)) { [weak self] enabled in
                     guard let self, self.bridge.remindersAllowed else { return }
                     if enabled { self.bridge.reminderCalendarIDs.insert(id) }
                     else { self.bridge.reminderCalendarIDs.remove(id) }
@@ -121,11 +121,11 @@ final class SystemCalendarController: UIViewController {
         let canSync = !bridge.busy && !bridge.accountKey.isEmpty && loaded && (exportEvents || exportReminders)
         var rows: [CampusListRow] = [
             .text("\(PortalDate.isoDay(start)) 至 \(PortalDate.isoDay(end.addingTimeInterval(-1))) · \(count) 项"),
-            toggleRow("同步到系统日历", isOn: exportEvents) { [weak self] value in
+            .toggle("同步到系统日历", isOn: exportEvents) { [weak self] value in
                 self?.exportEvents = value
                 self?.render()
             },
-            toggleRow("同步到系统提醒事项", isOn: exportReminders) { [weak self] value in
+            .toggle("同步到系统提醒事项", isOn: exportReminders) { [weak self] value in
                 self?.exportReminders = value
                 self?.render()
             },
@@ -158,30 +158,6 @@ final class SystemCalendarController: UIViewController {
         let start = self.start, end = self.end, events = exportEvents, reminders = exportReminders, minutes = alarmMinutes
         Task { [bridge] in
             await bridge.sync(occurrences, start: start, end: end, events: events, reminders: reminders, alarmMinutes: minutes)
-        }
-    }
-
-    private func toggleRow(_ title: String, isOn: Bool, onChange: @escaping (Bool) -> Void) -> CampusListRow {
-        .custom {
-            let label = UILabel()
-            label.text = title
-            label.font = .preferredFont(forTextStyle: .body)
-            label.adjustsFontForContentSizeCategory = true
-            label.numberOfLines = 0
-            label.isAccessibilityElement = false
-            let toggle = UISwitch()
-            toggle.isOn = isOn
-            toggle.accessibilityLabel = title
-            toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
-            toggle.addAction(UIAction { [weak toggle] _ in
-                if let toggle { onChange(toggle.isOn) }
-            }, for: .valueChanged)
-            let row = UIStackView(arrangedSubviews: [label, toggle])
-            row.alignment = .center
-            row.spacing = 12
-            row.isLayoutMarginsRelativeArrangement = true
-            row.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
-            return row
         }
     }
 

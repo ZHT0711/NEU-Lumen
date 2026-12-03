@@ -1,18 +1,45 @@
-import SwiftUI
+import Observation
+import UIKit
 
-struct WebDAVBackupView: View {
-    @Environment(AppEnvironment.self) private var environment
-    @AppStorage("lumen.home.quickServiceCount") private var quickServiceCount = 4
-    @State private var address = ""
-    @State private var username = ""
-    @State private var password = ""
-    @State private var configuration: WebDAVConfiguration?
-    @State private var owner: AccountScope?
-    @State private var operation: Task<Void, Never>?
-    @State private var message: String?
-    @State private var errorMessage: String?
-    @State private var pending: Confirmation?
-    @State private var showConfirmation = false
+final class WebDAVBackupController: UIViewController, UITextFieldDelegate {
+    private let environment: AppEnvironment
+    private let addressField = UITextField()
+    private let usernameField = UITextField()
+    private let passwordField = UITextField()
+    private let information = UILabel()
+    private let failure = UILabel()
+    private let progress = UIActivityIndicatorView(style: .medium)
+    private let progressRow = UIStackView()
+    private var loadTask: Task<Void, Never>?
+    private var observedScope: AccountScope?
+    private var configuration: WebDAVConfiguration?
+    private var owner: AccountScope?
+    private var operation: Task<Void, Never>?
+    private var message: String?
+    private var errorMessage: String?
+    private var pending: Confirmation?
+    private weak var confirmation: UIAlertController?
+    private var address: String {
+        get { addressField.text ?? "" }
+        set { addressField.text = newValue }
+    }
+    private var username: String {
+        get { usernameField.text ?? "" }
+        set { usernameField.text = newValue }
+    }
+    private var password: String {
+        get { passwordField.text ?? "" }
+        set { passwordField.text = newValue }
+    }
+    private var quickServiceCount: Int {
+        get { UserDefaults.standard.object(forKey: "lumen.home.quickServiceCount") as? Int ?? 4 }
+        set { UserDefaults.standard.set(newValue, forKey: "lumen.home.quickServiceCount") }
+    }
+
+    private lazy var save = button("保存连接") { [weak self] in self?.saveConnection() }
+    private lazy var upload = button("备份到 WebDAV", icon: "arrow.up.circle") { [weak self] in self?.prepareUpload() }
+    private lazy var restoreButton = button("从 WebDAV 恢复", icon: "arrow.down.circle") { [weak self] in self?.prepareRestore() }
+    private lazy var remove = button("移除此设备的 WebDAV 连接", icon: "trash", tint: .systemRed) { [weak self] in self?.clearConnection() }
 
     private struct AccountScope: Equatable {
         let account: String
@@ -44,65 +71,187 @@ struct WebDAVBackupView: View {
         }
     }
 
-    var body: some View {
-        Form {
-            Section {
-                TextField("HTTPS 文件夹地址", text: $address, prompt: Text("https://dav.example.com/lumen/"))
-                    .keyboardType(.URL)
-                    .textContentType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                TextField("WebDAV 用户名", text: $username)
-                    .textContentType(.username)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                SecureField("WebDAV 密码或应用专用密码", text: $password)
-                    .textContentType(.password)
-                Button("保存连接") { saveConnection() }
-                    .disabled(owner == nil)
-            } header: {
-                Text("WebDAV 连接")
-            } footer: {
-                Text("请使用你已有权限的文件夹。连接信息保存在本机钥匙串。")
-            }
+    init(environment: AppEnvironment) {
+        self.environment = environment
+        super.init(nibName: nil, bundle: nil)
+    }
 
-            Section {
-                Button("备份到 WebDAV", systemImage: "arrow.up.circle") { prepareUpload() }
-                Button("从 WebDAV 恢复", systemImage: "arrow.down.circle") { prepareRestore() }
-                if operation != nil { ProgressView("正在与 WebDAV 通信…") }
-                if let message { Text(message).foregroundStyle(.secondary) }
-                if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
-            } header: {
-                Text("手动备份与恢复")
-            } footer: {
-                Text("备份包含首页与课表设置、服务收藏和本机自建日程。备份通过 HTTPS 写入所选文件夹中的 JSON 文件，服务器可读取其中的内容。")
-            }
-            .disabled(!hasSavedDraft || operation != nil || showConfirmation)
+    required init?(coder: NSCoder) { nil }
 
-            if configuration != nil {
-                Section {
-                    Button("移除此设备的 WebDAV 连接", role: .destructive) { clearConnection() }
-                }
-                .disabled(operation != nil || showConfirmation)
-            }
+    deinit {
+        loadTask?.cancel()
+        operation?.cancel()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "WebDAV 备份"
+        navigationItem.largeTitleDisplayMode = .never
+        view.backgroundColor = .systemGroupedBackground
+        buildForm()
+        observe()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
+            operation?.cancel()
+            loadTask?.cancel()
         }
-        .disabled(operation != nil)
-        .navigationTitle("WebDAV 备份")
-        .navigationBarTitleDisplayMode(.inline)
-        .task(id: currentScope) { await loadConnection() }
-        .onDisappear { operation?.cancel() }
-        .confirmationDialog(pending?.title ?? "确认", isPresented: $showConfirmation,
-                            titleVisibility: .visible, presenting: pending) { change in
-            switch change.action {
-            case .upload:
-                Button("覆盖备份", role: .destructive) { confirm(change) }
-            case .restore:
-                Button("恢复并合并日程") { confirm(change) }
-            }
-            Button("取消", role: .cancel) { pending = nil }
-        } message: { change in
-            Text(change.detail)
+    }
+
+    private func observe() {
+        let scope = withObservationTracking { currentScope } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observe() }
         }
+        if scope != observedScope {
+            observedScope = scope
+            loadTask?.cancel()
+            loadTask = Task { [weak self] in await self?.loadConnection() }
+        }
+        updateControls()
+    }
+
+    private func buildForm() {
+        configure(addressField, label: "HTTPS 文件夹地址", placeholder: "https://dav.example.com/lumen/",
+                  content: .URL, keyboard: .URL, returnKey: .next)
+        configure(usernameField, label: "WebDAV 用户名", content: .username, returnKey: .next)
+        configure(passwordField, label: "WebDAV 密码或应用专用密码", content: .password, returnKey: .done)
+        passwordField.isSecureTextEntry = true
+
+        progressRow.axis = .horizontal
+        progressRow.alignment = .center
+        progressRow.spacing = 8
+        progressRow.addArrangedSubview(progress)
+        progressRow.addArrangedSubview(label("正在与 WebDAV 通信…"))
+        for (view, color) in [(information, UIColor.secondaryLabel), (failure, .systemRed)] {
+            view.font = .preferredFont(forTextStyle: .footnote)
+            view.adjustsFontForContentSizeCategory = true
+            view.numberOfLines = 0
+            view.textColor = color
+        }
+
+        let connection = group("WebDAV 连接", views: [addressField, usernameField, passwordField, save],
+            footer: "请使用你已有权限的文件夹。连接信息保存在本机钥匙串。")
+        let operations = group("手动备份与恢复", views: [upload, restoreButton, progressRow, information, failure],
+            footer: "备份包含首页与课表设置、服务收藏和本机自建日程。备份通过 HTTPS 写入所选文件夹中的 JSON 文件，服务器可读取其中的内容。")
+        let content = UIStackView(arrangedSubviews: [connection, operations, remove])
+        content.axis = .vertical
+        content.spacing = 18
+        content.translatesAutoresizingMaskIntoConstraints = false
+        let scroll = UIScrollView()
+        scroll.keyboardDismissMode = .interactive
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll)
+        scroll.addSubview(content)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
+            content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
+            content.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 20),
+            content.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -20),
+            content.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)
+        ])
+    }
+
+    private func configure(_ field: UITextField, label: String, placeholder: String? = nil,
+                           content: UITextContentType, keyboard: UIKeyboardType = .default, returnKey: UIReturnKeyType) {
+        field.accessibilityLabel = label
+        field.placeholder = placeholder ?? label
+        field.borderStyle = .roundedRect
+        field.textContentType = content
+        field.keyboardType = keyboard
+        field.returnKeyType = returnKey
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+        field.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        field.delegate = self
+        field.addAction(UIAction { [weak self] _ in self?.updateControls() }, for: .editingChanged)
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        if textField === addressField { usernameField.becomeFirstResponder() }
+        else if textField === usernameField { passwordField.becomeFirstResponder() }
+        else { textField.resignFirstResponder() }
+        return true
+    }
+
+    private func button(_ title: String, icon: String? = nil, tint: UIColor? = nil, action: @escaping () -> Void) -> UIButton {
+        var style = UIButton.Configuration.tinted()
+        style.title = title
+        style.image = icon.flatMap { UIImage(systemName: $0) }
+        style.imagePadding = 8
+        style.titleLineBreakMode = .byWordWrapping
+        style.baseForegroundColor = tint
+        let button = UIButton(configuration: style)
+        button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
+        button.contentHorizontalAlignment = .leading
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        return button
+    }
+
+    private func label(_ text: String, style: UIFont.TextStyle = .footnote, color: UIColor = .secondaryLabel) -> UILabel {
+        let label = UILabel()
+        label.text = text
+        label.textColor = color
+        label.font = .preferredFont(forTextStyle: style)
+        label.adjustsFontForContentSizeCategory = true
+        label.numberOfLines = 0
+        return label
+    }
+
+    private func group(_ name: String, views: [UIView], footer: String) -> UIStackView {
+        let title = label(name, style: .headline, color: .label)
+        title.accessibilityTraits.insert(.header)
+        let group = UIStackView(arrangedSubviews: [title] + views + [label(footer)])
+        group.axis = .vertical
+        group.spacing = 8
+        return group
+    }
+
+    private func updateControls() {
+        let busy = operation != nil
+        let canModify = owner != nil && owner == currentScope && !busy && pending == nil
+        for field in [addressField, usernameField, passwordField] { field.isEnabled = !busy && pending == nil }
+        save.isEnabled = canModify
+        upload.isEnabled = canModify && hasSavedDraft
+        restoreButton.isEnabled = upload.isEnabled
+        remove.isHidden = configuration == nil
+        remove.isEnabled = canModify
+        progressRow.isHidden = !busy
+        if busy { progress.startAnimating() } else { progress.stopAnimating() }
+        information.text = message
+        information.isHidden = message == nil
+        failure.text = errorMessage
+        failure.isHidden = errorMessage == nil
+    }
+
+    private func presentConfirmation(_ change: Confirmation) {
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else {
+            pending = nil
+            updateControls()
+            return
+        }
+        let alert = UIAlertController(title: change.title, message: change.detail, preferredStyle: .alert)
+        switch change.action {
+        case .upload:
+            alert.addAction(UIAlertAction(title: "覆盖备份", style: .destructive) { [weak self] _ in self?.confirm(change) })
+        case .restore:
+            alert.addAction(UIAlertAction(title: "恢复并合并日程", style: .default) { [weak self] _ in self?.confirm(change) })
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in
+            self?.pending = nil
+            self?.confirmation = nil
+            self?.updateControls()
+        })
+        confirmation = alert
+        present(alert, animated: true)
     }
 
     private var currentScope: AccountScope? {
@@ -125,13 +274,16 @@ struct WebDAVBackupView: View {
         username = ""
         password = ""
         pending = nil
-        showConfirmation = false
+        confirmation?.dismiss(animated: false)
+        confirmation = nil
         message = nil
         errorMessage = nil
+        updateControls()
         guard let scope = currentScope else { return }
         await environment.repository.ensureLoadedForCurrentUser()
         guard !Task.isCancelled, scope == currentScope, environment.repository.hasCurrentLiveActivityAccount else { return }
         owner = scope
+        defer { updateControls() }
         do {
             if let saved = try WebDAVConfigurationStore.load(account: scope.account) { use(saved) }
         } catch { errorMessage = error.localizedDescription }
@@ -170,6 +322,7 @@ struct WebDAVBackupView: View {
         message = nil
         errorMessage = nil
         do { try action() } catch { errorMessage = error.localizedDescription }
+        updateControls()
     }
 
     private func requireCurrent(_ scope: AccountScope) throws {
@@ -183,8 +336,12 @@ struct WebDAVBackupView: View {
         guard operation == nil, let scope = currentScope else { return }
         message = nil
         errorMessage = nil
-        operation = Task {
-            defer { operation = nil }
+        operation = Task { [self] in
+            defer {
+                operation = nil
+                updateControls()
+                if let change = pending, change.scope == currentScope { presentConfirmation(change) }
+            }
             do {
                 try requireCurrent(scope)
                 try await action(scope)
@@ -196,11 +353,13 @@ struct WebDAVBackupView: View {
                 }
             }
         }
+        view.endEditing(true)
+        updateControls()
     }
 
     private func prepareUpload() {
         guard let configuration, hasSavedDraft else { return }
-        run { scope in
+        run { [self] scope in
             let data = try backup().encoded()
             let client = WebDAVBackupClient()
             let remote = try await client.download(using: configuration)
@@ -208,7 +367,6 @@ struct WebDAVBackupView: View {
             if let remote {
                 let condition: WebDAVBackupClient.UploadCondition = remote.etag.map { .matching($0) } ?? .replace
                 pending = Confirmation(scope: scope, action: .upload(configuration, data, condition))
-                showConfirmation = true
             } else {
                 try await client.upload(data, using: configuration, condition: .createOnly)
                 try requireCurrent(scope)
@@ -219,7 +377,7 @@ struct WebDAVBackupView: View {
 
     private func prepareRestore() {
         guard let configuration, hasSavedDraft else { return }
-        run { scope in
+        run { [self] scope in
             let remote = try await WebDAVBackupClient().download(using: configuration)
             try requireCurrent(scope)
             guard let remote else {
@@ -227,13 +385,13 @@ struct WebDAVBackupView: View {
                 return
             }
             pending = Confirmation(scope: scope, action: .restore(try PersonalBackup.decode(remote.data)))
-            showConfirmation = true
         }
     }
 
     private func confirm(_ change: Confirmation) {
         pending = nil
-        run { scope in
+        confirmation = nil
+        run { [self] scope in
             guard change.scope == scope else { throw PersonalBackup.BackupError.accountChanged }
             switch change.action {
             case let .upload(configuration, data, condition):

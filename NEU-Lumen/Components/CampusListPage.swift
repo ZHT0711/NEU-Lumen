@@ -13,6 +13,59 @@ enum CampusListRow {
     case text(String, detail: String? = nil, icon: String? = nil, identifier: String? = nil,
               tint: UIColor? = nil, action: (() -> Void)? = nil)
     case custom(() -> UIView)
+
+    static func toggle(_ title: String, icon: String? = nil, isOn: Bool,
+                       change: @escaping (Bool) -> Void) -> Self {
+        .custom {
+            let control = UISwitch()
+            control.isOn = isOn
+            control.accessibilityLabel = title
+            control.addAction(UIAction { [weak control] _ in
+                if let control { change(control.isOn) }
+            }, for: .valueChanged)
+            return controlRow(title, icon: icon, control: control)
+        }
+    }
+
+    static func stepper(_ title: String, value: Int, range: ClosedRange<Int>, step: Int = 1,
+                        change: @escaping (Int) -> Void) -> Self {
+        .custom {
+            let control = UIStepper()
+            control.minimumValue = Double(range.lowerBound)
+            control.maximumValue = Double(range.upperBound)
+            control.stepValue = Double(step)
+            control.value = Double(value)
+            control.autorepeat = false
+            control.accessibilityLabel = title
+            control.addAction(UIAction { [weak control] _ in
+                if let control { change(Int(control.value)) }
+            }, for: .valueChanged)
+            return controlRow(title, control: control)
+        }
+    }
+
+    private static func controlRow(_ title: String, icon: String? = nil, control: UIControl) -> UIView {
+        let label = UILabel()
+        label.text = title
+        label.font = .preferredFont(forTextStyle: .body)
+        label.adjustsFontForContentSizeCategory = true
+        label.numberOfLines = 0
+        label.isAccessibilityElement = false
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [label, control])
+        if let icon {
+            let image = UIImageView(image: UIImage(systemName: icon))
+            image.tintColor = AppTheme.tintColor
+            image.contentMode = .scaleAspectFit
+            image.widthAnchor.constraint(equalToConstant: 22).isActive = true
+            row.insertArrangedSubview(image, at: 0)
+        }
+        row.alignment = .center
+        row.spacing = 12
+        row.isLayoutMarginsRelativeArrangement = true
+        row.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
+        return row
+    }
 }
 
 final class CampusSegmentedControl: UISegmentedControl {

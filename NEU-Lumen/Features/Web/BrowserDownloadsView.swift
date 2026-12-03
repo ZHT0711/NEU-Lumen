@@ -51,7 +51,7 @@ struct BrowserDownloadsView: UIViewControllerRepresentable {
     }
 }
 
-private final class BrowserDownloadsController: UITableViewController, UISearchBarDelegate, QLPreviewControllerDataSource {
+final class BrowserDownloadsController: UITableViewController, UISearchBarDelegate, QLPreviewControllerDataSource {
     private final class PreviewItem: NSObject, QLPreviewItem {
         let previewItemURL: URL?
         init(_ url: URL?) { previewItemURL = url }

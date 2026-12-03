@@ -1,4 +1,6 @@
+import Observation
 import SwiftUI
+import UIKit
 
 struct CampusIntelligenceCoordinator: View {
     @Environment(AppEnvironment.self) private var environment
@@ -33,49 +35,62 @@ struct CampusIntelligenceDigestView: View {
     }
 }
 
-struct AssignmentIntelligenceSection: View {
-    @Environment(AppEnvironment.self) private var environment
-    var body: some View {
-        if let digest = environment.repository.intelligenceDigest(for: .assignments) {
-            Section {
-                CampusIntelligenceDigestView(title: "临期作业速览", digest: digest)
-                ForEach(environment.repository.intelligenceAssignments.prefix(5)) { item in
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(item.title).font(.subheadline.weight(.medium))
-                        Text(item.platform + " · 截止 " + item.deadline.formatted(date: .abbreviated, time: .shortened))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
+@MainActor
+func assignmentIntelligenceSections(_ repository: PortalRepository) -> [CampusListSection] {
+    guard let digest = repository.intelligenceDigest(for: .assignments) else { return [] }
+    let rows: [CampusListRow] = [.text(digest.text, icon: "sparkles")] +
+        repository.intelligenceAssignments.prefix(5).map { item in
+            .text(item.title, detail: item.platform + " · 截止 " + item.deadline.formatted(date: .abbreviated, time: .shortened))
         }
-    }
+    return [CampusListSection(title: "临期作业速览", footer: digest.caption + " · Apple 智能生成，请以原始信息为准", rows: rows)]
 }
 
-struct CampusIntelligenceSettingsView: View {
-    @Environment(AppEnvironment.self) private var environment
-    var body: some View {
-        @Bindable var intelligence = environment.repository.intelligence
-        Form {
-            if intelligence.available {
-                Section {
-                    Toggle("启用 Apple 智能", isOn: $intelligence.preferences.enabled)
-                } footer: {
-                    Text("在本机总结已同步的作业、校园新闻和已规划的路线。关闭后，各页面的智能摘要区域一并隐藏。")
-                }
-                if intelligence.preferences.enabled {
-                    Section("显示内容") {
-                        Toggle("临期作业提醒", isOn: $intelligence.preferences.assignments)
-                        Toggle("东大要闻摘要", isOn: $intelligence.preferences.news)
-                        Toggle("路线速览", isOn: $intelligence.preferences.journey)
-                    }
-                    Section {
-                        NavigationLink("作业通知与提前时间") { CampusReminderView() }
-                    } footer: {
-                        Text("摘要仅根据已读取的信息生成，未同步的平台不会计为已完成。系统通知仍按“提醒与通知”中的设置发送。路线由地图服务计算。")
-                    }
-                }
-            }
+
+final class CampusIntelligenceSettingsController: CampusListController {
+    private let store: CampusIntelligenceStore
+    private let viewReminders: () -> Void
+
+    init(store: CampusIntelligenceStore, viewReminders: @escaping () -> Void) {
+        self.store = store
+        self.viewReminders = viewReminders
+        super.init()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Apple 智能"
+        navigationItem.largeTitleDisplayMode = .never
+        observe()
+    }
+
+    private func observe() {
+        let sections = withObservationTracking { makeSections() } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observe() }
         }
-        .navigationTitle("Apple 智能").navigationBarTitleDisplayMode(.inline)
+        apply(sections: sections, refresh: nil, scrollActivity: nil)
+    }
+
+    private func makeSections() -> [CampusListSection] {
+        guard store.available else { return [] }
+        var sections = [CampusListSection(
+            footer: "在本机总结已同步的作业、校园新闻和已规划的路线。关闭后，各页面的智能摘要区域一并隐藏。",
+            rows: [toggle("启用 Apple 智能", key: \.enabled)])]
+        if store.preferences.enabled {
+            sections.append(CampusListSection(title: "显示内容", rows: [
+                toggle("临期作业提醒", key: \.assignments),
+                toggle("东大要闻摘要", key: \.news),
+                toggle("路线速览", key: \.journey)
+            ]))
+            sections.append(CampusListSection(
+                footer: "摘要仅根据已读取的信息生成，未同步的平台不会计为已完成。系统通知仍按“提醒与通知”中的设置发送。路线由地图服务计算。",
+                rows: [.text("作业通知与提前时间", icon: "bell", action: viewReminders)]))
+        }
+        return sections
+    }
+
+    private func toggle(_ title: String, key: WritableKeyPath<CampusIntelligencePreferences, Bool>) -> CampusListRow {
+        .toggle(title, isOn: store.preferences[keyPath: key]) { [store] in store.preferences[keyPath: key] = $0 }
     }
 }

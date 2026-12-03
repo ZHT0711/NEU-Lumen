@@ -1,22 +1,5 @@
 import Observation
-import SwiftUI
 import UIKit
-
-struct CampusWidgetSettingsView: View {
-    @Environment(AppEnvironment.self) private var environment
-
-    var body: some View {
-        WidgetSettingsPage(repository: environment.repository)
-            .navigationTitle("小组件")
-            .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-private struct WidgetSettingsPage: UIViewControllerRepresentable {
-    let repository: PortalRepository
-    func makeUIViewController(context: Context) -> WidgetSettingsController { WidgetSettingsController(repository: repository) }
-    func updateUIViewController(_ controller: WidgetSettingsController, context: Context) {}
-}
 
 final class WidgetSettingsController: UITableViewController {
     private let repository: PortalRepository

@@ -57,10 +57,16 @@ final class CampusProfileController: CampusListController {
             controller.title = "小组件"
             controller.navigationItem.largeTitleDisplayMode = .never
             navigationController?.pushViewController(controller, animated: true)
-        case .intelligence: pushHosted(CampusIntelligenceSettingsView())
-        case .reminders: pushHosted(CampusReminderView())
+        case .intelligence:
+            let intelligence = CampusIntelligenceSettingsController(store: environment.repository.intelligence) { [weak self] in
+                self?.open(.reminders)
+            }
+            navigationController?.pushViewController(intelligence, animated: true)
+        case .reminders:
+            navigationController?.pushViewController(CampusReminderController(environment: environment), animated: true)
         case .liveActivity: pushHosted(LiveActivitySettingsView())
-        case .backup: pushHosted(WebDAVBackupView())
+        case .backup:
+            navigationController?.pushViewController(WebDAVBackupController(environment: environment), animated: true)
         case .explore: pushHosted(ProfileCampusExploreView())
         }
     }
