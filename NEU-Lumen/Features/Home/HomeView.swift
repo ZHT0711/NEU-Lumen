@@ -8,27 +8,40 @@ final class CampusHomeController: CampusListController {
     private let tabScrollActivity: TabBarScrollActivity
     private let select: (AppTab) -> Void
     private let tabBarRequest: @MainActor (Bool, UUID) -> Void
+    private let favoritesGrid = CampusHomeFavoritesGrid()
+    private lazy var headerCard = CampusHomeHeader(
+        openPortal: { [weak self] in self?.openCodePortal() },
+        openCode: { [weak self] in self?.open(.ecode) }
+    )
     private var showsCampusData = false
     private var accountEpoch: UUID?
+    private var renderedQuickCount = 4
+    private var lastUnreadCount = 0
     private var refreshTask: Task<Void, Never>?
     private var clockTask: Task<Void, Never>?
     private var repo: PortalRepository { environment.repository }
     private var quickServiceCount: Int {
         get { UserDefaults.standard.object(forKey: "lumen.home.quickServiceCount") as? Int ?? 4 }
-        set { UserDefaults.standard.set(newValue, forKey: "lumen.home.quickServiceCount") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "lumen.home.quickServiceCount")
+            render()
+        }
     }
 
-    private var campusInk: UIColor {
-        traitCollection.userInterfaceStyle == .dark
-            ? UIColor(red: 0.59, green: 0.69, blue: 0.95, alpha: 1) : AppTheme.tintColor
-    }
+    private var campusInk: UIColor { AppTheme.interactiveTint.resolvedColor(with: traitCollection) }
 
     private lazy var remindersButton = UIBarButtonItem(image: UIImage(systemName: "bell"),
         primaryAction: UIAction { [weak self] _ in
             self?.environment.pendingActivityURL = URL(string: "neulumen://activity/reminders")
         })
     private lazy var refreshButton = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"),
-        primaryAction: UIAction { [weak self] _ in self?.startRefresh(force: true) })
+        primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            if !UIAccessibility.isReduceMotionEnabled {
+                self.refreshButton.addSymbolEffect(.bounce)
+            }
+            self.startRefresh(force: true)
+        })
 
     init(environment: AppEnvironment, sceneState: CampusSceneState, scrollActivity: TabBarScrollActivity,
          tabBarRequest: @escaping @MainActor (Bool, UUID) -> Void, select: @escaping (AppTab) -> Void) {
@@ -54,7 +67,8 @@ final class CampusHomeController: CampusListController {
         remindersButton.accessibilityLabel = "提醒与通知"
         refreshButton.accessibilityLabel = "刷新首页"
         navigationItem.rightBarButtonItems = [refreshButton, remindersButton]
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: CampusHomeController, _) in
+        tableView.contentInset.bottom = 16
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (controller: CampusHomeController, _) in
             controller.render()
         }
         NotificationCenter.default.addObserver(self, selector: #selector(defaultsChanged),
@@ -83,7 +97,12 @@ final class CampusHomeController: CampusListController {
     }
 
     @objc nonisolated private func defaultsChanged() {
-        Task { @MainActor [weak self] in self?.render() }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let next = HomeQuickServiceCount.normalized(self.quickServiceCount)
+            guard next != self.renderedQuickCount else { return }
+            self.render()
+        }
     }
 
     private func observe() {
@@ -94,7 +113,11 @@ final class CampusHomeController: CampusListController {
             Task { @MainActor [weak self] in self?.observe() }
         }
         refreshButton.isEnabled = !loading
-        remindersButton.image = UIImage(systemName: count > 0 ? "bell.badge" : "bell")
+        remindersButton.image = UIImage(systemName: count > 0 ? "bell.badge.fill" : "bell")
+        if count > lastUnreadCount, !UIAccessibility.isReduceMotionEnabled {
+            remindersButton.addSymbolEffect(.bounce)
+        }
+        lastUnreadCount = count
         if accountEpoch != epoch {
             let previous = accountEpoch
             accountEpoch = epoch
@@ -159,7 +182,6 @@ final class CampusHomeController: CampusListController {
         if force || repo.homeState == .idle { await repo.refreshHome(force: force) }
     }
 
-
     private func sections(at date: Date) -> [CampusListSection] {
         let name = environment.session.user?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let greeting = "\(AppTheme.greeting(date))，\(name.isEmpty ? "东大人" : name)"
@@ -170,11 +192,9 @@ final class CampusHomeController: CampusListController {
         let calendarDate = date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).month().day().weekday(.wide))
         let campus = repo.campus
         let ink = campusInk
-        let header: [CampusListRow] = [.custom { [weak self] in
-            CampusHomeHeader(campus: campus, ink: ink, greeting: greeting, date: calendarDate, semester: semester,
-                             openPortal: { [weak self] in self?.openCodePortal() }, openCode: { [weak self] in self?.open(.ecode) })
-        }]
-        var sections = [CampusListSection(rows: header)]
+        headerCard.update(campus: campus, ink: ink, greeting: greeting, date: calendarDate, semester: semester)
+
+        var sections = [CampusListSection(rows: [.customView(headerCard, plainBackground: true)])]
         if repo.usedOfflineFallback {
             sections.append(CampusListSection(rows: [
                 .text("门户接口不可用，以下为离线演示数据", icon: "wifi.slash", tint: .systemOrange)
@@ -182,12 +202,14 @@ final class CampusHomeController: CampusListController {
         }
         sections.append(todaySection)
         if let digest = repo.intelligenceDigest(for: .assignments) {
-            sections.append(CampusListSection(title: "临期作业提醒", rows: [
-                digestRow(digest),
-                .text("查看待完成作业", icon: "checklist", action: { [weak self] in
-                    self?.openAssignments()
-                })
-            ]))
+            sections.append(CampusListSection(
+                rows: [
+                    digestRow(title: "临期作业提醒", digest: digest),
+                    .text("查看待完成作业", icon: "checklist", action: { [weak self] in
+                        self?.openAssignments()
+                    })
+                ]
+            ))
         }
         sections += [quickAppsSection, cardEntrySection]
         if !repo.dataCards.isEmpty {
@@ -200,10 +222,10 @@ final class CampusHomeController: CampusListController {
             if showsCampusData {
                 rows += repo.dataCards.map { card in
                     let url = repo.dataCardURL(card)
-                    return .text(card.name, detail: card.value, action: { [weak self] in self?.open(.web(url)) })
+                    return .value(card.name, value: card.value, monospaced: true, action: { [weak self] in self?.open(.web(url)) })
                 }
             }
-            sections.append(CampusListSection(title: "校园数据", rows: rows))
+            sections.append(CampusListSection(title: "校园数据", icon: "chart.bar.doc.horizontal", rows: rows))
         }
         if !repo.todos.isEmpty { sections.append(todosSection) }
         sections.append(newsSection)
@@ -216,56 +238,77 @@ final class CampusHomeController: CampusListController {
         switch status {
         case .unread: rows.append(.text("今日课表尚未读取，请刷新后查看", icon: "calendar.badge.questionmark"))
         case .loading: rows.append(.text("正在读取今日课表…", icon: "arrow.clockwise"))
-        case .failed(let message): rows.append(.text("今日课表读取失败", detail: message, icon: "exclamationmark.triangle"))
+        case .failed(let message): rows.append(.text("今日课表读取失败", detail: message, icon: "exclamationmark.triangle", tint: .systemOrange))
         case .partial(let message):
-            rows.append(.text("课表未完整同步，以下可能为部分或上次结果", detail: message, icon: "exclamationmark.triangle"))
+            rows.append(.text("课表未完整同步，以下可能为部分或上次结果", detail: message, icon: "exclamationmark.triangle", tint: .systemOrange))
         case .loaded: break
         }
         if timeline.isEmpty && status == .loaded {
             rows.append(.text("今天暂无已读取的课表安排", icon: "cup.and.saucer.fill"))
         }
         rows += timeline.map { occurrence in
-            let slot = occurrence.slot
-            let times = "\(Semester.hm(slot.startMinutes))–\(Semester.hm(slot.endMinutes))"
-            let detail = [times, slot.room, slot.kind == "exam" ? "考试" : "", occurrence.isOngoing ? "进行中" : ""]
-                .filter { !$0.isEmpty }.joined(separator: " · ")
-            return .text(slot.name, detail: detail, icon: slot.kind == "exam" ? "pencil.line" : "clock")
+            .custom { [weak self] in
+                CampusHomeCourseRow(occurrence: occurrence) { [weak self] in self?.select(.schedule) }
+            }
         }
-        rows.append(.text("查看课表", icon: "calendar", action: { [weak self] in self?.select(.schedule) }))
-        return CampusListSection(title: "今日课表", rows: rows)
+        return CampusListSection(
+            title: "今日课表",
+            icon: "clock",
+            headerActionTitle: "查看课表",
+            headerAction: { [weak self] in self?.select(.schedule) },
+            rows: rows
+        )
     }
 
     private var quickAppsSection: CampusListSection {
-        let favorites = Array(repo.favorites.apps(in: repo.apps).prefix(HomeQuickServiceCount.normalized(quickServiceCount)))
         let count = HomeQuickServiceCount.normalized(quickServiceCount)
+        renderedQuickCount = count
+        let favorites = Array(repo.favorites.apps(in: repo.apps).prefix(count))
         var rows: [CampusListRow] = []
         if favorites.isEmpty {
             rows.append(.text("添加常用应用", icon: "plus", action: { [weak self] in self?.editFavorites() }))
         } else {
-            rows.append(.custom { [weak self] in CampusHomeFavorites(apps: favorites) { [weak self] in self?.open($0) } })
+            favoritesGrid.update(apps: favorites) { [weak self] app in self?.open(app) }
+            rows.append(.customView(favoritesGrid))
         }
-        rows.append(.custom { [weak self] in
-            CampusHomeFavorites.menu(count: count, setCount: { [weak self] in self?.quickServiceCount = $0 },
-                                     edit: { [weak self] in self?.editFavorites() },
-                                     all: { [weak self] in self?.select(.services) })
-        })
-        return CampusListSection(title: "常用应用", rows: rows)
+        let sizes = [4, 8].map { option in
+            UIAction(title: "\(option) 个常用应用", state: option == count ? .on : .off) { [weak self] _ in
+                self?.quickServiceCount = option
+            }
+        }
+        let menu = UIMenu(children: [
+            UIMenu(title: "显示数量", options: .displayInline, children: sizes),
+            UIAction(title: "编辑常用应用", image: UIImage(systemName: "star")) { [weak self] _ in self?.editFavorites() },
+            UIAction(title: "全部服务", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in self?.select(.services) }
+        ])
+        return CampusListSection(
+            title: "常用应用",
+            icon: "square.grid.2x2",
+            headerSymbol: "ellipsis",
+            headerMenu: menu,
+            rows: rows
+        )
     }
 
     private var todosSection: CampusListSection {
-        var rows: [CampusListRow] = repo.todos.prefix(2).map { todo in
-            let detail = [todo.instance, todo.node, "\(todo.percent)%"].filter { !$0.isEmpty }.joined(separator: " · ")
-            return .text(todo.title, detail: detail, icon: "checklist", action: { [weak self] in self?.openWeb(todo.url) })
+        let rows: [CampusListRow] = repo.todos.prefix(2).map { todo in
+            .custom { [weak self] in
+                CampusHomeTodoRow(todo: todo) { [weak self] in self?.openWeb(todo.url) }
+            }
         }
-        rows.append(.text("全部办事", action: { [weak self] in self?.open(.nativeService(.affairs)) }))
-        return CampusListSection(title: "办事动态", rows: rows)
+        return CampusListSection(
+            title: "办事动态",
+            icon: "checklist",
+            headerActionTitle: "全部",
+            headerAction: { [weak self] in self?.open(.nativeService(.affairs)) },
+            rows: rows
+        )
     }
 
     private var newsSection: CampusListSection {
         var rows: [CampusListRow] = []
         if let digest = repo.intelligenceDigest(for: .news) {
-            rows.append(.text("要闻速览", icon: "sparkles"))
-            rows.append(digestRow(digest))
+            rows.append(digestRow(title: "要闻速览", digest: digest))
         }
         if repo.news.isEmpty {
             rows.append(.text("资讯加载中…", icon: "newspaper"))
@@ -281,12 +324,20 @@ final class CampusHomeController: CampusListController {
                 }
             }
         }
-        rows.append(.text("更多校园资讯", action: { [weak self] in self?.open(.nativeService(.news)) }))
-        return CampusListSection(title: "校园资讯", rows: rows)
+        return CampusListSection(
+            title: "校园资讯",
+            icon: "newspaper",
+            headerActionTitle: "更多",
+            headerAction: { [weak self] in self?.open(.nativeService(.news)) },
+            rows: rows
+        )
     }
 
-    private func digestRow(_ digest: CampusIntelligenceStore.Digest) -> CampusListRow {
-        .text(digest.text, detail: digest.caption + " · Apple 智能生成，请以原始信息为准")
+    private func digestRow(title: String, digest: CampusIntelligenceStore.Digest) -> CampusListRow {
+        .custom {
+            CampusHomeDigestView(title: title, text: digest.text,
+                                 caption: digest.caption + " · Apple 智能生成，请以原始信息为准")
+        }
     }
 
     private var cardEntrySection: CampusListSection {
@@ -315,7 +366,6 @@ final class CampusHomeController: CampusListController {
         }
     }
 
-
     private func open(_ app: PortalApp) {
         guard let destination = AppDestination.service(app) else { return }
         open(destination)
@@ -326,67 +376,132 @@ final class CampusHomeController: CampusListController {
     }
 }
 
+/// 还原原版 SwiftUI 首页顶部品牌问候卡（26pt 连续圆角、柔和斜向底纹、书法字标与校训留白）。
 private final class CampusHomeHeader: UIView {
+    private let cardSurface = UIView()
+    private let gradient = CAGradientLayer()
     private let landmark = CAShapeLayer()
-    private let campus: Campus
+    private let emblemView = UIImageView()
+    private let calligraphyView = UIImageView()
+    private let englishLabel = UILabel()
+    private let headlineLabel = UILabel()
+    private let dateLabel = UILabel()
+    private let semesterLabel = UILabel()
+    private let mottoView = UIImageView()
+    private var currentCampus: Campus = .nanhu
     private let openPortal: () -> Void
     private let openCode: () -> Void
 
-    init(campus: Campus, ink: UIColor, greeting: String, date: String, semester: String,
-         openPortal: @escaping () -> Void, openCode: @escaping () -> Void) {
-        self.campus = campus
+    init(openPortal: @escaping () -> Void, openCode: @escaping () -> Void) {
         self.openPortal = openPortal
         self.openCode = openCode
         super.init(frame: .zero)
-        backgroundColor = ink.withAlphaComponent(0.05)
-        clipsToBounds = true
-        landmark.strokeColor = ink.withAlphaComponent(0.14).cgColor
+        backgroundColor = .clear
+
+        cardSurface.layer.cornerRadius = 26
+        cardSurface.layer.cornerCurve = .continuous
+        cardSurface.layer.borderWidth = 1
+        cardSurface.clipsToBounds = true
+        cardSurface.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(cardSurface)
+
+        gradient.startPoint = CGPoint(x: 0, y: 0)
+        gradient.endPoint = CGPoint(x: 1, y: 1)
+        cardSurface.layer.addSublayer(gradient)
+
         landmark.fillColor = UIColor.clear.cgColor
         landmark.lineCap = .round
         landmark.lineJoin = .round
         landmark.lineWidth = 1.1
-        layer.addSublayer(landmark)
+        cardSurface.layer.addSublayer(landmark)
 
-        let emblem = logo("NEUEmblem", width: 42, height: 42, ink: ink)
+        emblemView.image = UIImage(named: "NEUEmblem")?.withRenderingMode(.alwaysTemplate)
+        emblemView.contentMode = .scaleAspectFit
+        emblemView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            emblemView.widthAnchor.constraint(equalToConstant: 42),
+            emblemView.heightAnchor.constraint(equalToConstant: 42)
+        ])
+
+        // Exact NEUCalligraphy proportions from NEUCalligraphy.swift: width = 88, scale = 88 / 215
+        let wordWidth: CGFloat = 88
+        let scale = wordWidth / 215.0
+        let wordHeight = 83.0 * scale
         let wordmark = UIView()
         wordmark.clipsToBounds = true
-        let calligraphy = logo("NEULogo", width: 126, height: 34, ink: ink)
-        wordmark.addSubview(calligraphy)
+        wordmark.translatesAutoresizingMaskIntoConstraints = false
+        calligraphyView.image = UIImage(named: "NEULogo")?.withRenderingMode(.alwaysTemplate)
+        calligraphyView.translatesAutoresizingMaskIntoConstraints = false
+        wordmark.addSubview(calligraphyView)
         NSLayoutConstraint.activate([
-            wordmark.widthAnchor.constraint(equalToConstant: 88),
-            wordmark.heightAnchor.constraint(equalToConstant: 34),
-            calligraphy.leadingAnchor.constraint(equalTo: wordmark.leadingAnchor, constant: -38),
-            calligraphy.topAnchor.constraint(equalTo: wordmark.topAnchor)
+            wordmark.widthAnchor.constraint(equalToConstant: wordWidth),
+            wordmark.heightAnchor.constraint(equalToConstant: wordHeight),
+            calligraphyView.widthAnchor.constraint(equalToConstant: 309.0 * scale),
+            calligraphyView.heightAnchor.constraint(equalToConstant: wordHeight),
+            calligraphyView.leadingAnchor.constraint(equalTo: wordmark.leadingAnchor, constant: -94.0 * scale),
+            calligraphyView.topAnchor.constraint(equalTo: wordmark.topAnchor)
         ])
-        let english = label("NORTHEASTERN UNIVERSITY", style: .caption2, color: ink)
-        english.font = .systemFont(ofSize: 8, weight: .semibold)
-        let names = UIStackView(arrangedSubviews: [wordmark, english])
+
+        englishLabel.numberOfLines = 1
+        englishLabel.adjustsFontSizeToFitWidth = true
+        englishLabel.minimumScaleFactor = 0.7
+
+        let names = UIStackView(arrangedSubviews: [wordmark, englishLabel])
         names.axis = .vertical
         names.alignment = .leading
-        let brand = UIStackView(arrangedSubviews: [emblem, names])
+        names.spacing = 3
+
+        let brand = UIStackView(arrangedSubviews: [emblemView, names, UIView()])
         brand.spacing = 10
         brand.alignment = .center
 
-        let headline = label(greeting, style: .title3)
-        let dates = UIStackView(arrangedSubviews: [label(date, style: .subheadline), label(semester, style: .caption1, color: .secondaryLabel)])
+        headlineLabel.font = AppTheme.font(.title3, weight: .bold)
+        headlineLabel.adjustsFontForContentSizeCategory = true
+        headlineLabel.numberOfLines = 0
+
+        dateLabel.font = AppTheme.font(.caption1, weight: .medium)
+        dateLabel.adjustsFontForContentSizeCategory = true
+        dateLabel.textColor = .label
+        dateLabel.numberOfLines = 1
+
+        semesterLabel.font = AppTheme.font(.caption2, weight: .regular)
+        semesterLabel.adjustsFontForContentSizeCategory = true
+        semesterLabel.textColor = .secondaryLabel
+        semesterLabel.numberOfLines = 1
+
+        let dates = UIStackView(arrangedSubviews: [dateLabel, semesterLabel])
         dates.axis = .vertical
-        dates.spacing = 4
-        let motto = logo("NEUMotto", width: 99, height: 27, ink: ink.withAlphaComponent(0.75))
-        let dateLine = UIStackView(arrangedSubviews: [dates, motto])
-        dateLine.spacing = 12
-        dateLine.alignment = .bottom
-        let stack = UIStackView(arrangedSubviews: [brand, headline, dateLine])
-        stack.axis = .vertical
-        stack.alignment = .leading
-        stack.spacing = 14
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        dates.alignment = .leading
+        dates.spacing = 5
+
+        mottoView.image = UIImage(named: "NEUMotto")?.withRenderingMode(.alwaysTemplate)
+        mottoView.contentMode = .scaleAspectFit
+        mottoView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 18),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -18),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
-            dateLine.widthAnchor.constraint(equalTo: stack.widthAnchor)
+            mottoView.widthAnchor.constraint(equalToConstant: 112),
+            mottoView.heightAnchor.constraint(equalToConstant: 27)
+        ])
+
+        let bottomRow = UIStackView(arrangedSubviews: [dates, UIView(), mottoView])
+        bottomRow.alignment = .bottom
+        bottomRow.spacing = 12
+
+        let stack = UIStackView(arrangedSubviews: [brand, headlineLabel, bottomRow])
+        stack.axis = .vertical
+        stack.alignment = .fill
+        stack.spacing = 18
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        cardSurface.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            cardSurface.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            cardSurface.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            cardSurface.leadingAnchor.constraint(equalTo: leadingAnchor),
+            cardSurface.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: cardSurface.topAnchor, constant: 20),
+            stack.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor, constant: -20),
+            stack.leadingAnchor.constraint(equalTo: cardSurface.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: cardSurface.trailingAnchor, constant: -20)
         ])
 
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(longPressed))
@@ -396,8 +511,6 @@ private final class CampusHomeHeader: UIView {
         addGestureRecognizer(tap)
         isAccessibilityElement = true
         accessibilityTraits = .button
-        accessibilityLabel = "东北大学，\(campus.title)，e码通"
-        accessibilityValue = [greeting, date, semester].joined(separator: "，")
         accessibilityHint = "单击打开学校页面，长按打开原生校园码"
         accessibilityIdentifier = "home.ecode"
         accessibilityCustomActions = [UIAccessibilityCustomAction(name: "原生e码通") { [weak self] _ in
@@ -408,11 +521,56 @@ private final class CampusHomeHeader: UIView {
 
     required init?(coder: NSCoder) { nil }
 
+    func update(campus: Campus, ink: UIColor, greeting: String, date: String, semester: String) {
+        currentCampus = campus
+        let dark = traitCollection.userInterfaceStyle == .dark
+        cardSurface.backgroundColor = .secondarySystemGroupedBackground
+        cardSurface.layer.borderColor = AppTheme.tintColor.withAlphaComponent(dark ? 0.22 : 0.10).cgColor
+        gradient.colors = [
+            AppTheme.tintColor.withAlphaComponent(dark ? 0.08 : 0.035).cgColor,
+            AppTheme.tintColor.withAlphaComponent(dark ? 0.18 : 0.08).cgColor
+        ]
+        landmark.strokeColor = ink.withAlphaComponent(dark ? 0.18 : 0.14).cgColor
+
+        emblemView.tintColor = ink
+        calligraphyView.tintColor = ink
+        englishLabel.attributedText = NSAttributedString(
+            string: "NORTHEASTERN UNIVERSITY",
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 6.2, weight: .semibold),
+                .foregroundColor: ink,
+                .kern: 0.5
+            ]
+        )
+        mottoView.tintColor = ink.withAlphaComponent(0.76)
+
+        headlineLabel.text = greeting
+        dateLabel.text = date
+        semesterLabel.text = semester
+
+        accessibilityLabel = "东北大学，\(campus.title)，e码通"
+        accessibilityValue = [greeting, date, semester].joined(separator: "，")
+        setNeedsLayout()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        let art = CGRect(x: 0, y: 0, width: bounds.width * 0.83, height: bounds.height * 0.85)
-        landmark.frame = art.offsetBy(dx: bounds.width * (campus == .hunnan ? 0.15 : 0.31), dy: bounds.height * 0.25)
-        landmark.path = CampusLandmarkArt(campus: campus).cgPath(in: art)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.frame = cardSurface.bounds
+        let b = cardSurface.bounds
+        let art = CGRect(
+            x: 0,
+            y: 0,
+            width: b.width * (currentCampus == .hunnan ? 0.84 : 0.78),
+            height: b.height * 0.85
+        )
+        landmark.frame = art.offsetBy(
+            dx: b.width * (currentCampus == .hunnan ? 0.15 : 0.31),
+            dy: b.height * 0.25
+        )
+        landmark.path = CampusLandmarkArt(campus: currentCampus).cgPath(in: art)
+        CATransaction.commit()
     }
 
     override func accessibilityActivate() -> Bool {
@@ -427,102 +585,370 @@ private final class CampusHomeHeader: UIView {
 
     @objc private func longPressed(_ recognizer: UILongPressGestureRecognizer) {
         guard recognizer.state == .began else { return }
-        UISelectionFeedbackGenerator().selectionChanged()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         openCode()
-    }
-
-    private func logo(_ name: String, width: CGFloat, height: CGFloat, ink: UIColor) -> UIImageView {
-        let view = UIImageView(image: UIImage(named: name)?.withRenderingMode(.alwaysTemplate))
-        view.contentMode = .scaleAspectFit
-        view.tintColor = ink
-        view.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([view.widthAnchor.constraint(equalToConstant: width), view.heightAnchor.constraint(equalToConstant: height)])
-        return view
-    }
-
-    private func label(_ text: String, style: UIFont.TextStyle, color: UIColor = .label) -> UILabel {
-        let label = UILabel()
-        label.text = text
-        label.numberOfLines = 0
-        label.textColor = color
-        label.font = .preferredFont(forTextStyle: style)
-        label.adjustsFontForContentSizeCategory = true
-        return label
     }
 }
 
-private final class CampusHomeFavorites: UIStackView {
-    init(apps: [PortalApp], open: @escaping (PortalApp) -> Void) {
+private final class CampusHomeCourseRow: UIControl {
+    private let action: () -> Void
+
+    init(occurrence: CourseOccurrence, action: @escaping () -> Void) {
+        self.action = action
+        super.init(frame: .zero)
+        let slot = occurrence.slot
+        let isExam = slot.kind == "exam"
+        let accent = isExam ? UIColor.systemRed : UIColor(AppTheme.courseColor(for: slot.name))
+
+        let startLabel = UILabel()
+        startLabel.text = Semester.hm(slot.startMinutes)
+        startLabel.font = AppTheme.font(.caption1, weight: .medium, monospacedDigits: true)
+        startLabel.adjustsFontForContentSizeCategory = true
+        startLabel.textColor = .label
+
+        let endLabel = UILabel()
+        endLabel.text = Semester.hm(slot.endMinutes)
+        endLabel.font = AppTheme.font(.caption2, weight: .regular, monospacedDigits: true)
+        endLabel.adjustsFontForContentSizeCategory = true
+        endLabel.textColor = .secondaryLabel
+
+        let times = UIStackView(arrangedSubviews: [startLabel, endLabel])
+        times.axis = .vertical
+        times.alignment = .center
+        times.spacing = 2
+        times.widthAnchor.constraint(equalToConstant: 46).isActive = true
+
+        let bar = UIView()
+        bar.backgroundColor = accent
+        bar.layer.cornerRadius = 2
+        bar.layer.cornerCurve = .continuous
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            bar.widthAnchor.constraint(equalToConstant: 4),
+            bar.heightAnchor.constraint(equalToConstant: 36)
+        ])
+
+        let titleLabel = UILabel()
+        titleLabel.text = slot.name
+        titleLabel.font = AppTheme.font(.subheadline, weight: .bold)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.numberOfLines = 1
+
+        var titleItems: [UIView] = [titleLabel]
+        if isExam {
+            let examTag = UILabel()
+            examTag.text = "考试"
+            examTag.font = AppTheme.font(.caption2, weight: .semibold)
+            examTag.textColor = .systemRed
+            examTag.setContentCompressionResistancePriority(.required, for: .horizontal)
+            titleItems.append(examTag)
+        }
+        if occurrence.isOngoing {
+            let ongoingPill = UILabel()
+            ongoingPill.text = "  进行中  "
+            ongoingPill.font = .systemFont(ofSize: 9.5, weight: .bold)
+            ongoingPill.textColor = .white
+            ongoingPill.backgroundColor = .systemGreen
+            ongoingPill.layer.cornerRadius = 8
+            ongoingPill.layer.cornerCurve = .continuous
+            ongoingPill.clipsToBounds = true
+            ongoingPill.heightAnchor.constraint(equalToConstant: 16).isActive = true
+            ongoingPill.setContentCompressionResistancePriority(.required, for: .horizontal)
+            titleItems.append(ongoingPill)
+        }
+        titleItems.append(UIView())
+
+        let titleRow = UIStackView(arrangedSubviews: titleItems)
+        titleRow.alignment = .center
+        titleRow.spacing = 6
+
+        let roomLabel = UILabel()
+        roomLabel.text = slot.room.isEmpty ? "教室待定" : slot.room
+        roomLabel.font = AppTheme.font(.caption1, weight: .regular)
+        roomLabel.adjustsFontForContentSizeCategory = true
+        roomLabel.textColor = .secondaryLabel
+        roomLabel.numberOfLines = 1
+
+        let info = UIStackView(arrangedSubviews: [titleRow, roomLabel])
+        info.axis = .vertical
+        info.spacing = 3
+
+        let row = UIStackView(arrangedSubviews: [times, bar, info])
+        row.alignment = .center
+        row.spacing = 12
+        row.isUserInteractionEnabled = false
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14)
+        ])
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityLabel = slot.name
+        accessibilityValue = [
+            "\(Semester.hm(slot.startMinutes))–\(Semester.hm(slot.endMinutes))",
+            slot.room,
+            isExam ? "考试" : "",
+            occurrence.isOngoing ? "进行中" : ""
+        ].filter { !$0.isEmpty }.joined(separator: "，")
+        addTarget(self, action: #selector(trigger), for: .touchUpInside)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isHighlighted: Bool {
+        didSet { backgroundColor = isHighlighted ? .tertiarySystemFill : .clear }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        trigger()
+        return true
+    }
+
+    @objc private func trigger() {
+        UISelectionFeedbackGenerator().selectionChanged()
+        action()
+    }
+}
+
+private final class CampusHomeTodoRow: UIControl {
+    private let open: () -> Void
+
+    init(todo: TodoItem, open: @escaping () -> Void) {
+        self.open = open
+        super.init(frame: .zero)
+
+        let title = UILabel()
+        title.text = todo.title
+        title.font = AppTheme.font(.subheadline, weight: .semibold)
+        title.adjustsFontForContentSizeCategory = true
+        title.numberOfLines = 1
+
+        let percent = UILabel()
+        percent.text = "\(todo.percent)%"
+        percent.font = AppTheme.font(.caption1, weight: .bold, design: .rounded, monospacedDigits: true)
+        percent.textColor = AppTheme.interactiveTint
+        percent.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let topRow = UIStackView(arrangedSubviews: [title, UIView(), percent])
+        topRow.alignment = .center
+        topRow.spacing = 8
+
+        let progress = UIProgressView(progressViewStyle: .default)
+        progress.progress = Float(min(100, max(0, todo.percent))) / 100.0
+        progress.progressTintColor = AppTheme.interactiveTint
+        progress.trackTintColor = .tertiarySystemFill
+
+        let detail = UILabel()
+        detail.text = [todo.instance, todo.node].filter { !$0.isEmpty }.joined(separator: " · ")
+        detail.font = AppTheme.font(.caption2, weight: .regular)
+        detail.adjustsFontForContentSizeCategory = true
+        detail.textColor = .secondaryLabel
+        detail.numberOfLines = 1
+
+        let stack = UIStackView(arrangedSubviews: [topRow, progress, detail])
+        stack.axis = .vertical
+        stack.spacing = 6
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 11),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -11),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16)
+        ])
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityLabel = todo.title
+        accessibilityValue = "\(todo.node)，\(todo.percent)%"
+        addTarget(self, action: #selector(activate), for: .touchUpInside)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isHighlighted: Bool {
+        didSet { backgroundColor = isHighlighted ? .tertiarySystemFill : .clear }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        activate()
+        return true
+    }
+
+    @objc private func activate() {
+        UISelectionFeedbackGenerator().selectionChanged()
+        open()
+    }
+}
+
+private final class CampusHomeDigestView: UIView {
+    init(title: String, text: String, caption: String) {
+        super.init(frame: .zero)
+        let sparkle = UIImageView(image: UIImage(systemName: "sparkles",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)))
+        sparkle.tintColor = AppTheme.interactiveTint
+        sparkle.contentMode = .scaleAspectFit
+        sparkle.widthAnchor.constraint(equalToConstant: 16).isActive = true
+
+        let heading = UILabel()
+        heading.text = title
+        heading.font = AppTheme.font(.subheadline, weight: .semibold)
+        heading.adjustsFontForContentSizeCategory = true
+        heading.textColor = AppTheme.interactiveTint
+
+        let headerRow = UIStackView(arrangedSubviews: [sparkle, heading, UIView()])
+        headerRow.alignment = .center
+        headerRow.spacing = 6
+
+        let body = UILabel()
+        body.text = text
+        body.font = AppTheme.font(.subheadline, weight: .regular)
+        body.adjustsFontForContentSizeCategory = true
+        body.textColor = .label
+        body.numberOfLines = 0
+
+        let foot = UILabel()
+        foot.text = caption
+        foot.font = AppTheme.font(.caption2, weight: .regular)
+        foot.adjustsFontForContentSizeCategory = true
+        foot.textColor = .secondaryLabel
+        foot.numberOfLines = 0
+
+        let stack = UIStackView(arrangedSubviews: [headerRow, body, foot])
+        stack.axis = .vertical
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 14),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16)
+        ])
+        isAccessibilityElement = true
+        accessibilityLabel = title + "：" + text
+        accessibilityValue = caption
+    }
+
+    required init?(coder: NSCoder) { nil }
+}
+
+private final class CampusHomeFavoritesGrid: UIStackView {
+    private var tiles: [FavoriteAppTile] = []
+    private var currentIDs: [String] = []
+    private var onOpen: ((PortalApp) -> Void)?
+
+    init() {
         super.init(frame: .zero)
         axis = .vertical
-        spacing = 6
+        spacing = 12
         isLayoutMarginsRelativeArrangement = true
-        directionalLayoutMargins = .init(top: 10, leading: 8, bottom: 10, trailing: 8)
-        for start in stride(from: 0, to: apps.count, by: 4) {
-            let row = UIStackView()
-            row.distribution = .fillEqually
-            row.spacing = 3
-            for app in apps.dropFirst(start).prefix(4) {
-                var configuration = UIButton.Configuration.plain()
-                configuration.title = app.name
-                configuration.titleAlignment = .center
-                configuration.titleLineBreakMode = .byWordWrapping
-                configuration.image = UIImage(systemName: "square.grid.2x2")
-                configuration.imagePlacement = .top
-                configuration.imagePadding = 5
-                configuration.baseForegroundColor = .label
-                configuration.contentInsets = .init(top: 7, leading: 2, bottom: 7, trailing: 2)
-                configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-                    var attributes = attributes
-                    attributes.font = .preferredFont(forTextStyle: .caption1)
-                    return attributes
-                }
-                let button = UIButton(configuration: configuration, primaryAction: UIAction { _ in
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    open(app)
-                })
-                button.titleLabel?.numberOfLines = 2
-                button.heightAnchor.constraint(greaterThanOrEqualToConstant: 58).isActive = true
-                if let url = ServiceIconImage.resolve(app.iconUrl) {
-                    Task { [weak button] in
-                        guard let image = await ServiceIconImage.load(url), let button else { return }
-                        let box = CGSize(width: 34, height: 34)
-                        let scale = min(box.width / max(1, image.size.width), box.height / max(1, image.size.height))
-                        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-                        let rendered = UIGraphicsImageRenderer(size: box).image { _ in
-                            image.draw(in: CGRect(x: (box.width - size.width) / 2, y: (box.height - size.height) / 2,
-                                                  width: size.width, height: size.height))
-                        }
-                        button.configuration?.image = rendered.withRenderingMode(.alwaysOriginal)
-                    }
-                }
-                row.addArrangedSubview(button)
-            }
-            for _ in row.arrangedSubviews.count..<4 { row.addArrangedSubview(UIView()) }
-            addArrangedSubview(row)
-        }
+        directionalLayoutMargins = .init(top: 14, leading: 10, bottom: 14, trailing: 10)
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    static func menu(count: Int, setCount: @escaping (Int) -> Void, edit: @escaping () -> Void,
-                     all: @escaping () -> Void) -> UIButton {
-        var configuration = UIButton.Configuration.plain()
-        configuration.title = "管理常用应用"
-        configuration.image = UIImage(systemName: "ellipsis.circle")
-        configuration.imagePadding = 8
-        let button = UIButton(configuration: configuration)
-        let sizes = [4, 8].map { option in
-            UIAction(title: "\(option) 个常用应用", state: option == count ? .on : .off) { _ in setCount(option) }
+    func update(apps: [PortalApp], open: @escaping (PortalApp) -> Void) {
+        onOpen = open
+        let ids = apps.map { "\($0.id)|\($0.name)|\($0.iconUrl)" }
+        guard ids != currentIDs else { return }
+        currentIDs = ids
+
+        while tiles.count < apps.count {
+            tiles.append(FavoriteAppTile())
         }
-        button.menu = UIMenu(children: [
-            UIMenu(title: "显示数量", options: .displayInline, children: sizes),
-            UIAction(title: "编辑常用应用", image: UIImage(systemName: "star")) { _ in edit() },
-            UIAction(title: "全部服务", image: UIImage(systemName: "square.grid.2x2")) { _ in all() }
+        arrangedSubviews.forEach { removeArrangedSubview($0); $0.removeFromSuperview() }
+
+        for start in stride(from: 0, to: apps.count, by: 4) {
+            let row = UIStackView()
+            row.distribution = .fillEqually
+            row.alignment = .top
+            row.spacing = 8
+            let slice = apps.dropFirst(start).prefix(4)
+            for (offset, app) in slice.enumerated() {
+                let tile = tiles[start + offset]
+                tile.configure(app: app) { [weak self] in self?.onOpen?(app) }
+                row.addArrangedSubview(tile)
+            }
+            for _ in row.arrangedSubviews.count..<4 {
+                row.addArrangedSubview(UIView())
+            }
+            addArrangedSubview(row)
+        }
+    }
+}
+
+private final class FavoriteAppTile: UIControl {
+    private let iconBadge = CampusAppIconBadge(size: 44)
+    private let nameLabel = UILabel()
+    private var onTap: (() -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        nameLabel.font = AppTheme.font(.caption1, weight: .medium)
+        nameLabel.adjustsFontForContentSizeCategory = true
+        nameLabel.textColor = .label
+        nameLabel.textAlignment = .center
+        nameLabel.numberOfLines = 2
+
+        let stack = UIStackView(arrangedSubviews: [iconBadge, nameLabel])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 7
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 76),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -2),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2)
         ])
-        button.showsMenuAsPrimaryAction = true
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        return button
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        addTarget(self, action: #selector(activate), for: .touchUpInside)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func configure(app: PortalApp, action: @escaping () -> Void) {
+        onTap = action
+        nameLabel.text = app.name
+        accessibilityLabel = app.name
+        iconBadge.configure(app: app)
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            let scale: CGFloat = isHighlighted ? 0.96 : 1
+            let alpha: CGFloat = isHighlighted ? 0.80 : 1
+            if UIAccessibility.isReduceMotionEnabled {
+                self.alpha = alpha
+            } else {
+                UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                    self.transform = CGAffineTransform(scaleX: scale, y: scale)
+                    self.alpha = alpha
+                }
+            }
+        }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        activate()
+        return true
+    }
+
+    @objc private func activate() {
+        UISelectionFeedbackGenerator().selectionChanged()
+        onTap?()
     }
 }
 
@@ -534,26 +960,33 @@ private final class CampusHomeNewsButton: UIControl {
         super.init(frame: .zero)
         let title = UILabel()
         title.text = item.title
-        title.font = .preferredFont(forTextStyle: .subheadline)
+        title.font = AppTheme.font(.footnote, weight: .semibold)
         title.adjustsFontForContentSizeCategory = true
         title.numberOfLines = 2
+
         let details = UILabel()
-        details.text = "\(item.category) · \(item.date)"
-        details.font = .preferredFont(forTextStyle: .caption2)
+        details.text = [item.category, item.date].filter { !$0.isEmpty }.joined(separator: " · ")
+        details.font = AppTheme.font(.caption2, weight: .regular)
         details.adjustsFontForContentSizeCategory = true
         details.textColor = .secondaryLabel
-        details.numberOfLines = 0
+        details.numberOfLines = 1
+
         let labels = UIStackView(arrangedSubviews: [title, details])
         labels.axis = .vertical
         labels.spacing = 4
 
-        let image = UIImageView(image: data.flatMap { UIImage(data: $0) })
-        image.contentMode = image.image == nil ? .center : .scaleAspectFill
-        image.backgroundColor = AppTheme.tintColor.withAlphaComponent(0.07)
-        image.tintColor = .tertiaryLabel
+        let decoded = data.flatMap { $0.isEmpty ? nil : UIImage(data: $0) }
+        let image = UIImageView(image: decoded)
+        image.contentMode = decoded == nil ? .center : .scaleAspectFill
+        image.backgroundColor = AppTheme.interactiveTint.withAlphaComponent(0.06)
+        image.tintColor = AppTheme.interactiveTint.withAlphaComponent(0.50)
         image.clipsToBounds = true
-        image.layer.cornerRadius = 9
-        if image.image == nil { image.image = UIImage(systemName: "newspaper") }
+        image.layer.cornerRadius = 10
+        image.layer.cornerCurve = .continuous
+        if decoded == nil {
+            image.image = UIImage(systemName: "newspaper",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
+        }
         let stack = UIStackView(arrangedSubviews: [labels, image])
         stack.spacing = 12
         stack.alignment = .center
@@ -561,12 +994,12 @@ private final class CampusHomeNewsButton: UIControl {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            image.widthAnchor.constraint(equalToConstant: 80),
-            image.heightAnchor.constraint(equalToConstant: 58),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 9),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 17),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -17)
+            image.widthAnchor.constraint(equalToConstant: 88),
+            image.heightAnchor.constraint(equalToConstant: 64),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14)
         ])
         isAccessibilityElement = true
         accessibilityTraits = .button

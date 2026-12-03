@@ -358,10 +358,12 @@ final class CampusJourneyController: CampusListController {
         let doorTitle = door == nil ? "在地图上选择楼门位置" :
             (door?.approximateAccuracyMeters != nil ? "使用预置楼门 · 可微调" : "使用自定楼门 · 可调整")
         var rows: [CampusListRow] = [
-            optionRow("教学楼", options: buildingChoices, value: endpoint.buildingID) { [store] in store.selectBuilding($0, start: start) },
-            .text(start ? "出发地点" : "目的地", detail: building?.room(endpoint.roomID)?.title ?? "选择教室或楼门",
-                  icon: "mappin.circle", action: selectRoom),
-            optionRow(start ? "离开建筑的出口" : "进入建筑的入口", options: gateChoices, value: endpoint.gateID) {
+            optionRow("教学楼", icon: "building.2", options: buildingChoices, value: endpoint.buildingID) { [store] in
+                store.selectBuilding($0, start: start)
+            },
+            .value(start ? "出发地点" : "目的地", value: building?.room(endpoint.roomID)?.title ?? "选择教室或楼门",
+                   icon: "mappin.circle", monospaced: false, action: selectRoom),
+            optionRow(start ? "离开建筑的出口" : "进入建筑的入口", icon: "door.left.hand.open", options: gateChoices, value: endpoint.gateID) {
                 [store] in store.selectGate($0, start: start)
             },
             .text(doorTitle, icon: "mappin.and.ellipse", action: selectDoor)
@@ -378,28 +380,10 @@ final class CampusJourneyController: CampusListController {
         return CampusListSection(title: start ? "起点建筑" : "终点建筑", rows: rows)
     }
 
-    private func optionRow(_ title: String, options: [(String, String)], value: String,
+    private func optionRow(_ title: String, icon: String? = nil, options: [(String, String)], value: String,
                            action: @escaping (String) -> Void) -> CampusListRow {
-        .custom {
-            let selected = options.first { $0.0 == value }?.1 ?? "请选择"
-            var style = UIButton.Configuration.plain()
-            style.title = title + " · " + selected
-            style.image = UIImage(systemName: "chevron.down")
-            style.imagePlacement = .trailing
-            style.imagePadding = 8
-            style.titleLineBreakMode = .byWordWrapping
-            let menu = UIButton(configuration: style)
-            menu.contentHorizontalAlignment = .leading
-            menu.showsMenuAsPrimaryAction = true
-            menu.isEnabled = !options.isEmpty
-            menu.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            menu.accessibilityLabel = title
-            menu.accessibilityValue = selected
-            menu.menu = UIMenu(options: .singleSelection, children: options.map { id, name in
-                UIAction(title: name, state: value == id ? .on : .off) { _ in action(id) }
-            })
-            return menu
-        }
+        let selected = options.first { $0.0 == value }?.1 ?? "请选择"
+        return .menu(title, icon: icon, value: selected, options: options, selectedID: value, change: action)
     }
 
     private var planningSection: CampusListSection {
@@ -455,8 +439,8 @@ final class CampusJourneyController: CampusListController {
         let origin = store.originDoor, destination = store.destinationDoor
         var rows: [CampusListRow] = [
             .custom { JourneyOutdoorMap(route: route, origin: origin, destination: destination) },
-            .text("室外距离", detail: route.distance.formatted(.number.precision(.fractionLength(0))) + " 米"),
-            .text("室外预计耗时", detail: "约 \(max(1, Int(ceil(route.expectedTravelTime / 60)))) 分钟"),
+            .value("室外距离", value: route.distance.formatted(.number.precision(.fractionLength(0))) + " 米"),
+            .value("室外预计耗时", value: "约 \(max(1, Int(ceil(route.expectedTravelTime / 60)))) 分钟"),
             .text("已选择 Apple 地图本次返回方案中距离最短的一条。"),
             .text("预计时间仅包含室外段，不含楼内步行、候梯和进出楼时间。")
         ]

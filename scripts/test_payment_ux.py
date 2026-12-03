@@ -31,11 +31,11 @@ class PaymentUXTests(unittest.TestCase):
         self.assertIn('static let netRecharge = URL(string: "https://pay.neu.edu.cn/netdetails51247N005.html")!', entries)
         self.assertIn('[electricity, cardRecharge, netRecharge].first { $0 == url }', entries)
         view = (ROOT / 'NEU-Lumen/Features/Services/NativeCampusPages.swift').read_text(encoding='utf-8')
-        network = view.split('Section("校园网络")', 1)[1].split('Section("缴费服务")', 1)[0]
-        self.assertIn('Button("充值网费", systemImage: "wifi") { openPaymentURL(CampusPaymentEntry.netRecharge) }', network)
-        self.assertIn('.accessibilityIdentifier("payment.netRecharge")', network)
-        self.assertLess(network.index('Button("充值网费"'), network.index('ForEach(net.usageFacts'))
-        self.assertNotIn('openPayment()', network)
+        network = view.split('var network: [CampusListRow]', 1)[1].split('        return [', 1)[0]
+        self.assertIn('.text("充值网费", icon: "wifi", identifier: "payment.netRecharge"', network)
+        self.assertIn('openPaymentURL(CampusPaymentEntry.netRecharge)', network)
+        self.assertIn('打开学校网费支付页面，不使用宿舍房间码', network)
+        self.assertLess(network.index('CampusPaymentEntry.netRecharge'), network.index('net.usageFacts'))
         for field in ('electricRoomCode', 'elecroomno', 'roomDraft', 'hasUnsavedRoom', '.electricity'):
             self.assertNotIn(field, network)
         self.assertIn('openPayment(path: "/openApplication")', view)
@@ -70,10 +70,11 @@ class PaymentUXTests(unittest.TestCase):
     def test_payment_pages_remain_separate_and_clear_on_account_change(self):
         view = (ROOT / 'NEU-Lumen/Features/Services/NativeCampusPages.swift').read_text(encoding='utf-8').split('@MainActor @Observable', 1)[0]
         self.assertIn('if paymentBrowsers[url] == nil { paymentBrowsers[url] = PortalBrowser() }', view)
-        self.assertIn('retainedBrowser: paymentBrowsers[item.url]', view)
-        self.assertIn('roomOwner != environment.session.requestEpoch', view)
+        self.assertIn('retainedBrowser: paymentBrowsers[url]', view)
+        self.assertIn('let changed = owner != epoch', view)
         self.assertIn('for browser in paymentBrowsers.values { browser.close() }', view)
-        self.assertIn('paymentBrowsers = [:]; web = nil', view)
+        self.assertIn('paymentBrowsers = [:]', view)
+        self.assertIn('presentedViewController?.dismiss(animated: false)', view)
 
     def test_bill_refresh_never_mislabels_another_month(self):
         source = (ROOT / 'NEU-Lumen/Core/Services/PortalRepository.swift').read_text(encoding='utf-8')

@@ -6,6 +6,8 @@ final class CampusNavigationController: UINavigationController, UINavigationCont
     override func viewDidLoad() {
         super.viewDidLoad()
         delegate = self
+        view.tintColor = AppTheme.interactiveTint
+        navigationBar.tintColor = AppTheme.interactiveTint
     }
 
     func navigationController(_ navigationController: UINavigationController,

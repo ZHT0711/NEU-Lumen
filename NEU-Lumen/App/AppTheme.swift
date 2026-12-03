@@ -1,13 +1,62 @@
 import SwiftUI
 import UIKit
 
-/// 设计常量：东大蓝主题、课程色板、通用格式化。
+/// 设计常量：东大蓝主题、多字重排版系统、课程色板、通用格式化。
 enum AppTheme {
     /// 门户 site/info 返回的主题色 #3553A2。
     static let tintColor = UIColor(red: 0x35 / 255.0, green: 0x53 / 255.0, blue: 0xA2 / 255.0, alpha: 1)
+    /// 深色渐变底色 #1F2C60。
+    static let accentDeepColor = UIColor(red: 0x1F / 255.0, green: 0x2C / 255.0, blue: 0x60 / 255.0, alpha: 1)
+    /// 适配深浅色对比度的交互主题色。
+    static let interactiveTint = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.59, green: 0.70, blue: 0.96, alpha: 1)
+            : tintColor
+    }
     static let accent = Color(uiColor: tintColor)
     /// 深色模式品牌底 #1F2C60。
     static let accentDeep = Color(red: 0x1F / 255.0, green: 0x2C / 255.0, blue: 0x60 / 255.0)
+
+    /// 支持精确字重、圆体数字与动态字号缩放（单次缩放）的 UIKit 字体构造器。
+    static func font(
+        _ style: UIFont.TextStyle,
+        weight: UIFont.Weight = .regular,
+        design: UIFontDescriptor.SystemDesign = .default,
+        monospacedDigits: Bool = false
+    ) -> UIFont {
+        let baseTraits = UITraitCollection(preferredContentSizeCategory: .large)
+        let baseSize = UIFont.preferredFont(forTextStyle: style, compatibleWith: baseTraits).pointSize
+        return font(size: baseSize, relativeTo: style, weight: weight, design: design, monospacedDigits: monospacedDigits)
+    }
+
+    static func font(
+        size: CGFloat,
+        relativeTo style: UIFont.TextStyle,
+        weight: UIFont.Weight = .regular,
+        design: UIFontDescriptor.SystemDesign = .default,
+        monospacedDigits: Bool = false
+    ) -> UIFont {
+        let base: UIFont
+        if monospacedDigits && design == .default {
+            base = .monospacedDigitSystemFont(ofSize: size, weight: weight)
+        } else {
+            let system = UIFont.systemFont(ofSize: size, weight: weight)
+            if var descriptor = system.fontDescriptor.withDesign(design) {
+                if monospacedDigits {
+                    descriptor = descriptor.addingAttributes([
+                        .featureSettings: [[
+                            UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
+                            UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector
+                        ]]
+                    ])
+                }
+                base = UIFont(descriptor: descriptor, size: size)
+            } else {
+                base = system
+            }
+        }
+        return UIFontMetrics(forTextStyle: style).scaledFont(for: base)
+    }
 
     /// 课程块色板（浅色底，深浅色模式均可读）。
     static let coursePalette: [Color] = [

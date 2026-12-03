@@ -45,6 +45,9 @@ final class CampusLearningController: UIViewController {
         primaryAction: UIAction { [weak self] _ in self?.openPlatform() })
     private lazy var refreshButton = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"),
         primaryAction: UIAction { [weak self] _ in
+            if !UIAccessibility.isReduceMotionEnabled {
+                self?.refreshButton.addSymbolEffect(.bounce)
+            }
             Task { await self?.refresh() }
         })
 
@@ -53,6 +56,7 @@ final class CampusLearningController: UIViewController {
         let root = CampusLearningController(environment: environment, sceneState: sceneState, scrollActivity: scrollActivity)
         let navigation = UINavigationController(rootViewController: root)
         navigation.navigationBar.prefersLargeTitles = true
+        navigation.navigationBar.tintColor = AppTheme.interactiveTint
         return navigation
     }
 
@@ -71,6 +75,7 @@ final class CampusLearningController: UIViewController {
         super.viewDidLoad()
         navigationItem.title = "学习"
         view.backgroundColor = .systemGroupedBackground
+        view.tintColor = AppTheme.interactiveTint
         navigationItem.rightBarButtonItems = [refreshButton, webButton]
         refreshButton.accessibilityLabel = "刷新学习数据"
 
@@ -95,6 +100,7 @@ final class CampusLearningController: UIViewController {
         filters.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
 
         addChild(list)
+        list.tableView.contentInset.bottom = 16
         let stack = UIStackView(arrangedSubviews: [filters, list.view])
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -259,7 +265,7 @@ final class CampusLearningController: UIViewController {
     private var gradeSections: [CampusListSection] {
         switch repo.gradesState {
         case .idle, .loading:
-            return [CampusListSection(rows: [.text("正在从教务系统同步成绩…", icon: "arrow.clockwise")])]
+            return [CampusListSection(rows: [.unavailable("正在从教务系统同步成绩…", symbol: "arrow.clockwise", spinning: true)])]
         case .failed(let message):
             return [CampusListSection(footer: "网页内完成认证后，点击“同步成绩到应用”。", rows: [
                 .text("重试同步成绩", detail: message, icon: "arrow.clockwise", action: { [repo] in
@@ -280,43 +286,87 @@ final class CampusLearningController: UIViewController {
     private func gradeSections(for semester: GradeSemester) -> [CampusListSection] {
         let semesters = repo.grades
         let metrics = LiveActivityAcademic(semesters: [semester])
-        var overview: [CampusListRow] = [.custom { [weak self] in
-            var style = UIButton.Configuration.plain()
-            style.title = semester.name
-            style.image = UIImage(systemName: "chevron.down.circle")
-            style.imagePadding = 8
-            let picker = UIButton(configuration: style)
-            picker.accessibilityLabel = "选择学期"
-            picker.accessibilityValue = semester.name
-            picker.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            picker.menu = UIMenu(options: .singleSelection, children: semesters.map { item in
-                UIAction(title: item.name, state: item.id == semester.id ? .on : .off) { [weak self] _ in
-                    self?.selectedSemesterID = item.id
-                    self?.render()
-                }
-            })
-            picker.showsMenuAsPrimaryAction = true
-            return picker
-        }]
-        if let warning = repo.gradesWarning {
-            overview.append(.text(warning, icon: "exclamationmark.circle", tint: .systemOrange))
-        }
-        overview += [
-            .text("GPA", detail: metrics.gpa.map { String(format: "%.2f", $0) } ?? "—"),
-            .text("加权平均分", detail: metrics.weightedAverage.map { String(format: "%.1f", $0) } ?? "—"),
-            .text("成绩学分", detail: metrics.credits.map { String(format: "%.1f", $0) } ?? "—"),
+        var overview: [CampusListRow] = [
+            .menu("选择学期", icon: "calendar", value: semester.name,
+                  options: semesters.map { ($0.id, $0.name) }, selectedID: semester.id) { [weak self] id in
+                self?.selectedSemesterID = id
+                self?.render()
+            },
+            .custom {
+                GradeStatStripView(items: [
+                    ("GPA", metrics.gpa.map { String(format: "%.2f", $0) } ?? "—"),
+                    ("加权平均分", metrics.weightedAverage.map { String(format: "%.1f", $0) } ?? "—"),
+                    ("成绩学分", metrics.credits.map { String(format: "%.1f", $0) } ?? "—")
+                ])
+            },
             .text("成绩分析与学期统计", icon: "chart.bar.xaxis", action: { [weak self] in self?.openAnalysis() })
         ]
+        if let warning = repo.gradesWarning {
+            overview.insert(.text(warning, icon: "exclamationmark.circle", tint: .systemOrange), at: 1)
+        }
         var courses: [CampusListRow] = semester.courses.map { course in
-            let details = [course.category, "学分 \(String(format: "%.1f", course.credit))", "成绩 \(course.scoreText)"]
+            let details = [course.category, String(format: "%.1f 学分", course.credit)]
                 .filter { !$0.isEmpty }.joined(separator: " · ")
-            return .text(course.name, detail: details)
+            let scoreColor: UIColor?
+            if let score = course.normalizedScore {
+                scoreColor = score >= 85 ? AppTheme.interactiveTint : (score < 60 ? .systemRed : .label)
+            } else {
+                scoreColor = .secondaryLabel
+            }
+            return .value(course.name, value: course.scoreText, detail: details, monospaced: true, valueColor: scoreColor)
         }
         if courses.isEmpty {
-            courses.append(.text("本学期暂无成绩", detail: "可以切换到其他学期查看已公布的成绩。", icon: "doc.text"))
+            courses.append(.unavailable("本学期暂无成绩", detail: "可以切换到其他学期查看已公布的成绩。", symbol: "doc.text"))
         }
-        return [CampusListSection(title: "学期统计", rows: overview), CampusListSection(title: "课程成绩", rows: courses)]
+        return [
+            CampusListSection(title: "学期统计", icon: "graduationcap", rows: overview),
+            CampusListSection(title: "课程成绩", icon: "list.bullet.clipboard", rows: courses)
+        ]
     }
+}
+
+private final class GradeStatStripView: UIView {
+    init(items: [(String, String)]) {
+        super.init(frame: .zero)
+        let columns = items.map { labelText, valueText -> UIView in
+            let number = UILabel()
+            number.text = valueText
+            number.font = AppTheme.font(.title2, weight: .bold, design: .rounded, monospacedDigits: true)
+            number.adjustsFontForContentSizeCategory = true
+            number.textColor = .label
+            number.textAlignment = .center
+
+            let caption = UILabel()
+            caption.text = labelText
+            caption.font = AppTheme.font(.caption1, weight: .regular)
+            caption.adjustsFontForContentSizeCategory = true
+            caption.textColor = .secondaryLabel
+            caption.textAlignment = .center
+
+            let box = UIStackView(arrangedSubviews: [number, caption])
+            box.axis = .vertical
+            box.alignment = .center
+            box.spacing = 4
+            box.isAccessibilityElement = true
+            box.accessibilityLabel = labelText
+            box.accessibilityValue = valueText
+            return box
+        }
+        let row = UIStackView(arrangedSubviews: columns)
+        row.distribution = .fillEqually
+        row.alignment = .center
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 14),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
 }
 
 private struct CampusLearningPlanSheet: View {

@@ -84,29 +84,44 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         navigationItem.title = "服务大厅"
         navigationItem.largeTitleDisplayMode = .never
         view.backgroundColor = .systemGroupedBackground
-        view.tintColor = AppTheme.tintColor
+        view.tintColor = AppTheme.interactiveTint
+
         search.placeholder = "搜索服务和应用"
         search.autocorrectionType = .no
         search.searchBarStyle = .minimal
         search.delegate = self
+
         scope.selectedSegmentIndex = 0
         scope.accessibilityIdentifier = "services.scope"
         scope.addAction(UIAction { [weak self] _ in
             guard let self else { return }
+            UISelectionFeedbackGenerator().selectionChanged()
             self.setDirectory(self.scope.selectedSegmentIndex == 1)
         }, for: .valueChanged)
-        for (button, title) in [(hotSearch, "热搜"), (filters, "服务分类"), (edit, "管理收藏")] {
+
+        let toolSpecs: [(UIButton, String, String)] = [
+            (hotSearch, "热搜", "flame"),
+            (filters, "服务分类", "line.3.horizontal.decrease.circle"),
+            (edit, "管理收藏", "star")
+        ]
+        for (button, title, symbol) in toolSpecs {
             var style = UIButton.Configuration.tinted()
             style.title = title
-            style.titleLineBreakMode = .byWordWrapping
+            style.image = UIImage(systemName: symbol,
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+            style.imagePadding = 5
+            style.cornerStyle = .capsule
+            style.buttonSize = .small
+            style.titleLineBreakMode = .byTruncatingTail
             button.configuration = style
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
         }
         hotSearch.showsMenuAsPrimaryAction = true
         filters.showsMenuAsPrimaryAction = true
         edit.addAction(UIAction { [weak self] _ in self?.editFavorites() }, for: .primaryActionTriggered)
-        tools.distribution = .fillEqually
-        tools.spacing = 6
+        tools.distribution = .fillProportionally
+        tools.spacing = 8
+
         let header = UIStackView(arrangedSubviews: [search, scope, tools])
         header.axis = .vertical
         header.spacing = 8
@@ -119,6 +134,7 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         })
         collection.backgroundColor = .clear
         collection.alwaysBounceVertical = true
+        collection.contentInset.bottom = 16
         collection.keyboardDismissMode = .interactive
         collection.dataSource = self
         collection.delegate = self
@@ -241,12 +257,14 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
             if !favorites.isEmpty { display.append(Section(title: "常用应用", layout: .app, items: favorites.map(Item.app))) }
             display.append(Section(title: favorites.isEmpty ? "常用应用" : nil, layout: .single, items: [
                 .action(favorites.isEmpty ? "添加常用应用" : "编辑常用应用", "star", .favorites),
-                .action("浏览全部应用", "arrow.right", .directory)
+                .action("浏览全部应用", "square.grid.2x2", .directory)
             ]))
         }
         sections = display
-        collection.collectionViewLayout.invalidateLayout()
-        collection.reloadData()
+        UIView.performWithoutAnimation {
+            collection.collectionViewLayout.invalidateLayout()
+            collection.reloadData()
+        }
     }
 
     private func updateMenus() {
@@ -285,23 +303,38 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         guard sections.indices.contains(index) else { return nil }
         let section = sections[index]
         let accessible = environment.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        let width = environment.container.effectiveContentSize.width - 32
+        let horizontalInset: CGFloat = 16
+        let availableWidth = max(1, environment.container.effectiveContentSize.width - horizontalInset * 2)
+        let spacing: CGFloat
         let columns: Int
         let height: CGFloat
         switch section.layout {
-        case .single: columns = 1; height = accessible ? 88 : 52
-        case .service: columns = accessible ? 1 : max(1, Int((width + 12) / 158)); height = accessible ? 148 : 96
-        case .app: columns = accessible ? max(1, Int(width / 150)) : max(1, Int(width / 80)); height = accessible ? 126 : 92
+        case .single:
+            spacing = 0
+            columns = 1
+            height = accessible ? 84 : 52
+        case .service:
+            spacing = 12
+            columns = accessible ? 1 : max(1, Int((availableWidth + spacing) / (160 + spacing)))
+            height = accessible ? 148 : 102
+        case .app:
+            spacing = 10
+            columns = accessible
+                ? max(1, Int((availableWidth + spacing) / (146 + spacing)))
+                : max(1, Int((availableWidth + spacing) / (76 + spacing)))
+            height = accessible ? 128 : 96
         }
-        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height))
-        let item = NSCollectionLayoutItem(layoutSize: size)
-        let group = NSCollectionLayoutGroup.horizontal(layoutSize: size, repeatingSubitem: item, count: columns)
-        group.interItemSpacing = .fixed(10)
+        let itemWidth = max(1, floor((availableWidth - CGFloat(columns - 1) * spacing) / CGFloat(columns)))
+        let itemSize = NSCollectionLayoutSize(widthDimension: .absolute(itemWidth), heightDimension: .absolute(height))
+        let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height))
+        let item = NSCollectionLayoutItem(layoutSize: itemSize)
+        let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+        group.interItemSpacing = .fixed(spacing)
         let layout = NSCollectionLayoutSection(group: group)
-        layout.contentInsets = .init(top: 2, leading: 16, bottom: 12, trailing: 16)
-        layout.interGroupSpacing = 8
+        layout.contentInsets = .init(top: 2, leading: horizontalInset, bottom: 14, trailing: horizontalInset)
+        layout.interGroupSpacing = section.layout == .single ? 8 : 10
         if section.title != nil {
-            let heading = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(40))
+            let heading = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(38))
             layout.boundarySupplementaryItems = [NSCollectionLayoutBoundarySupplementaryItem(
                 layoutSize: heading, elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)]
         }
@@ -328,10 +361,14 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
             self.activate(item)
         }
         switch item {
-        case .service(let service): card.configure(title: service.title, detail: service.subtitle, symbol: service.symbol, artwork: service)
-        case .app(let app): card.configure(title: app.name, symbol: "square.grid.2x2", app: app)
-        case .action(let title, let icon, _): card.configure(title: title, symbol: icon)
-        case .info(let title): card.configure(title: title, actionable: false)
+        case .service(let service):
+            card.configureService(service)
+        case .app(let app):
+            card.configureApp(app)
+        case .action(let title, let icon, _):
+            card.configureAction(title: title, symbol: icon, actionable: true)
+        case .info(let title):
+            card.configureAction(title: title, symbol: "magnifyingglass", actionable: false)
         }
         return card
     }
@@ -410,15 +447,15 @@ private final class DirectoryHeader: UICollectionReusableView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        title.font = .preferredFont(forTextStyle: .headline)
+        title.font = AppTheme.font(.headline, weight: .bold)
         title.adjustsFontForContentSizeCategory = true
         title.numberOfLines = 0
         title.accessibilityTraits.insert(.header)
         title.translatesAutoresizingMaskIntoConstraints = false
         addSubview(title)
         NSLayoutConstraint.activate([
-            title.leadingAnchor.constraint(equalTo: leadingAnchor),
-            title.trailingAnchor.constraint(equalTo: trailingAnchor),
+            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            title.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
             title.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             title.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8)
         ])
@@ -428,51 +465,53 @@ private final class DirectoryHeader: UICollectionReusableView {
 }
 
 private final class DirectoryCardCell: UICollectionViewCell {
-    private let icon = UIImageView()
-    private let titleLabel = UILabel()
-    private let detailLabel = UILabel()
+    private let borderLayer = CALayer()
     private let art = CAShapeLayer()
-    private let row = UIStackView()
+
+    // Native service layout views
+    private let serviceContainer = UIStackView()
+    private let serviceIconBox = UIView()
+    private let serviceIconView = UIImageView()
+    private let serviceTitleLabel = UILabel()
+    private let serviceDetailLabel = UILabel()
+
+    // Portal app tile views
+    private let appContainer = UIStackView()
+    private let appIconBadge = CampusAppIconBadge(size: 42)
+    private let appTitleLabel = UILabel()
+
+    // Single-column action/info views
+    private let actionContainer = UIStackView()
+    private let actionBadgeView = UIImageView()
+    private let actionTitleLabel = UILabel()
+    private let actionChevron = UIImageView(image: UIImage(systemName: "chevron.right",
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)))
+
     private var artwork: NativeCampusService?
-    private var iconTask: Task<Void, Never>?
     var onActivate: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentView.backgroundColor = .secondarySystemGroupedBackground
-        contentView.layer.cornerRadius = 16
+        contentView.layer.cornerRadius = 20
+        contentView.layer.cornerCurve = .continuous
         contentView.clipsToBounds = true
+
+        borderLayer.cornerRadius = 20
+        borderLayer.cornerCurve = .continuous
+        borderLayer.borderWidth = 0.5
+        contentView.layer.addSublayer(borderLayer)
+
         art.fillColor = nil
-        art.lineWidth = 1.2
+        art.lineWidth = 1.15
         art.lineCap = .round
         art.lineJoin = .round
         contentView.layer.addSublayer(art)
-        icon.contentMode = .scaleAspectFit
-        icon.tintColor = AppTheme.tintColor
-        icon.widthAnchor.constraint(equalToConstant: 28).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        for label in [titleLabel, detailLabel] {
-            label.numberOfLines = 0
-            label.adjustsFontForContentSizeCategory = true
-        }
-        titleLabel.font = .preferredFont(forTextStyle: .subheadline)
-        detailLabel.font = .preferredFont(forTextStyle: .caption2)
-        detailLabel.textColor = .secondaryLabel
-        let labels = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
-        labels.axis = .vertical
-        labels.spacing = 3
-        row.addArrangedSubview(icon)
-        row.addArrangedSubview(labels)
-        row.alignment = .center
-        row.spacing = 6
-        row.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-            row.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 8),
-            row.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -8),
-            row.centerYAnchor.constraint(equalTo: contentView.centerYAnchor)
-        ])
+
+        setUpServiceViews()
+        setUpAppViews()
+        setUpActionViews()
+
         isAccessibilityElement = true
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (cell: DirectoryCardCell, _) in
             cell.setNeedsLayout()
@@ -481,9 +520,101 @@ private final class DirectoryCardCell: UICollectionViewCell {
 
     required init?(coder: NSCoder) { nil }
 
+    private func setUpServiceViews() {
+        serviceIconBox.layer.cornerRadius = 9
+        serviceIconBox.layer.cornerCurve = .continuous
+        serviceIconBox.translatesAutoresizingMaskIntoConstraints = false
+        serviceIconView.contentMode = .scaleAspectFit
+        serviceIconView.translatesAutoresizingMaskIntoConstraints = false
+        serviceIconBox.addSubview(serviceIconView)
+        NSLayoutConstraint.activate([
+            serviceIconBox.widthAnchor.constraint(equalToConstant: 30),
+            serviceIconBox.heightAnchor.constraint(equalToConstant: 30),
+            serviceIconView.centerXAnchor.constraint(equalTo: serviceIconBox.centerXAnchor),
+            serviceIconView.centerYAnchor.constraint(equalTo: serviceIconBox.centerYAnchor),
+            serviceIconView.widthAnchor.constraint(equalToConstant: 17),
+            serviceIconView.heightAnchor.constraint(equalToConstant: 17)
+        ])
+
+        serviceTitleLabel.font = AppTheme.font(.subheadline, weight: .semibold)
+        serviceTitleLabel.adjustsFontForContentSizeCategory = true
+        serviceTitleLabel.numberOfLines = 1
+
+        let topRow = UIStackView(arrangedSubviews: [serviceIconBox, serviceTitleLabel])
+        topRow.alignment = .center
+        topRow.spacing = 8
+
+        serviceDetailLabel.font = AppTheme.font(.caption1, weight: .regular)
+        serviceDetailLabel.adjustsFontForContentSizeCategory = true
+        serviceDetailLabel.textColor = .secondaryLabel
+        serviceDetailLabel.numberOfLines = 2
+
+        serviceContainer.addArrangedSubview(topRow)
+        serviceContainer.addArrangedSubview(serviceDetailLabel)
+        serviceContainer.axis = .vertical
+        serviceContainer.alignment = .leading
+        serviceContainer.spacing = 8
+        serviceContainer.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(serviceContainer)
+        NSLayoutConstraint.activate([
+            serviceContainer.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 13),
+            serviceContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 13),
+            serviceContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -11),
+            serviceContainer.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -11)
+        ])
+    }
+
+    private func setUpAppViews() {
+        appTitleLabel.font = AppTheme.font(.caption1, weight: .medium)
+        appTitleLabel.adjustsFontForContentSizeCategory = true
+        appTitleLabel.textAlignment = .center
+        appTitleLabel.numberOfLines = 2
+
+        appContainer.addArrangedSubview(appIconBadge)
+        appContainer.addArrangedSubview(appTitleLabel)
+        appContainer.axis = .vertical
+        appContainer.alignment = .center
+        appContainer.spacing = 6
+        appContainer.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(appContainer)
+        NSLayoutConstraint.activate([
+            appContainer.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            appContainer.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            appContainer.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 6),
+            appContainer.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -6)
+        ])
+    }
+
+    private func setUpActionViews() {
+        actionBadgeView.contentMode = .scaleAspectFit
+        actionBadgeView.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        actionBadgeView.heightAnchor.constraint(equalToConstant: 28).isActive = true
+
+        actionTitleLabel.font = AppTheme.font(.subheadline, weight: .medium)
+        actionTitleLabel.adjustsFontForContentSizeCategory = true
+        actionTitleLabel.numberOfLines = 2
+
+        actionChevron.tintColor = .tertiaryLabel
+        actionChevron.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        actionContainer.addArrangedSubview(actionBadgeView)
+        actionContainer.addArrangedSubview(actionTitleLabel)
+        actionContainer.addArrangedSubview(UIView())
+        actionContainer.addArrangedSubview(actionChevron)
+        actionContainer.alignment = .center
+        actionContainer.spacing = 12
+        actionContainer.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(actionContainer)
+        NSLayoutConstraint.activate([
+            actionContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+            actionContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
+            actionContainer.centerYAnchor.constraint(equalTo: contentView.centerYAnchor)
+        ])
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
-        iconTask?.cancel()
+        appIconBadge.prepareForReuse()
         onActivate = nil
     }
 
@@ -493,46 +624,100 @@ private final class DirectoryCardCell: UICollectionViewCell {
         return true
     }
 
-    func configure(title: String, detail: String? = nil, symbol: String? = nil, artwork: NativeCampusService? = nil,
-                   app: PortalApp? = nil, actionable: Bool = true) {
-        iconTask?.cancel()
-        titleLabel.text = title
-        detailLabel.text = detail
-        detailLabel.isHidden = detail == nil
-        icon.image = symbol.flatMap { UIImage(systemName: $0) }
-        icon.isHidden = symbol == nil
-        row.axis = (app != nil || artwork != nil) ? .vertical : .horizontal
-        titleLabel.textAlignment = row.axis == .vertical ? .center : .natural
-        detailLabel.textAlignment = .center
-        titleLabel.numberOfLines = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 0 : 2
-        self.artwork = artwork
-        accessibilityIdentifier = artwork.map { "services.native." + $0.rawValue }
+    func configureService(_ service: NativeCampusService) {
+        serviceContainer.isHidden = false
+        appContainer.isHidden = true
+        actionContainer.isHidden = true
+        contentView.layer.cornerRadius = 20
+        borderLayer.cornerRadius = 20
+
+        let accessible = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        serviceTitleLabel.numberOfLines = accessible ? 0 : 1
+        serviceDetailLabel.numberOfLines = accessible ? 0 : 2
+        serviceTitleLabel.text = service.title
+        serviceDetailLabel.text = service.subtitle
+        serviceIconView.image = UIImage(systemName: service.symbol,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+        artwork = service
+
+        accessibilityIdentifier = "services.native." + service.rawValue
+        accessibilityLabel = service.title
+        accessibilityValue = service.subtitle
+        accessibilityTraits = .button
+        setNeedsLayout()
+    }
+
+    func configureApp(_ app: PortalApp) {
+        serviceContainer.isHidden = true
+        appContainer.isHidden = false
+        actionContainer.isHidden = true
+        contentView.layer.cornerRadius = 18
+        borderLayer.cornerRadius = 18
+
+        artwork = nil
+        appTitleLabel.numberOfLines = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 0 : 2
+        appTitleLabel.text = app.name
+        appIconBadge.configure(app: app)
+
+        accessibilityIdentifier = nil
+        accessibilityLabel = app.name
+        accessibilityValue = nil
+        accessibilityTraits = .button
+        setNeedsLayout()
+    }
+
+    func configureAction(title: String, symbol: String, actionable: Bool) {
+        serviceContainer.isHidden = true
+        appContainer.isHidden = true
+        actionContainer.isHidden = false
+        contentView.layer.cornerRadius = 16
+        borderLayer.cornerRadius = 16
+
+        artwork = nil
+        actionTitleLabel.text = title
+        actionTitleLabel.textColor = actionable ? .label : .secondaryLabel
+        actionBadgeView.image = CampusSymbolBadge.image(symbol: symbol,
+            tint: actionable ? nil : .secondaryLabel, traits: traitCollection)
+        actionChevron.isHidden = !actionable
+
+        accessibilityIdentifier = nil
         accessibilityLabel = title
-        accessibilityValue = detail
+        accessibilityValue = nil
         accessibilityTraits = actionable ? .button : .staticText
         setNeedsLayout()
-        if let app, let url = ServiceIconImage.resolve(app.iconUrl) {
-            iconTask = Task { [weak self] in
-                guard let image = await ServiceIconImage.load(url), !Task.isCancelled else { return }
-                self?.icon.image = image
-            }
-        }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let tint = traitCollection.userInterfaceStyle == .dark ? UIColor(red: 0.59, green: 0.69, blue: 0.95, alpha: 1) : AppTheme.tintColor
-        art.strokeColor = tint.withAlphaComponent(traitCollection.accessibilityContrast == .high ? 0.07 : 0.16).cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let tint = AppTheme.interactiveTint.resolvedColor(with: traitCollection)
+        borderLayer.frame = contentView.bounds
+        borderLayer.borderColor = UIColor.separator.withAlphaComponent(dark ? 0.25 : 0.16).cgColor
+
+        serviceIconBox.backgroundColor = tint.withAlphaComponent(dark ? 0.20 : 0.10)
+        serviceIconView.tintColor = tint
+
+        art.strokeColor = tint.withAlphaComponent(traitCollection.accessibilityContrast == .high ? 0.07 : (dark ? 0.20 : 0.13)).cgColor
         art.frame = contentView.bounds
-        let rect = CGRect(x: max(0, contentView.bounds.width - 116), y: max(0, contentView.bounds.height - 82), width: 112, height: 82)
+        let rect = CGRect(x: max(0, contentView.bounds.width - 104), y: max(0, contentView.bounds.height - 76), width: 100, height: 74)
         art.path = artwork.map { NativeServiceCardArt(service: $0).path(in: rect) }
+        CATransaction.commit()
     }
 
     override var isHighlighted: Bool {
         didSet {
-            let alpha: CGFloat = isHighlighted ? 0.78 : 1
-            if UIAccessibility.isReduceMotionEnabled { contentView.alpha = alpha }
-            else { UIView.animate(withDuration: 0.14, delay: 0, options: .beginFromCurrentState) { self.contentView.alpha = alpha } }
+            let alpha: CGFloat = isHighlighted ? 0.80 : 1
+            let scale: CGFloat = isHighlighted ? 0.975 : 1
+            if UIAccessibility.isReduceMotionEnabled {
+                contentView.alpha = alpha
+            } else {
+                UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                    self.contentView.alpha = alpha
+                    self.transform = CGAffineTransform(scaleX: scale, y: scale)
+                }
+            }
         }
     }
 }

@@ -7,7 +7,7 @@ struct NativeServiceSwitcherPanel: View {
 
     var body: some View {
         ServiceSwitcherPage(selected: selected, choose: choose)
-            .presentationDetents([.fraction(0.72), .large])
+            .presentationDetents([.fraction(0.76), .large])
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
             .presentationBackground(Color(.systemGroupedBackground))
@@ -48,38 +48,46 @@ private final class ServiceSwitcherController: UIViewController {
 
         let heading = UILabel()
         heading.text = "切换服务"
-        heading.font = .preferredFont(forTextStyle: .title2).withTraits(.traitBold)
+        heading.font = AppTheme.font(.title2, weight: .bold)
         heading.adjustsFontForContentSizeCategory = true
         heading.numberOfLines = 0
         heading.accessibilityTraits.insert(.header)
 
-        let button = UIButton(type: .system)
-        button.setImage(UIImage(systemName: "xmark"), for: .normal)
-        button.tintColor = .secondaryLabel
+        var closeStyle = UIButton.Configuration.filled()
+        closeStyle.image = UIImage(systemName: "xmark",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold))
+        closeStyle.baseBackgroundColor = .tertiarySystemFill
+        closeStyle.baseForegroundColor = .secondaryLabel
+        closeStyle.cornerStyle = .capsule
+        let button = UIButton(configuration: closeStyle)
         button.accessibilityLabel = "关闭"
         button.accessibilityIdentifier = "services.panel.close"
-        button.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        button.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 36).isActive = true
         button.addAction(UIAction { [weak self] _ in self?.close?() }, for: .primaryActionTriggered)
 
-        let header = UIStackView(arrangedSubviews: [heading, button])
+        let header = UIStackView(arrangedSubviews: [heading, UIView(), button])
         header.alignment = .center
         status.font = .preferredFont(forTextStyle: .subheadline)
         status.adjustsFontForContentSizeCategory = true
         status.textColor = .secondaryLabel
         status.numberOfLines = 0
 
+        let titleGroup = UIStackView(arrangedSubviews: [header, status])
+        titleGroup.axis = .vertical
+        titleGroup.spacing = 4
+
         addChild(grid)
-        let content = UIStackView(arrangedSubviews: [header, status, grid.view])
+        let content = UIStackView(arrangedSubviews: [titleGroup, grid.view])
         content.axis = .vertical
-        content.spacing = 16
+        content.spacing = 14
         content.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(content)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 20),
-            content.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -20),
-            content.topAnchor.constraint(equalTo: safe.topAnchor, constant: 20),
+            content.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 18),
+            content.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -18),
+            content.topAnchor.constraint(equalTo: safe.topAnchor, constant: 18),
             content.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
         ])
         grid.didMove(toParent: self)
@@ -97,7 +105,7 @@ private final class ServiceSwitcherController: UIViewController {
 }
 
 private final class NativeServiceSwitcherGridController: UICollectionViewController {
-    private static let spacing: CGFloat = 12
+    private static let spacing: CGFloat = 10
     private let services = NativeCampusService.allCases
     private var selectedService: NativeCampusService
     var choose: (NativeCampusService) -> Void
@@ -161,16 +169,19 @@ private final class NativeServiceSwitcherGridController: UICollectionViewControl
             let traits = environment.traitCollection
             let width = max(1, environment.container.effectiveContentSize.width - 4)
             let columns = traits.preferredContentSizeCategory.isAccessibilityCategory
-                ? 1 : max(1, Int((width + spacing) / (100 + spacing)))
+                ? 1 : max(1, Int((width + spacing) / (98 + spacing)))
             let lineHeight = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits).lineHeight
-            let height = NSCollectionLayoutDimension.absolute(max(108, ceil(66 + 2 * lineHeight)))
-            let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: height)
-            let item = NSCollectionLayoutItem(layoutSize: size)
-            let group = NSCollectionLayoutGroup.horizontal(layoutSize: size, repeatingSubitem: item, count: columns)
+            let rowHeight = max(98, ceil(56 + 2 * lineHeight))
+            let height = NSCollectionLayoutDimension.absolute(rowHeight)
+            let itemWidth = max(1, floor((width - CGFloat(columns - 1) * spacing) / CGFloat(columns)))
+            let itemSize = NSCollectionLayoutSize(widthDimension: .absolute(itemWidth), heightDimension: height)
+            let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: height)
+            let item = NSCollectionLayoutItem(layoutSize: itemSize)
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
             group.interItemSpacing = .fixed(spacing)
             let section = NSCollectionLayoutSection(group: group)
             section.interGroupSpacing = spacing
-            section.contentInsets = .init(top: 2, leading: 2, bottom: 12, trailing: 2)
+            section.contentInsets = .init(top: 2, leading: 2, bottom: 14, trailing: 2)
             return section
         }
     }
@@ -179,6 +190,7 @@ private final class NativeServiceSwitcherGridController: UICollectionViewControl
 private final class NativeServiceSwitcherCell: UICollectionViewCell {
     static let reuseID = "NativeServiceSwitcherCell"
     private let illustration = CAShapeLayer()
+    private let iconBadge = UIView()
     private let icon = UIImageView()
     private let checkmark = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
     private let name = UILabel()
@@ -190,23 +202,39 @@ private final class NativeServiceSwitcherCell: UICollectionViewCell {
         super.init(frame: frame)
         isAccessibilityElement = true
         contentView.layer.cornerRadius = 18
+        contentView.layer.cornerCurve = .continuous
         contentView.clipsToBounds = true
         illustration.fillColor = nil
-        illustration.lineWidth = 1.2
+        illustration.lineWidth = 1.15
         illustration.lineCap = .round
         illustration.lineJoin = .round
         contentView.layer.addSublayer(illustration)
 
-        for image in [icon, checkmark] {
-            image.contentMode = .scaleAspectFit
-            image.tintColor = AppTheme.tintColor
-            image.widthAnchor.constraint(equalToConstant: 24).isActive = true
-            image.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        }
-        let symbols = UIStackView(arrangedSubviews: [icon, UIView(), checkmark])
-        name.font = .preferredFont(forTextStyle: .callout).withTraits(.traitBold)
+        iconBadge.layer.cornerRadius = 8
+        iconBadge.layer.cornerCurve = .continuous
+        iconBadge.translatesAutoresizingMaskIntoConstraints = false
+        icon.contentMode = .scaleAspectFit
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        iconBadge.addSubview(icon)
+        NSLayoutConstraint.activate([
+            iconBadge.widthAnchor.constraint(equalToConstant: 28),
+            iconBadge.heightAnchor.constraint(equalToConstant: 28),
+            icon.centerXAnchor.constraint(equalTo: iconBadge.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: iconBadge.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            icon.heightAnchor.constraint(equalToConstant: 16)
+        ])
+
+        checkmark.contentMode = .scaleAspectFit
+        checkmark.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        checkmark.heightAnchor.constraint(equalToConstant: 20).isActive = true
+
+        let symbols = UIStackView(arrangedSubviews: [iconBadge, UIView(), checkmark])
+        symbols.alignment = .center
+
+        name.font = AppTheme.font(.subheadline, weight: .semibold)
         name.adjustsFontForContentSizeCategory = true
-        name.numberOfLines = 0
+        name.numberOfLines = 2
 
         let stack = UIStackView(arrangedSubviews: [symbols, name])
         stack.axis = .vertical
@@ -214,10 +242,10 @@ private final class NativeServiceSwitcherCell: UICollectionViewCell {
         stack.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
-            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -12)
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 11),
+            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 11),
+            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -11),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -10)
         ])
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) {
             (cell: NativeServiceSwitcherCell, _) in cell.setNeedsLayout()
@@ -234,7 +262,8 @@ private final class NativeServiceSwitcherCell: UICollectionViewCell {
     func configure(service: NativeCampusService, active: Bool) {
         self.service = service
         self.active = active
-        icon.image = UIImage(systemName: service.symbol, withConfiguration: UIImage.SymbolConfiguration(textStyle: .title3))
+        icon.image = UIImage(systemName: service.symbol,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 14.5, weight: .semibold))
         checkmark.alpha = active ? 1 : 0
         name.text = service.title
         accessibilityTraits = active ? [.button, .selected] : .button
@@ -246,16 +275,25 @@ private final class NativeServiceSwitcherCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         let dark = traitCollection.userInterfaceStyle == .dark
-        let ink = dark ? UIColor(red: 0.59, green: 0.69, blue: 0.95, alpha: 1) : AppTheme.tintColor
-        let opacity: CGFloat = traitCollection.accessibilityContrast == .high ? 0.07 : (dark ? 0.24 : 0.15)
+        let ink = AppTheme.interactiveTint.resolvedColor(with: traitCollection)
+        icon.tintColor = ink
+        checkmark.tintColor = ink
+        iconBadge.backgroundColor = ink.withAlphaComponent(dark ? 0.22 : 0.11)
+
+        let opacity: CGFloat = traitCollection.accessibilityContrast == .high ? 0.07 : (dark ? 0.24 : 0.14)
         illustration.strokeColor = ink.withAlphaComponent(opacity).cgColor
         illustration.frame = contentView.bounds
-        let rect = CGRect(x: contentView.bounds.width - 96, y: contentView.bounds.height - 82, width: 92, height: 78)
+        let rect = CGRect(x: contentView.bounds.width - 86, y: contentView.bounds.height - 72, width: 82, height: 68)
         illustration.path = service.map { service in NativeServiceCardArt(service: service).path(in: rect) }
-        contentView.backgroundColor = active ? ink.withAlphaComponent(0.09) : .secondarySystemGroupedBackground
-        contentView.layer.borderWidth = active ? 2 : 0
-        contentView.layer.borderColor = ink.cgColor
+        contentView.backgroundColor = active ? ink.withAlphaComponent(dark ? 0.18 : 0.10) : .secondarySystemGroupedBackground
+        contentView.layer.borderWidth = active ? 1.75 : 0.5
+        contentView.layer.borderColor = active
+            ? ink.cgColor
+            : UIColor.separator.withAlphaComponent(dark ? 0.26 : 0.16).cgColor
+        CATransaction.commit()
     }
 
     override func accessibilityActivate() -> Bool {
@@ -266,12 +304,14 @@ private final class NativeServiceSwitcherCell: UICollectionViewCell {
 
     override var isHighlighted: Bool {
         didSet {
-            let opacity: CGFloat = isHighlighted ? 0.82 : 1
+            let opacity: CGFloat = isHighlighted ? 0.80 : 1
+            let scale: CGFloat = isHighlighted ? 0.965 : 1
             if UIAccessibility.isReduceMotionEnabled {
                 contentView.alpha = opacity
             } else {
                 UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
                     self.contentView.alpha = opacity
+                    self.transform = CGAffineTransform(scaleX: scale, y: scale)
                 }
             }
         }

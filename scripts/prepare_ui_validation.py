@@ -1206,9 +1206,9 @@ service_fixture('NEU-Lumen/Features/Services/NativeCampusPages.swift',
 
 # Render each reorganized payment section and the full directory in the real views.
 service_fixture('NEU-Lumen/Features/Services/NativeCampusPages.swift',
-                'billQuery = ""; billFilter = .all; section = "账户"', r'''
-                if ProcessInfo.processInfo.arguments.contains("--screen=native-electricity") { section = "电费" }
-                if ProcessInfo.processInfo.arguments.contains("--screen=native-bills") { section = "流水" }
+                '            section = .account', r'''
+            if ProcessInfo.processInfo.arguments.contains("--screen=native-electricity") { section = .electricity }
+            if ProcessInfo.processInfo.arguments.contains("--screen=native-bills") { section = .bills }
 ''')
 service_fixture('NEU-Lumen/Features/Services/ServicesView.swift',
                 '            directory = false', r'''

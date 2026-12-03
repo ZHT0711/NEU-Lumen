@@ -58,6 +58,8 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
         view.tintColor = AppTheme.tintColor
         setViewControllers(AppTab.allCases.map { tab in
             let navigation = controller(for: tab)
+            navigation.view.tintColor = AppTheme.interactiveTint
+            navigation.navigationBar.tintColor = AppTheme.interactiveTint
             let image = UIImage(systemName: tab.symbol)
             navigation.viewControllers.first?.tabBarItem = UITabBarItem(title: tab.title, image: image, selectedImage: nil)
             navigation.tabBarItem = UITabBarItem(title: tab.title, image: image, selectedImage: nil)

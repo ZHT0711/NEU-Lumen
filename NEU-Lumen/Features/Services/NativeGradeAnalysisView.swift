@@ -161,15 +161,26 @@ final class GradeAnalysisController: UITableViewController {
         switch row {
         case .terms:
             content.text = "分析学期"
+            content.textProperties.font = AppTheme.font(.body, weight: .medium)
             cell.accessoryView = termMenu()
         case .fact(let label, let value):
             content.text = label
             content.secondaryText = value
+            content.textProperties.font = AppTheme.font(.body, weight: label == "加权均分" ? .semibold : .regular)
+            content.secondaryTextProperties.font = AppTheme.font(
+                .callout,
+                weight: label == "加权均分" ? .bold : .semibold,
+                design: .rounded,
+                monospacedDigits: true
+            )
+            if label == "加权均分" { content.secondaryTextProperties.color = AppTheme.interactiveTint }
         case .note(let message, let warning):
             content.text = message
+            content.textProperties.font = AppTheme.font(.footnote, weight: .regular)
             content.textProperties.color = warning ? .systemOrange : .secondaryLabel
         case .loading:
             content.text = "正在加载成绩…"
+            content.textProperties.font = AppTheme.font(.subheadline, weight: .regular)
             let spinner = UIActivityIndicatorView(style: .medium)
             spinner.startAnimating()
             cell.accessoryView = spinner
@@ -177,8 +188,9 @@ final class GradeAnalysisController: UITableViewController {
             let isPlan: Bool
             if case .plan = row { isPlan = true } else { isPlan = false }
             content.text = isPlan ? "查看培养计划" : "重新同步成绩"
-            content.image = UIImage(systemName: isPlan ? "list.bullet.rectangle" : "arrow.clockwise")
-            content.imageProperties.tintColor = AppTheme.tintColor
+            content.textProperties.font = AppTheme.font(.body, weight: .medium)
+            content.image = CampusSymbolBadge.image(symbol: isPlan ? "list.bullet.rectangle" : "arrow.clockwise",
+                                                    tint: nil, traits: cell.traitCollection)
             cell.selectionStyle = (isPlan || loadState != .loading) ? .default : .none
             if isPlan { cell.accessoryType = .disclosureIndicator }
         default: break
@@ -198,12 +210,22 @@ final class GradeAnalysisController: UITableViewController {
 
     private func termMenu() -> UIButton {
         let choices = [("", "全部学期")] + semesters.map { ($0.id, $0.name) }
-        let button = UIButton(type: .system)
-        button.setTitle(choices.first { $0.0 == term }?.1, for: .normal)
-        button.titleLabel?.adjustsFontForContentSizeCategory = true
-        button.titleLabel?.lineBreakMode = .byTruncatingTail
+        var style = UIButton.Configuration.plain()
+        style.title = choices.first { $0.0 == term }?.1
+        style.image = UIImage(systemName: "chevron.up.chevron.down",
+                              withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        style.imagePlacement = .trailing
+        style.imagePadding = 5
+        style.baseForegroundColor = AppTheme.interactiveTint
+        style.titleLineBreakMode = .byTruncatingMiddle
+        style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = AppTheme.font(.subheadline, weight: .medium)
+            return out
+        }
+        let button = UIButton(configuration: style)
         button.accessibilityLabel = "分析学期"
-        button.accessibilityValue = button.currentTitle
+        button.accessibilityValue = style.title
         button.menu = UIMenu(options: .singleSelection, children: choices.map { id, title in
             UIAction(title: title, state: term == id ? .on : .off) { [weak self] _ in
                 self?.term = id
@@ -212,7 +234,7 @@ final class GradeAnalysisController: UITableViewController {
         })
         button.showsMenuAsPrimaryAction = true
         button.sizeToFit()
-        if tableView.bounds.width > 0 { button.frame.size.width = min(button.frame.width, tableView.bounds.width * 0.48) }
+        if tableView.bounds.width > 0 { button.frame.size.width = min(button.frame.width, tableView.bounds.width * 0.52) }
         button.frame.size.height = max(44, button.frame.height)
         return button
     }
@@ -256,31 +278,51 @@ private final class GradeDistributionView: UIView {
 
     private func column(_ band: GradeAnalysis.Band, highest: Int) -> UIView {
         let track = UIView()
+        let rail = UIView()
+        rail.backgroundColor = .tertiarySystemFill
+        rail.layer.cornerRadius = 8
+        rail.layer.cornerCurve = .continuous
+        rail.translatesAutoresizingMaskIntoConstraints = false
+        track.addSubview(rail)
+
         let bar = UIView()
-        bar.backgroundColor = .systemBlue
-        bar.layer.cornerRadius = 4
+        bar.backgroundColor = band.title.contains("未及格") ? .systemRed.withAlphaComponent(0.85) : AppTheme.interactiveTint
+        bar.layer.cornerRadius = 8
+        bar.layer.cornerCurve = .continuous
         bar.translatesAutoresizingMaskIntoConstraints = false
         track.addSubview(bar)
+
         let height = CGFloat(band.count) / CGFloat(highest) * 88
         NSLayoutConstraint.activate([
-            track.heightAnchor.constraint(equalToConstant: 94),
+            track.heightAnchor.constraint(equalToConstant: 92),
+            rail.centerXAnchor.constraint(equalTo: track.centerXAnchor),
+            rail.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: 0.56),
+            rail.topAnchor.constraint(equalTo: track.topAnchor, constant: 4),
+            rail.bottomAnchor.constraint(equalTo: track.bottomAnchor),
             bar.centerXAnchor.constraint(equalTo: track.centerXAnchor),
-            bar.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: 0.58),
-            bar.heightAnchor.constraint(equalToConstant: band.count == 0 ? 0 : max(2, height)),
+            bar.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: 0.56),
+            bar.heightAnchor.constraint(equalToConstant: band.count == 0 ? 0 : max(6, height)),
             bar.bottomAnchor.constraint(equalTo: track.bottomAnchor)
         ])
-        let values = [String(band.count), band.title].map {
-            let label = UILabel()
-            label.text = $0
-            label.textAlignment = .center
-            label.numberOfLines = 0
-            label.font = .preferredFont(forTextStyle: .caption2)
-            label.adjustsFontForContentSizeCategory = true
-            return label
-        }
-        let stack = UIStackView(arrangedSubviews: [values[0], track, values[1]])
+
+        let countLabel = UILabel()
+        countLabel.text = String(band.count)
+        countLabel.textAlignment = .center
+        countLabel.font = AppTheme.font(.caption1, weight: band.count > 0 ? .bold : .regular, design: .rounded, monospacedDigits: true)
+        countLabel.textColor = band.count > 0 ? .label : .tertiaryLabel
+        countLabel.adjustsFontForContentSizeCategory = true
+
+        let rangeLabel = UILabel()
+        rangeLabel.text = band.title
+        rangeLabel.textAlignment = .center
+        rangeLabel.numberOfLines = 0
+        rangeLabel.font = AppTheme.font(.caption2, weight: .medium, monospacedDigits: true)
+        rangeLabel.textColor = .secondaryLabel
+        rangeLabel.adjustsFontForContentSizeCategory = true
+
+        let stack = UIStackView(arrangedSubviews: [countLabel, track, rangeLabel])
         stack.axis = .vertical
-        stack.spacing = 4
+        stack.spacing = 5
         stack.isAccessibilityElement = true
         stack.accessibilityLabel = band.title
         stack.accessibilityValue = "\(band.count) 门"

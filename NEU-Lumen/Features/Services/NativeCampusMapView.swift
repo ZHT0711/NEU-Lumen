@@ -134,6 +134,7 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
     private let address = UILabel()
     private let detail = UIStackView()
     private let results = UIStackView()
+    private var chipButtons: [(title: String, button: UIButton)] = []
     private var campus: Campus
     private var isActive: Bool
     private var visible = false
@@ -164,7 +165,11 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
         navigationItem.title = initialCampus?.title ?? "校园地图"
         navigationItem.largeTitleDisplayMode = .never
         view.backgroundColor = .systemGroupedBackground
+        view.tintColor = AppTheme.interactiveTint
         buildContent()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: CampusMapController, _) in
+            controller.updateChipAppearance()
+        }
         observe()
     }
 
@@ -207,6 +212,7 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
             search.text = nil
             campusSwitch.selectedSegmentIndex = Campus.allCases.firstIndex(of: campus) ?? 0
             address.text = campus.address
+            updateChipAppearance()
             load()
         }
         refreshAnnotations(places)
@@ -216,6 +222,7 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
     private func load() {
         guard isActive, visible else { return }
         search.resignFirstResponder()
+        updateChipAppearance()
         let target = campus, keyword = search.text ?? ""
         searchTask?.cancel()
         searchTask = Task { [weak self, store] in
@@ -245,15 +252,21 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { load() }
 
     func searchBar(_ searchBar: UISearchBar, textDidChange text: String) {
+        updateChipAppearance()
         refreshAnnotations(store.places)
         renderResults()
     }
 
     private func buildContent() {
-        let indoor = button("楼内导航", subtitle: "Pathly · 查教室、找楼梯与电梯", icon: "building.2.crop.circle") { [weak self] in self?.openIndoor?() }
-        let journey = button("跨楼路线 · 楼内 + Apple 地图步行", icon: "point.topleft.down.to.point.bottomright.curvepath") {
-            [weak self] in self?.openJourney?()
-        }
+        let navCard = cardContainer(rows: [
+            cardActionRow(title: "楼内导航", subtitle: "Pathly · 查教室、找楼梯与电梯", symbol: "building.2.crop.circle") { [weak self] in
+                self?.openIndoor?()
+            },
+            cardActionRow(title: "跨楼路线", subtitle: "楼内 + Apple 地图步行衔接", symbol: "point.topleft.down.to.point.bottomright.curvepath") { [weak self] in
+                self?.openJourney?()
+            }
+        ])
+
         campusSwitch.onSelect = { [weak self] index in
             guard let self, Campus.allCases.indices.contains(index) else { return }
             self.campus = Campus.allCases[index]
@@ -262,40 +275,59 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
         }
 
         address.text = campus.address
-        address.font = .preferredFont(forTextStyle: .footnote)
+        address.font = AppTheme.font(.caption1, weight: .regular)
         address.adjustsFontForContentSizeCategory = true
         address.numberOfLines = 0
         address.textColor = .secondaryLabel
+
         search.placeholder = "搜索教学楼、食堂或地点"
         search.searchBarStyle = .minimal
         search.autocorrectionType = .no
         search.delegate = self
-        let find = button("搜索", icon: "magnifyingglass") { [weak self] in self?.load() }
+
+        var findConfig = UIButton.Configuration.plain()
+        findConfig.title = "搜索"
+        findConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = AppTheme.font(.subheadline, weight: .semibold)
+            return out
+        }
+        let find = UIButton(configuration: findConfig, primaryAction: UIAction { [weak self] _ in
+            UISelectionFeedbackGenerator().selectionChanged()
+            self?.load()
+        })
+        find.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
+        find.setContentCompressionResistancePriority(.required, for: .horizontal)
         let searchRow = UIStackView(arrangedSubviews: [search, find])
         searchRow.alignment = .center
-        searchRow.spacing = 4
-        find.setContentCompressionResistancePriority(.required, for: .horizontal)
+        searchRow.spacing = 2
         let keywords = keywordList()
 
+        let mapConfig = MKStandardMapConfiguration(elevationStyle: .realistic)
+        map.preferredConfiguration = mapConfig
         map.delegate = self
         map.showsCompass = true
         map.showsScale = true
-        map.layer.cornerRadius = 18
+        map.layer.cornerRadius = 20
+        map.layer.cornerCurve = .continuous
         map.clipsToBounds = true
-        map.heightAnchor.constraint(equalToConstant: 280).isActive = true
+        map.heightAnchor.constraint(equalToConstant: 268).isActive = true
         map.accessibilityLabel = "校园地图"
-        for stack in [detail, results] {
-            stack.axis = .vertical
-            stack.spacing = 8
-        }
 
-        let content = UIStackView(arrangedSubviews: [indoor, journey, campusSwitch, address, searchRow, keywords, map, detail, results])
+        detail.axis = .vertical
+        detail.spacing = 8
+        detail.isHidden = true
+        results.axis = .vertical
+        results.spacing = 10
+
+        let content = UIStackView(arrangedSubviews: [navCard, campusSwitch, address, searchRow, keywords, map, detail, results])
         content.axis = .vertical
-        content.spacing = 12
+        content.spacing = 10
         content.translatesAutoresizingMaskIntoConstraints = false
         let scroll = UIScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.keyboardDismissMode = .interactive
+        scroll.contentInset.bottom = 44
         view.addSubview(scroll)
         scroll.addSubview(content)
         let safe = view.safeAreaLayoutGuide
@@ -306,21 +338,26 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
             scroll.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             content.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
             content.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
-            content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 16),
-            content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -16),
+            content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
+            content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
             content.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32)
         ])
     }
 
     private func keywordList() -> UIScrollView {
-        let choices = ["校区", "教学楼", "食堂", "图书馆", "体育馆"].map { title in
-            button(title) { [weak self] in
+        chipButtons = ["校区", "教学楼", "食堂", "图书馆", "体育馆"].map { title in
+            let button = UIButton(type: .system)
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
+            button.addAction(UIAction { [weak self] _ in
+                UISelectionFeedbackGenerator().selectionChanged()
                 self?.search.text = title == "校区" ? "" : title
                 self?.load()
-            }
+            }, for: .primaryActionTriggered)
+            return (title, button)
         }
-        let row = UIStackView(arrangedSubviews: choices)
-        row.spacing = 6
+        updateChipAppearance()
+        let row = UIStackView(arrangedSubviews: chipButtons.map(\.button))
+        row.spacing = 8
         row.translatesAutoresizingMaskIntoConstraints = false
         let scroll = UIScrollView()
         scroll.showsHorizontalScrollIndicator = false
@@ -335,25 +372,122 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
         return scroll
     }
 
-    private func button(_ title: String, subtitle: String? = nil, icon: String? = nil, action: @escaping () -> Void) -> UIButton {
-        var style = UIButton.Configuration.tinted()
-        style.title = title
-        style.subtitle = subtitle
-        style.image = icon.flatMap { UIImage(systemName: $0) }
-        style.imagePadding = 8
-        style.titleLineBreakMode = .byWordWrapping
-        let button = UIButton(configuration: style)
-        button.contentHorizontalAlignment = .leading
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
-        return button
+    private func updateChipAppearance() {
+        let current = (search.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        for (title, button) in chipButtons {
+            let active = (title == "校区" && current.isEmpty) || current == title
+            var style = active ? UIButton.Configuration.filled() : UIButton.Configuration.filled()
+            style.title = title
+            style.cornerStyle = .capsule
+            style.contentInsets = .init(top: 7, leading: 14, bottom: 7, trailing: 14)
+            style.baseBackgroundColor = active ? AppTheme.tintColor : .secondarySystemGroupedBackground
+            style.baseForegroundColor = active ? .white : .label
+            style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var out = incoming
+                out.font = AppTheme.font(.footnote, weight: active ? .semibold : .medium)
+                return out
+            }
+            button.configuration = style
+            button.accessibilityTraits = active ? [.button, .selected] : .button
+        }
+    }
+
+    private func cardContainer(rows: [UIView]) -> UIView {
+        let card = UIView()
+        card.backgroundColor = .secondarySystemGroupedBackground
+        card.layer.cornerRadius = 18
+        card.layer.cornerCurve = .continuous
+        card.clipsToBounds = true
+
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        for (index, item) in rows.enumerated() {
+            stack.addArrangedSubview(item)
+            if index < rows.count - 1 {
+                let dividerWrap = UIView()
+                let line = UIView()
+                line.backgroundColor = .separator.withAlphaComponent(0.45)
+                line.translatesAutoresizingMaskIntoConstraints = false
+                dividerWrap.addSubview(line)
+                NSLayoutConstraint.activate([
+                    line.heightAnchor.constraint(equalToConstant: 0.5),
+                    line.leadingAnchor.constraint(equalTo: dividerWrap.leadingAnchor, constant: 56),
+                    line.trailingAnchor.constraint(equalTo: dividerWrap.trailingAnchor),
+                    line.topAnchor.constraint(equalTo: dividerWrap.topAnchor),
+                    line.bottomAnchor.constraint(equalTo: dividerWrap.bottomAnchor)
+                ])
+                stack.addArrangedSubview(dividerWrap)
+            }
+        }
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: card.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor)
+        ])
+        return card
+    }
+
+    private func cardActionRow(title: String, subtitle: String? = nil, symbol: String, chevron: String = "chevron.right",
+                               action: @escaping () -> Void) -> UIControl {
+        let row = MapCardRowControl(action: action)
+        let badge = UIImageView(image: CampusSymbolBadge.image(symbol: symbol, tint: nil, traits: traitCollection))
+        badge.contentMode = .scaleAspectFit
+        badge.widthAnchor.constraint(equalToConstant: 29).isActive = true
+        badge.heightAnchor.constraint(equalToConstant: 29).isActive = true
+
+        let titleLabel = UILabel()
+        titleLabel.text = title
+        titleLabel.font = AppTheme.font(.subheadline, weight: subtitle == nil ? .medium : .semibold)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.numberOfLines = 0
+
+        let textGroup: UIView
+        if let subtitle, !subtitle.isEmpty {
+            let subLabel = UILabel()
+            subLabel.text = subtitle
+            subLabel.font = AppTheme.font(.caption1, weight: .regular)
+            subLabel.adjustsFontForContentSizeCategory = true
+            subLabel.textColor = .secondaryLabel
+            subLabel.numberOfLines = 0
+            let v = UIStackView(arrangedSubviews: [titleLabel, subLabel])
+            v.axis = .vertical
+            v.spacing = 2.5
+            textGroup = v
+        } else {
+            textGroup = titleLabel
+        }
+
+        let arrow = UIImageView(image: UIImage(systemName: chevron,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)))
+        arrow.tintColor = .tertiaryLabel
+        arrow.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let h = UIStackView(arrangedSubviews: [badge, textGroup, UIView(), arrow])
+        h.alignment = .center
+        h.spacing = 12
+        h.isUserInteractionEnabled = false
+        h.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(h)
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+            h.topAnchor.constraint(equalTo: row.topAnchor, constant: 11),
+            h.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -11),
+            h.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 14),
+            h.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14)
+        ])
+        row.accessibilityLabel = title
+        row.accessibilityValue = subtitle
+        return row
     }
 
     private func label(_ text: String, color: UIColor = .secondaryLabel) -> UILabel {
         let label = UILabel()
         label.text = text
         label.textColor = color
-        label.font = .preferredFont(forTextStyle: .footnote)
+        label.font = AppTheme.font(.caption1, weight: .regular)
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0
         return label
@@ -391,7 +525,7 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
         let marker = mapView.dequeueReusableAnnotationView(withIdentifier: identifier) as? MKMarkerAnnotationView
             ?? MKMarkerAnnotationView(annotation: point, reuseIdentifier: identifier)
         marker.annotation = point
-        marker.markerTintColor = point.isDoor ? .systemBlue : .systemOrange
+        marker.markerTintColor = point.isDoor ? AppTheme.tintColor : .systemOrange
         marker.glyphImage = UIImage(systemName: point.isDoor ? "door.left.hand.open" : "mappin")
         marker.canShowCallout = true
         return marker
@@ -410,49 +544,98 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
         detail.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard let id, let place = visibleEntrances.first(where: { $0.id == id }) else { detail.isHidden = true; return }
         detail.isHidden = false
-        detail.addArrangedSubview(label(place.title, color: .label))
-        detail.addArrangedSubview(label("预置入口 · 可在跨楼路线中微调"))
-        detail.addArrangedSubview(button("步行到这个楼门", icon: "figure.walk") {
-            place.door.mapItem.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
-        })
+        detail.addArrangedSubview(cardContainer(rows: [
+            cardActionRow(title: place.title, subtitle: "预置入口 · 点按在 Apple 地图开启步行导航", symbol: "figure.walk") {
+                place.door.mapItem.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
+            }
+        ]))
     }
 
     private func renderResults() {
         results.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let entrances = visibleEntrances
-        results.addArrangedSubview(button("已标注 \(entrances.count) 个楼门", icon: expanded ? "chevron.down" : "chevron.right") {
-            [weak self] in
-            guard let self else { return }
-            self.expanded.toggle()
-            self.renderResults()
-        })
+        var doorRows: [UIView] = [
+            cardActionRow(
+                title: "已标注 \(entrances.count) 个楼门",
+                symbol: "door.left.hand.open",
+                chevron: expanded ? "chevron.up" : "chevron.down"
+            ) { [weak self] in
+                guard let self else { return }
+                self.expanded.toggle()
+                self.renderResults()
+            }
+        ]
         if expanded {
-            for place in entrances {
-                results.addArrangedSubview(button(place.title, icon: "mappin.and.ellipse") { [weak self] in self?.focus(place.id) })
+            doorRows += entrances.map { place in
+                cardActionRow(title: place.title, symbol: "mappin.and.ellipse") { [weak self] in self?.focus(place.id) }
             }
         }
+        results.addArrangedSubview(cardContainer(rows: doorRows))
+
         results.addArrangedSubview(label("蓝色为按 Pathly 楼门图与公开地图配准的预置入口，尚未现场实测。建筑轮廓 © OpenStreetMap 贡献者；材料馆参考 Esri World Imagery。"))
-        results.addArrangedSubview(button("地图数据来源与许可", icon: "link") {
-            if let url = URL(string: "https://www.openstreetmap.org/copyright") { UIApplication.shared.open(url) }
-        })
         if let entranceError { results.addArrangedSubview(label(entranceError, color: .systemOrange)) }
         if store.loading { results.addArrangedSubview(label("正在搜索校园地点…")) }
         if let error = store.error {
             results.addArrangedSubview(label(error, color: .systemOrange))
-            results.addArrangedSubview(button("重新搜索", icon: "arrow.clockwise") { [weak self] in self?.load() })
+            results.addArrangedSubview(cardContainer(rows: [
+                cardActionRow(title: "重新搜索", symbol: "arrow.clockwise") { [weak self] in self?.load() }
+            ]))
         } else if !store.loading && store.places.isEmpty && entrances.isEmpty {
             results.addArrangedSubview(label("暂无匹配地点，可更换关键词或校区重试。"))
         }
-        for place in store.places {
-            results.addArrangedSubview(button(place.item.name ?? "校园地点", icon: "mappin.and.ellipse") { [weak self] in self?.focus(place.id) })
-            results.addArrangedSubview(button("步行导航", icon: "figure.walk") {
-                place.item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
-            })
-            if let url = place.item.url {
-                results.addArrangedSubview(button("地点网站", icon: "link") { UIApplication.shared.open(url) })
+
+        if !store.places.isEmpty {
+            var placeRows: [UIView] = []
+            for place in store.places {
+                placeRows.append(cardActionRow(title: place.item.name ?? "校园地点", subtitle: "定位到地图中心", symbol: "mappin.and.ellipse") { [weak self] in
+                    self?.focus(place.id)
+                })
+                placeRows.append(cardActionRow(title: "步行导航 · " + (place.item.name ?? "校园地点"), symbol: "figure.walk", chevron: "arrow.up.right") {
+                    place.item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
+                })
+                if let url = place.item.url {
+                    placeRows.append(cardActionRow(title: "地点网站", symbol: "link", chevron: "arrow.up.right") {
+                        UIApplication.shared.open(url)
+                    })
+                }
             }
+            results.addArrangedSubview(cardContainer(rows: placeRows))
         }
+
+        results.addArrangedSubview(cardContainer(rows: [
+            cardActionRow(title: "地图数据来源与许可", symbol: "link", chevron: "arrow.up.right") {
+                if let url = URL(string: "https://www.openstreetmap.org/copyright") { UIApplication.shared.open(url) }
+            }
+        ]))
         results.addArrangedSubview(label("地点由系统地图实时检索，结果范围为所选校区附近。步行导航在系统地图中打开。"))
+    }
+}
+
+private final class MapCardRowControl: UIControl {
+    private let run: () -> Void
+
+    init(action: @escaping () -> Void) {
+        self.run = action
+        super.init(frame: .zero)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        addTarget(self, action: #selector(activate), for: .touchUpInside)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isHighlighted: Bool {
+        didSet { backgroundColor = isHighlighted ? .tertiarySystemFill : .clear }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        activate()
+        return true
+    }
+
+    @objc private func activate() {
+        UISelectionFeedbackGenerator().selectionChanged()
+        run()
     }
 }
 

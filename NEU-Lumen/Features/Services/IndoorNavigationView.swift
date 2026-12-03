@@ -164,7 +164,11 @@ final class IndoorNavigationController: CampusListController {
         let building = store.building
         sections.append(CampusListSection(title: "校区与教学楼", rows: [
             .custom { [weak self] in self?.campusControl(campus) ?? UIView() },
-            .custom { [weak self] in self?.buildingMenu(buildings, selected: building) ?? UIView() }
+            .menu("教学楼", icon: "building.2", value: building?.name ?? "请选择",
+                  options: buildings.map { ($0.id, $0.name) }, selectedID: building?.id ?? "") { [weak self] id in
+                self?.searchTask?.cancel()
+                self?.store.selectBuilding(id)
+            }
         ]))
         let canSwap = store.start != nil || store.end != nil
         let swap: (() -> Void)? = canSwap ? { [weak self] in
@@ -249,28 +253,6 @@ final class IndoorNavigationController: CampusListController {
         return row
     }
 
-    private func buildingMenu(_ buildings: [IndoorBuilding], selected: IndoorBuilding?) -> UIView {
-        var style = UIButton.Configuration.plain()
-        style.title = "教学楼 · " + (selected?.name ?? "请选择")
-        style.image = UIImage(systemName: "chevron.down")
-        style.imagePlacement = .trailing
-        style.imagePadding = 8
-        let button = UIButton(configuration: style)
-        button.contentHorizontalAlignment = .leading
-        button.isEnabled = !buildings.isEmpty
-        button.showsMenuAsPrimaryAction = true
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        button.accessibilityLabel = "教学楼"
-        button.accessibilityValue = selected?.name
-        button.menu = UIMenu(options: .singleSelection, children: buildings.map { building in
-            UIAction(title: building.name, state: building.id == selected?.id ? .on : .off) { [weak self] _ in
-                self?.searchTask?.cancel()
-                self?.store.selectBuilding(building.id)
-            }
-        })
-        return button
-    }
-
     private func pointRow(forStart: Bool) -> CampusListRow {
         let room = forStart ? store.start : store.end
         let building = store.building
@@ -278,7 +260,8 @@ final class IndoorNavigationController: CampusListController {
             [item.title, building?.floorName(for: item) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         } ?? "请选择"
         let action: (() -> Void)? = building == nil ? nil : { [weak self] in self?.openPicker(forStart: forStart) }
-        return .text(forStart ? "起点" : "终点", detail: detail, icon: forStart ? "location.circle" : "mappin.circle", action: action)
+        return .value(forStart ? "起点" : "终点", value: detail,
+                      icon: forStart ? "location.circle" : "mappin.circle", monospaced: false, action: action)
     }
 
     private func startSearch() {

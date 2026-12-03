@@ -100,8 +100,12 @@ private final class AcademicHubController: UITableViewController {
         var value = UIListContentConfiguration.subtitleCell()
         value.text = title
         value.secondaryText = detail
-        value.image = UIImage(systemName: icon)
-        value.imageProperties.tintColor = AppTheme.tintColor
+        value.image = CampusSymbolBadge.image(symbol: icon, tint: nil, traits: cell.traitCollection)
+        value.imageToTextPadding = 13
+        value.textToSecondaryTextVerticalPadding = 3.5
+        value.textProperties.font = AppTheme.font(.subheadline, weight: .semibold)
+        value.secondaryTextProperties.font = AppTheme.font(.caption1, weight: .regular)
+        value.secondaryTextProperties.color = .secondaryLabel
         value.textProperties.numberOfLines = 0
         value.secondaryTextProperties.numberOfLines = 0
         value.directionalLayoutMargins.top = 13

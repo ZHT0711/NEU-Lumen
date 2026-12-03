@@ -273,8 +273,8 @@ private final class ProfileIdentityView: UIStackView {
         emblem.contentMode = .scaleAspectFit
         emblem.widthAnchor.constraint(equalToConstant: 54).isActive = true
         emblem.heightAnchor.constraint(equalToConstant: 54).isActive = true
-        let labels = UIStackView(arrangedSubviews: [Self.label(name, style: .headline, color: .label)] +
-            details.map { Self.label($0, style: .subheadline, color: .secondaryLabel) })
+        let labels = UIStackView(arrangedSubviews: [Self.label(name, font: AppTheme.font(.title3, weight: .bold), color: .label)] +
+            details.map { Self.label($0, font: AppTheme.font(.footnote, weight: .regular, monospacedDigits: true), color: .secondaryLabel) })
         labels.axis = .vertical
         labels.spacing = 4
         addArrangedSubview(emblem)
@@ -299,10 +299,10 @@ private final class ProfileIdentityView: UIStackView {
         return stack
     }
 
-    private static func label(_ text: String, style: UIFont.TextStyle, color: UIColor) -> UILabel {
+    private static func label(_ text: String, font: UIFont, color: UIColor) -> UILabel {
         let label = UILabel()
         label.text = text
-        label.font = .preferredFont(forTextStyle: style)
+        label.font = font
         label.adjustsFontForContentSizeCategory = true
         label.textColor = color
         label.numberOfLines = 0
