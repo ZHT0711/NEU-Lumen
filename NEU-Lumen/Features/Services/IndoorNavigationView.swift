@@ -1,5 +1,6 @@
 import SwiftUI
 import Observation
+import UIKit
 
 @MainActor @Observable
 final class IndoorNavigationStore {
@@ -82,174 +83,357 @@ final class IndoorNavigationStore {
     }
 }
 
-private struct IndoorPointSelection: Identifiable {
-    let forStart: Bool
-    var id: Bool { forStart }
-}
-
 struct IndoorNavigationView: View {
     var destination = ""
     @Environment(AppEnvironment.self) private var environment
-    @State private var store = IndoorNavigationStore()
-    @State private var picker: IndoorPointSelection?
-    @State private var searchTask: Task<Void, Never>?
+    @State private var showJourney = false
 
     var body: some View {
-        @Bindable var store = store
-        ScrollViewReader { proxy in
-        Form {
-            if !destination.isEmpty {
-                Section("课程地点") { Text(destination).textSelection(.enabled) }
-            }
-            Section("校区与教学楼") {
-                Picker("校区", selection: Binding(get: { store.campus }, set: { store.selectCampus($0) })) {
-                    Text("南湖校区").tag("main")
-                    Text("浑南校区").tag("south")
-                }.pickerStyle(.segmented)
-                Picker("教学楼", selection: Binding(get: { store.buildingID }, set: { store.selectBuilding($0) })) {
-                    ForEach(store.buildings) { Text($0.name).tag($0.id) }
-                }
-            }
-            Section("起点与终点") {
-                pointButton(title: "起点", room: store.start, forStart: true)
-                pointButton(title: "终点", room: store.end, forStart: false)
-                Button("交换起终点", systemImage: "arrow.up.arrow.down") { store.swap() }
-                    .disabled(store.start == nil && store.end == nil)
-                if store.start != nil, store.startID == store.endID {
-                    Text("起点与终点相同，请调整一个地点。").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section {
-                Picker("路线偏好", selection: $store.preference) {
-                    ForEach(IndoorRoutePreference.allCases) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented)
-                Button {
-                    searchTask?.cancel()
-                    searchTask = Task { await store.search() }
-                } label: { Label("规划楼内路线", systemImage: "figure.walk").frame(maxWidth: .infinity) }
-                    .disabled(!store.canSearch || store.loading)
-                if store.loading { ProgressView("正在规划路线…") }
-                if let error = store.error { Text(error).font(.subheadline).foregroundStyle(.orange) }
-            } header: { Text("路线偏好") } footer: {
-                Text("请选择你所在的起点。楼层图和寻路服务由 Pathly 提供。")
-            }
-            if let route = store.route {
-                Section("导航路线 · \(route.steps.count) 段") {
-                    if route.usesElevator {
-                        Label("路线包含电梯，高峰时可改选“避开电梯”重新规划。", systemImage: "arrow.up.arrow.down.square")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    ForEach(route.steps) { step in
-                        if step.isVertical {
-                            Label(step.title, systemImage: step.elevator ? "arrow.up.arrow.down.square" : "stairs")
-                                .font(.headline).padding(.vertical, 10)
-                        } else {
-                            IndoorRouteMapCard(step: step, first: route.steps.first(where: { !$0.isVertical })?.id == step.id,
-                                               last: route.steps.last(where: { !$0.isVertical })?.id == step.id)
-                        }
-                    }
-                }.id("indoor-route")
-            }
-            Section("跨建筑出行") {
-                NavigationLink("规划跨楼路线", destination: CampusJourneyView(destination: destination))
-            }
-            Section { Link("Pathly 原站", destination: URL(string: "https://pathly.top/user/user-path")!) }
-        }
-        .onChange(of: store.route != nil) { _, ready in
-            if ready { withAnimation { proxy.scrollTo("indoor-route", anchor: .top) } }
-        }
-        }
-        .navigationTitle("楼内导航")
-        .navigationBarTitleDisplayMode(.inline)
-        .hidesCampusTabBar()
-        .task { store.prepare(destination: destination, campus: environment.repository.campus == .hunnan ? "south" : "main") }
-        .onChange(of: store.selectionKey) { _, _ in searchTask?.cancel(); store.clearRoute() }
-        .onDisappear { searchTask?.cancel(); store.cancel() }
-        .sheet(item: $picker) { selection in
-            if let building = store.building {
-                IndoorPointPicker(building: building, selected: selection.forStart ? store.startID : store.endID, forStart: selection.forStart) { room in
-                    store.select(room, forStart: selection.forStart)
-                }
-            }
-        }
-    }
-    private func pointButton(title: String, room: IndoorRoom?, forStart: Bool) -> some View {
-        Button { picker = IndoorPointSelection(forStart: forStart) } label: {
-            HStack {
-                Label(title, systemImage: forStart ? "location.circle" : "mappin.circle")
-                Spacer()
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text(room?.title ?? "请选择").foregroundStyle(room == nil ? .secondary : .primary)
-                    if let room, let building = store.building { Text(building.floorName(for: room)).font(.caption).foregroundStyle(.secondary) }
-                }
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-            }.foregroundStyle(.primary)
-        }.disabled(store.building == nil)
+        IndoorNavigationPage(environment: environment, destination: destination) { showJourney = true }
+            .navigationTitle("楼内导航")
+            .navigationBarTitleDisplayMode(.inline)
+            .hidesCampusTabBar()
+            .navigationDestination(isPresented: $showJourney) { CampusJourneyView(destination: destination) }
     }
 }
 
-struct IndoorPointPicker: View {
-    let building: IndoorBuilding
-    let selected: String
-    let forStart: Bool
-    let choose: (IndoorRoom) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-    @State private var floor = -1
-    @State private var reference: IndoorReferenceImage?
-    var body: some View {
-        NavigationStack {
-            List {
-                Picker("楼层", selection: $floor) {
-                    Text("全部楼层").tag(-1)
-                    ForEach(building.floors) { Text($0.name).tag($0.id) }
+private struct IndoorNavigationPage: UIViewControllerRepresentable {
+    let environment: AppEnvironment
+    let destination: String
+    let openJourney: () -> Void
+
+    func makeUIViewController(context: Context) -> IndoorNavigationController {
+        IndoorNavigationController(environment: environment, destination: destination, openJourney: openJourney)
+    }
+
+    func updateUIViewController(_ controller: IndoorNavigationController, context: Context) {
+        controller.openJourney = openJourney
+    }
+}
+
+final class IndoorNavigationController: CampusListController {
+    private let environment: AppEnvironment
+    private let destination: String
+    private let store = IndoorNavigationStore()
+    private var searchTask: Task<Void, Never>?
+    private var routeSectionIndex: Int?
+    private var showedRoute = false
+    var openJourney: () -> Void
+
+    init(environment: AppEnvironment, destination: String = "", openJourney: @escaping () -> Void) {
+        self.environment = environment
+        self.destination = destination
+        self.openJourney = openJourney
+        super.init()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    deinit { searchTask?.cancel() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        navigationItem.title = "楼内导航"
+        navigationItem.largeTitleDisplayMode = .never
+        store.prepare(destination: destination, campus: environment.repository.campus == .hunnan ? "south" : "main")
+        observe()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        searchTask?.cancel()
+        store.cancel()
+    }
+
+    private func observe() {
+        let sections = withObservationTracking { makeSections() } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observe() }
+        }
+        apply(sections: sections, refresh: nil, scrollActivity: nil)
+        if let index = routeSectionIndex, !showedRoute, viewIfLoaded?.window != nil {
+            tableView.scrollToRow(at: IndexPath(row: 0, section: index), at: .top, animated: true)
+        }
+        showedRoute = routeSectionIndex != nil
+    }
+
+    private func makeSections() -> [CampusListSection] {
+        var sections: [CampusListSection] = []
+        if !destination.isEmpty { sections.append(CampusListSection(title: "课程地点", rows: [.text(destination)])) }
+        let campus = store.campus
+        let buildings = store.buildings
+        let building = store.building
+        sections.append(CampusListSection(title: "校区与教学楼", rows: [
+            .custom { [weak self] in self?.campusControl(campus) ?? UIView() },
+            .custom { [weak self] in self?.buildingMenu(buildings, selected: building) ?? UIView() }
+        ]))
+        let canSwap = store.start != nil || store.end != nil
+        let swap: (() -> Void)? = canSwap ? { [weak self] in
+            self?.searchTask?.cancel()
+            self?.store.swap()
+        } : nil
+        var points = [pointRow(forStart: true), pointRow(forStart: false),
+                      .text("交换起终点", icon: "arrow.up.arrow.down", action: swap)]
+        if store.start != nil, store.startID == store.endID {
+            points.append(.text("起点与终点相同，请调整一个地点。"))
+        }
+        sections.append(CampusListSection(title: "起点与终点", rows: points))
+
+        let preference = store.preference
+        let start: (() -> Void)? = store.canSearch && !store.loading ? { [weak self] in self?.startSearch() } : nil
+        var actions: [CampusListRow] = [
+            .custom { [weak self] in self?.preferenceControl(preference) ?? UIView() },
+            .text(store.loading ? "正在规划路线…" : "规划楼内路线", icon: "figure.walk", action: start)
+        ]
+        if let error = store.error { actions.append(.text(error, icon: "exclamationmark.triangle", tint: .systemOrange)) }
+        sections.append(CampusListSection(title: "路线偏好", footer: "请选择你所在的起点。楼层图和寻路服务由 Pathly 提供。", rows: actions))
+
+        routeSectionIndex = nil
+        if let route = store.route {
+            let first = route.steps.first { !$0.isVertical }?.id
+            let last = route.steps.last { !$0.isVertical }?.id
+            var rows: [CampusListRow] = []
+            if route.usesElevator {
+                rows.append(.text("路线包含电梯，高峰时可改选“避开电梯”重新规划。", icon: "arrow.up.arrow.down.square"))
+            }
+            rows += route.steps.map { step in
+                if step.isVertical {
+                    return .text(step.title, icon: step.elevator ? "arrow.up.arrow.down.square" : "stairs")
                 }
-                if let url = building.gateImageURL {
-                    Button("查看楼门平面图", systemImage: "door.left.hand.open") {
-                        reference = IndoorReferenceImage(title: building.name + " · 楼门平面图", url: url)
-                    }
-                }
-                ForEach(building.floors.filter { floor == -1 || $0.id == floor }) { level in
-                    let rooms = level.uniqueRooms.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
-                    if !rooms.isEmpty {
-                        Section(level.name) {
-                            let references = building.elevatorReferences(on: level)
-                            if references.count == 1, let url = references.first?.url {
-                                Button("查看本层电梯位置", systemImage: "arrow.up.arrow.down.square") {
-                                    reference = IndoorReferenceImage(title: building.name + " · " + level.name + "电梯", url: url)
-                                }
-                            } else if !references.isEmpty {
-                                Menu("查看本层电梯位置", systemImage: "arrow.up.arrow.down.square") {
-                                    ForEach(references) { image in
-                                        Button(image.id + " 区电梯位置") {
-                                            reference = IndoorReferenceImage(title: building.name + " · " + image.id + "区电梯", url: image.url)
-                                        }
-                                    }
-                                }
-                            }
-                            ForEach(rooms) { room in
-                                Button { choose(room); dismiss() } label: {
-                                    HStack {
-                                        Label(room.title, systemImage: room.isGate ? "door.left.hand.open" : room.isElevator ? "arrow.up.arrow.down.square" : "mappin")
-                                        Spacer()
-                                        if room.id == selected { Image(systemName: "checkmark") }
-                                    }.foregroundStyle(.primary)
-                                }
-                            }
-                        }
+                return .custom { [weak self] in
+                    IndoorRouteCardView(step: step, first: first == step.id, last: last == step.id) { [weak self] image in
+                        self?.present(IndoorMapDisplayController.navigation(title: step.title, source: .rendered(image)), animated: true)
                     }
                 }
             }
-            .searchable(text: $query, prompt: "搜索教室、楼门或电梯")
-            .navigationTitle(building.name + (forStart ? " · 起点" : " · 终点"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
-            .fullScreenCover(item: $reference) { image in
-                NavigationStack {
-                    IndoorReferenceMapView(reference: image)
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { reference = nil } } }
-                }
+            if !rows.isEmpty {
+                routeSectionIndex = sections.count
+                sections.append(CampusListSection(title: "导航路线 · \(route.steps.count) 段", rows: rows))
             }
         }
+        sections.append(CampusListSection(title: "跨建筑出行", rows: [
+            .text("规划跨楼路线", icon: "figure.walk", action: { [weak self] in self?.openJourney() }),
+            .text("Pathly 原站", icon: "link", action: {
+                if let url = URL(string: "https://pathly.top/user/user-path") { UIApplication.shared.open(url) }
+            })
+        ]))
+        return sections
+    }
+
+    private func campusControl(_ campus: String) -> UIView {
+        let picker = CampusSegmentedControl(titles: ["南湖校区", "浑南校区"], label: "校区")
+        picker.selectedSegmentIndex = campus == "main" ? 0 : 1
+        picker.onSelect = { [weak self] index in
+            self?.searchTask?.cancel()
+            self?.store.selectCampus(index == 0 ? "main" : "south")
+        }
+        return padded(picker)
+    }
+
+    private func preferenceControl(_ current: IndoorRoutePreference) -> UIView {
+        let choices = IndoorRoutePreference.allCases
+        let picker = CampusSegmentedControl(titles: choices.map(\.title), label: "路线偏好")
+        picker.selectedSegmentIndex = choices.firstIndex(of: current) ?? 0
+        picker.onSelect = { [weak self] index in
+            guard let self, choices.indices.contains(index) else { return }
+            self.searchTask?.cancel()
+            self.store.preference = choices[index]
+            self.store.clearRoute()
+        }
+        return padded(picker)
+    }
+
+    private func padded(_ control: UIView) -> UIView {
+        let row = UIStackView(arrangedSubviews: [control])
+        row.isLayoutMarginsRelativeArrangement = true
+        row.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
+        return row
+    }
+
+    private func buildingMenu(_ buildings: [IndoorBuilding], selected: IndoorBuilding?) -> UIView {
+        var style = UIButton.Configuration.plain()
+        style.title = "教学楼 · " + (selected?.name ?? "请选择")
+        style.image = UIImage(systemName: "chevron.down")
+        style.imagePlacement = .trailing
+        style.imagePadding = 8
+        let button = UIButton(configuration: style)
+        button.contentHorizontalAlignment = .leading
+        button.isEnabled = !buildings.isEmpty
+        button.showsMenuAsPrimaryAction = true
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        button.accessibilityLabel = "教学楼"
+        button.accessibilityValue = selected?.name
+        button.menu = UIMenu(options: .singleSelection, children: buildings.map { building in
+            UIAction(title: building.name, state: building.id == selected?.id ? .on : .off) { [weak self] _ in
+                self?.searchTask?.cancel()
+                self?.store.selectBuilding(building.id)
+            }
+        })
+        return button
+    }
+
+    private func pointRow(forStart: Bool) -> CampusListRow {
+        let room = forStart ? store.start : store.end
+        let building = store.building
+        let detail = room.map { item in
+            [item.title, building?.floorName(for: item) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        } ?? "请选择"
+        let action: (() -> Void)? = building == nil ? nil : { [weak self] in self?.openPicker(forStart: forStart) }
+        return .text(forStart ? "起点" : "终点", detail: detail, icon: forStart ? "location.circle" : "mappin.circle", action: action)
+    }
+
+    private func startSearch() {
+        searchTask?.cancel()
+        searchTask = Task { [store] in await store.search() }
+    }
+
+    private func openPicker(forStart: Bool) {
+        guard let building = store.building else { return }
+        let page = IndoorPointPickerController(building: building, selected: forStart ? store.startID : store.endID, forStart: forStart) {
+            [weak self] room in
+            self?.searchTask?.cancel()
+            self?.store.select(room, forStart: forStart)
+        }
+        present(UINavigationController(rootViewController: page), animated: true)
+    }
+}
+
+final class IndoorPointPickerController: UIViewController, UISearchBarDelegate {
+    private let building: IndoorBuilding
+    private let selected: String
+    private let forStart: Bool
+    private let list = CampusListController()
+    private let search = UISearchBar()
+    private let floorMenu = UIButton(type: .system)
+    private var floor: Int?
+    var choose: (IndoorRoom) -> Void
+    var onClose: (() -> Void)?
+
+    init(building: IndoorBuilding, selected: String, forStart: Bool, choose: @escaping (IndoorRoom) -> Void) {
+        self.building = building
+        self.selected = selected
+        self.forStart = forStart
+        self.choose = choose
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        navigationItem.title = building.name + (forStart ? " · 起点" : " · 终点")
+        navigationItem.largeTitleDisplayMode = .never
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel,
+            primaryAction: UIAction { [weak self] _ in self?.close() })
+        view.backgroundColor = .systemGroupedBackground
+        search.placeholder = "搜索教室、楼门或电梯"
+        search.searchBarStyle = .minimal
+        search.autocorrectionType = .no
+        search.delegate = self
+        floorMenu.contentHorizontalAlignment = .leading
+        floorMenu.showsMenuAsPrimaryAction = true
+        floorMenu.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+
+        addChild(list)
+        let content = UIStackView(arrangedSubviews: [search, floorMenu, list.view])
+        content.axis = .vertical
+        content.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(content)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            content.topAnchor.constraint(equalTo: safe.topAnchor),
+            content.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+        ])
+        list.didMove(toParent: self)
+        render()
+    }
+
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) { render() }
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
+
+    private func render() {
+        updateFloorMenu()
+        var sections: [CampusListSection] = []
+        if let url = building.gateImageURL {
+            sections.append(CampusListSection(rows: [
+                .text("查看楼门平面图", icon: "door.left.hand.open", action: { [weak self] in
+                    guard let self else { return }
+                    self.openReference(title: self.building.name + " · 楼门平面图", url: url)
+                })
+            ]))
+        }
+        let query = (search.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        for level in building.floors where floor == nil || level.id == floor {
+            let rooms = level.uniqueRooms.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+            guard !rooms.isEmpty else { continue }
+            var rows = elevatorRows(level)
+            rows += rooms.map { room in
+                let symbol = room.id == selected ? "checkmark" : room.isGate ? "door.left.hand.open" :
+                    room.isElevator ? "arrow.up.arrow.down.square" : "mappin"
+                return .text(room.title, icon: symbol, action: { [weak self] in
+                    self?.choose(room)
+                    self?.close()
+                })
+            }
+            sections.append(CampusListSection(title: level.name, rows: rows))
+        }
+        if sections.isEmpty { sections = [CampusListSection(rows: [.text("暂无匹配地点", icon: "magnifyingglass")])] }
+        list.apply(sections: sections, refresh: nil, scrollActivity: nil)
+    }
+
+    private func updateFloorMenu() {
+        let options: [(Int?, String)] = [(nil, "全部楼层")] + building.floors.map { ($0.id, $0.name) }
+        var style = UIButton.Configuration.plain()
+        style.title = options.first { $0.0 == floor }?.1
+        style.image = UIImage(systemName: "line.3.horizontal.decrease.circle")
+        style.imagePadding = 8
+        floorMenu.configuration = style
+        floorMenu.accessibilityLabel = "楼层"
+        floorMenu.accessibilityValue = style.title
+        floorMenu.menu = UIMenu(options: .singleSelection, children: options.map { id, name in
+            UIAction(title: name, state: floor == id ? .on : .off) { [weak self] _ in
+                self?.floor = id
+                self?.render()
+            }
+        })
+    }
+
+    private func elevatorRows(_ level: IndoorFloor) -> [CampusListRow] {
+        let references = building.elevatorReferences(on: level)
+        if references.count == 1, let reference = references.first {
+            return [.text("查看本层电梯位置", icon: "arrow.up.arrow.down.square", action: { [weak self] in
+                guard let self else { return }
+                self.openReference(title: self.building.name + " · " + level.name + "电梯", url: reference.url)
+            })]
+        }
+        if references.isEmpty { return [] }
+        return [.custom { [weak self] in
+            guard let self else { return UIView() }
+            var style = UIButton.Configuration.plain()
+            style.title = "查看本层电梯位置"
+            style.image = UIImage(systemName: "arrow.up.arrow.down.square")
+            style.imagePadding = 8
+            let button = UIButton(configuration: style)
+            button.contentHorizontalAlignment = .leading
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            button.showsMenuAsPrimaryAction = true
+            button.menu = UIMenu(children: references.map { image in
+                UIAction(title: image.id + " 区电梯位置") { [weak self] _ in
+                    guard let self else { return }
+                    self.openReference(title: self.building.name + " · " + image.id + "区电梯", url: image.url)
+                }
+            })
+            return button
+        }]
+    }
+
+    private func openReference(title: String, url: URL) {
+        search.resignFirstResponder()
+        present(IndoorMapDisplayController.navigation(title: title, source: .reference(url)), animated: true)
+    }
+
+    private func close() {
+        if let onClose { onClose() } else { dismiss(animated: true) }
     }
 }

@@ -1,95 +1,203 @@
-import SwiftUI
+import UIKit
 
-struct IndoorReferenceImage: Identifiable {
-    let title: String
-    let url: URL
-    var id: URL { url }
-}
+final class IndoorMapDisplayController: UIViewController {
+    enum Source { case reference(URL), rendered(UIImage) }
+    private let pageTitle: String
+    private let source: Source
+    private var task: Task<Void, Never>?
 
-struct IndoorReferenceMapView: View {
-    let reference: IndoorReferenceImage
-    @State private var image: UIImage?
-    @State private var failed = false
-    @State private var attempt = 0
-    var body: some View {
-        Group {
-            if let image { IndoorZoomableMap(image: image).ignoresSafeArea(edges: .bottom) }
-            else if failed {
-                ContentUnavailableView {
-                    Label("位置图暂时无法加载", systemImage: "map")
-                } description: { Text("可以重试或通过 Pathly 原站核对。") } actions: {
-                    Button("重新加载") { attempt += 1 }
-                    Link("Pathly 原站", destination: URL(string: "https://pathly.top/user/user-path")!)
-                }
-            } else { ProgressView("正在加载位置图…") }
-        }
-        .navigationTitle(reference.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .task(id: reference.id.absoluteString + String(attempt)) {
-            failed = false
-            image = nil
-            let loaded = await CampusImageCache.floorMaps.image(at: reference.url) { try await PathlyClient.shared.image($0) }
-            guard !Task.isCancelled else { return }
-            image = loaded
-            failed = loaded == nil
-        }
+    init(title: String, source: Source) {
+        pageTitle = title
+        self.source = source
+        super.init(nibName: nil, bundle: nil)
     }
-}
 
-private struct IndoorMapIdentity: Hashable {
-    let key: String?
-    let points: [IndoorCoordinate]
-    let first: Bool
-    let last: Bool
-    let attempt: Int
-}
+    required init?(coder: NSCoder) { nil }
 
-struct IndoorRouteMapCard: View {
-    let step: IndoorRouteStep
-    let first: Bool
-    let last: Bool
-    @State private var image: UIImage?
-    @State private var failed = false
-    @State private var enlarged = false
-    @State private var attempt = 0
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(step.title).font(.headline)
-            if let image {
-                Button { enlarged = true } label: {
-                    Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity).frame(maxHeight: 340)
-                        .background(.white).clipShape(RoundedRectangle(cornerRadius: 12))
-                }.buttonStyle(.plain).accessibilityLabel(step.title + "，放大地图")
-                Label("点按放大，可双指缩放和拖动", systemImage: "arrow.up.left.and.arrow.down.right")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if failed {
-                Button("楼层图加载失败，点按重试", systemImage: "arrow.clockwise") { attempt += 1 }
-            } else { ProgressView("正在加载楼层图…").frame(height: 180).frame(maxWidth: .infinity) }
-        }
-        .padding(.vertical, 8)
-        .task(id: IndoorMapIdentity(key: step.imageKey, points: step.points, first: first, last: last, attempt: attempt)) { await load() }
-        .fullScreenCover(isPresented: $enlarged) {
-            NavigationStack {
-                if let image { IndoorZoomableMap(image: image).ignoresSafeArea(edges: .bottom)
-                    .navigationTitle(step.title).navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { enlarged = false } } }
-                }
+    deinit { task?.cancel() }
+
+    static func navigation(title: String, source: Source) -> UINavigationController {
+        let page = IndoorMapDisplayController(title: title, source: source)
+        page.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done,
+            primaryAction: UIAction { [weak page] _ in page?.dismiss(animated: true) })
+        let navigation = UINavigationController(rootViewController: page)
+        navigation.modalPresentationStyle = .fullScreen
+        return navigation
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        navigationItem.title = pageTitle
+        navigationItem.largeTitleDisplayMode = .never
+        view.backgroundColor = .systemGroupedBackground
+        load()
+    }
+
+    private func load() {
+        task?.cancel()
+        switch source {
+        case .rendered(let image): show(image)
+        case .reference(let url):
+            let spinner = UIActivityIndicatorView(style: .medium)
+            spinner.accessibilityLabel = "正在加载位置图"
+            spinner.startAnimating()
+            replaceContent(spinner, centered: true)
+            task = Task { [weak self] in
+                let image = await CampusImageCache.floorMaps.image(at: url) { try await PathlyClient.shared.image($0) }
+                guard !Task.isCancelled, let self else { return }
+                if let image { self.show(image) } else { self.showFailure() }
             }
         }
     }
-    private func load() async {
-        guard let url = step.imageURL else { failed = true; return }
-        failed = false; image = nil
-        let source = await CampusImageCache.floorMaps.image(at: url) { try await PathlyClient.shared.image($0) }
-        guard !Task.isCancelled else { return }
-        guard let source else { failed = true; return }
-        let points = step.points, first = first, last = last
-        let rendered = await Task.detached(priority: .userInitiated) {
-            Self.draw(source: source, points: points, first: first, last: last)
-        }.value
-        guard !Task.isCancelled else { return }
-        image = rendered
+
+    private func show(_ image: UIImage) { replaceContent(IndoorMapScrollView(image: image), centered: false) }
+
+    private func showFailure() {
+        let notice = UILabel()
+        notice.text = "位置图暂时无法加载，可以重试或通过 Pathly 原站核对。"
+        notice.font = .preferredFont(forTextStyle: .body)
+        notice.adjustsFontForContentSizeCategory = true
+        notice.numberOfLines = 0
+        let retry = UIButton(type: .system)
+        retry.setTitle("重新加载", for: .normal)
+        retry.addAction(UIAction { [weak self] _ in self?.load() }, for: .primaryActionTriggered)
+        let official = UIButton(type: .system)
+        official.setTitle("Pathly 原站", for: .normal)
+        official.addAction(UIAction { _ in
+            if let url = URL(string: "https://pathly.top/user/user-path") { UIApplication.shared.open(url) }
+        }, for: .primaryActionTriggered)
+        let stack = UIStackView(arrangedSubviews: [notice, retry, official])
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.alignment = .center
+        replaceContent(stack, centered: true)
     }
+
+    private func replaceContent(_ content: UIView, centered: Bool) {
+        view.subviews.forEach { $0.removeFromSuperview() }
+        content.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(content)
+        let safe = view.safeAreaLayoutGuide
+        if centered {
+            NSLayoutConstraint.activate([
+                content.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+                content.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+                content.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 20),
+                content.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -20)
+            ])
+        } else {
+            NSLayoutConstraint.activate([
+                content.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+                content.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+                content.topAnchor.constraint(equalTo: safe.topAnchor),
+                content.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            ])
+        }
+    }
+}
+
+final class IndoorRouteCardView: UIView {
+    private let step: IndoorRouteStep
+    private let first: Bool
+    private let last: Bool
+    private let preview = UIImageView()
+    private let thumbnail = UIButton(type: .system)
+    private let status = UILabel()
+    private let retry = UIButton(type: .system)
+    private var image: UIImage?
+    private var task: Task<Void, Never>?
+    var open: (UIImage) -> Void
+
+    init(step: IndoorRouteStep, first: Bool, last: Bool, open: @escaping (UIImage) -> Void) {
+        self.step = step
+        self.first = first
+        self.last = last
+        self.open = open
+        super.init(frame: .zero)
+        let heading = UILabel()
+        heading.text = step.title
+        heading.font = .preferredFont(forTextStyle: .headline)
+        heading.adjustsFontForContentSizeCategory = true
+        heading.numberOfLines = 0
+        preview.contentMode = .scaleAspectFit
+        preview.backgroundColor = .white
+        preview.layer.cornerRadius = 10
+        preview.clipsToBounds = true
+        preview.translatesAutoresizingMaskIntoConstraints = false
+        thumbnail.addSubview(preview)
+        thumbnail.accessibilityLabel = step.title + "，放大地图"
+        thumbnail.heightAnchor.constraint(equalToConstant: 185).isActive = true
+        NSLayoutConstraint.activate([
+            preview.topAnchor.constraint(equalTo: thumbnail.topAnchor),
+            preview.bottomAnchor.constraint(equalTo: thumbnail.bottomAnchor),
+            preview.leadingAnchor.constraint(equalTo: thumbnail.leadingAnchor),
+            preview.trailingAnchor.constraint(equalTo: thumbnail.trailingAnchor)
+        ])
+        thumbnail.addAction(UIAction { [weak self] _ in
+            guard let self, let image = self.image else { return }
+            self.open(image)
+        }, for: .primaryActionTriggered)
+        status.font = .preferredFont(forTextStyle: .footnote)
+        status.adjustsFontForContentSizeCategory = true
+        status.textColor = .secondaryLabel
+        status.numberOfLines = 0
+        retry.setTitle("楼层图加载失败，点按重试", for: .normal)
+        retry.addAction(UIAction { [weak self] _ in self?.load() }, for: .primaryActionTriggered)
+
+        let layout = UIStackView(arrangedSubviews: [heading, thumbnail, status, retry])
+        layout.axis = .vertical
+        layout.spacing = 8
+        layout.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(layout)
+        NSLayoutConstraint.activate([
+            layout.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            layout.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            layout.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            layout.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8)
+        ])
+        updateContent(failed: false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    deinit { task?.cancel() }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            task?.cancel()
+            task = nil
+        } else if image == nil && task == nil {
+            load()
+        }
+    }
+
+    private func load() {
+        task?.cancel()
+        guard let url = step.imageURL else { updateContent(failed: true); return }
+        updateContent(failed: false)
+        task = Task { [weak self, step, first, last] in
+            let source = await CampusImageCache.floorMaps.image(at: url) { try await PathlyClient.shared.image($0) }
+            guard !Task.isCancelled, let self else { return }
+            guard let source else { self.task = nil; self.updateContent(failed: true); return }
+            let rendered = await Task.detached(priority: .userInitiated) {
+                Self.draw(source: source, points: step.points, first: first, last: last)
+            }.value
+            guard !Task.isCancelled else { return }
+            self.image = rendered
+            self.task = nil
+            self.updateContent(failed: false)
+        }
+    }
+
+    private func updateContent(failed: Bool) {
+        preview.image = image
+        thumbnail.isEnabled = image != nil
+        status.text = image == nil ? "正在加载楼层图…" : "点按放大，可双指缩放和拖动"
+        status.isHidden = failed
+        retry.isHidden = !failed
+    }
+
     nonisolated static func draw(source: UIImage, points: [IndoorCoordinate], first: Bool, last: Bool) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1; format.opaque = true
@@ -117,12 +225,6 @@ struct IndoorRouteMapCard: View {
             if last, let point = positions.last { marker(point, text: "终", color: .systemRed) }
         }
     }
-}
-
-private struct IndoorZoomableMap: UIViewRepresentable {
-    let image: UIImage
-    func makeUIView(context: Context) -> IndoorMapScrollView { IndoorMapScrollView(image: image) }
-    func updateUIView(_ uiView: IndoorMapScrollView, context: Context) {}
 }
 
 private final class IndoorMapScrollView: UIScrollView, UIScrollViewDelegate {

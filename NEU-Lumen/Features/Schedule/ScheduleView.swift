@@ -170,7 +170,7 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
     }
 
     private func openCourse(_ occurrence: CourseOccurrence) {
-        let navigation = CourseDetailController.navigation(occurrence: occurrence, environment: environment, sceneState: sceneState) {
+        let navigation = CourseDetailController.navigation(occurrence: occurrence, environment: environment) {
             [repo] id in repo.planner.remove(id: id)
         }
         showSheet(navigation, onDismiss: nil)

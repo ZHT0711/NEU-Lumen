@@ -395,7 +395,7 @@ struct UIValidationRoot: View {
                 case "calendar": SystemCalendarSheet(sunday: Semester.weekStart(forDay: Date()))
                 case "grades", "mooc", "chaoxing": GradesView()
                 case "card": CardView()
-                case "native-ecode": NavigationStack { NativeECodeView().nativeUIFixtureCaption("模拟器合成校园码 · 不是有效身份或付款凭证") }
+                case "native-ecode": NativeECodeView().nativeUIFixtureCaption("模拟器合成校园码 · 不是有效身份或付款凭证")
                 case "live-activity", "live-activity-custom": NavigationStack { LiveActivitySettingsView() }
                 case "academic-center": NativeServiceNavigationFixture(service: .academic, caption: "模拟器合成学业查询 · 非真实账号数据")
                 case "academic-calendar": NavigationStack { AcademicCalendarView().nativeUIFixtureCaption("模拟器合成校历与周次 · 非学校实际安排") }
@@ -1242,30 +1242,29 @@ service_fixture('NEU-Lumen/Features/Services/IndoorNavigationView.swift',
                 }
             }
 ''')
-indoor_view = destination / 'NEU-Lumen/Features/Services/IndoorNavigationView.swift'
-indoor_source = indoor_view.read_text(encoding='utf-8')
-indoor_task = '.task { store.prepare(destination: destination, campus: environment.repository.campus == .hunnan ? "south" : "main") }'
-if indoor_source.count(indoor_task) != 1: raise RuntimeError('Native indoor prepare hook changed')
-indoor_source = indoor_source.replace(indoor_task, '''.task {
-            store.prepare(destination: destination, campus: environment.repository.campus == .hunnan ? "south" : "main")
-            if ProcessInfo.processInfo.arguments.contains("--screen=indoor-points") { picker = IndoorPointSelection(forStart: true) }
-            if ProcessInfo.processInfo.arguments.contains("--screen=indoor-route") {
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                await store.search()
+service_fixture('NEU-Lumen/Features/Services/IndoorNavigationView.swift',
+                'store.prepare(destination: destination, campus: environment.repository.campus == .hunnan ? "south" : "main")', r'''
+        if ProcessInfo.processInfo.arguments.contains("--screen=indoor-points") {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(300))
+                self?.openPicker(forStart: true)
             }
-        }''')
-indoor_picker_hook = '.navigationTitle(building.name + (forStart ? " · 起点" : " · 终点"))'
-if indoor_source.count(indoor_picker_hook) != 1: raise RuntimeError('Native indoor point picker hook changed')
-indoor_source = indoor_source.replace(indoor_picker_hook, indoor_picker_hook + r'''
-            .task {
-                if ProcessInfo.processInfo.arguments.contains("--screen=indoor-points"), building.floors.contains(where: { $0.id == 1 }) {
-                    floor = 1
-                    let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                    try? "PASS: actual native floor and room picker with gate map and elevator reference controls".write(to: folder.appendingPathComponent("indoor-points-screenshot.txt"), atomically: true, encoding: .utf8)
-                }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--screen=indoor-route") {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(500))
+                self?.startSearch()
             }
+        }
 ''')
-indoor_view.write_text(indoor_source, encoding='utf-8')
+service_fixture('NEU-Lumen/Features/Services/IndoorNavigationView.swift',
+                'navigationItem.title = building.name + (forStart ? " · 起点" : " · 终点")', r'''
+        if ProcessInfo.processInfo.arguments.contains("--screen=indoor-points"), building.floors.contains(where: { $0.id == 1 }) {
+            floor = 1
+            let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            try? "PASS: actual native floor and room picker with gate map and elevator reference controls".write(to: folder.appendingPathComponent("indoor-points-screenshot.txt"), atomically: true, encoding: .utf8)
+        }
+''')
 service_fixture('NEU-Lumen/Core/Networking/PathlyClient.swift',
                 'func route(building: IndoorBuilding, start: String, end: String, preference: IndoorRoutePreference) async throws -> IndoorRoute {', r'''
         if ProcessInfo.processInfo.arguments.contains("--screen=indoor-route") {
@@ -1296,7 +1295,7 @@ service_fixture('NEU-Lumen/Core/Networking/PathlyClient.swift',
 ''')
 service_fixture('NEU-Lumen/Features/Services/IndoorRouteMap.swift',
                 'image = rendered', r'''
-            if ProcessInfo.processInfo.arguments.contains("--screen=indoor-route"), image != nil, step.points.count == 4 {
+            if ProcessInfo.processInfo.arguments.contains("--screen=indoor-route"), self.image != nil, step.points.count == 4 {
                 let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 try? "PASS: actual native route decoder and UIKit line rendering on a synthetic floor image".write(to: folder.appendingPathComponent("indoor-route-screenshot.txt"), atomically: true, encoding: .utf8)
             }
@@ -1492,24 +1491,15 @@ ecode_hook = '.start(environment.repository.ecodeEntryURL, client: session.clien
 if ecode_source.count(ecode_hook) != 1:
     raise RuntimeError('E-code entry fixture hook changed')
 ecode_source = ecode_source.replace(ecode_hook, '.start(ProcessInfo.processInfo.arguments.contains("--screen=native-ecode") ? URL(string: "http://127.0.0.1:8787/ecode.html")! : environment.repository.ecodeEntryURL, client: session.client, session: session)')
-ecode_hook = '        .privacySensitive()'
+ecode_hook = '            render()\n            do { try await Task.sleep(for: .seconds(1)) }'
 if ecode_source.count(ecode_hook) != 1:
     raise RuntimeError('E-code screenshot marker hook changed')
-ecode_source = ecode_source.replace(ecode_hook, ecode_hook + '''
-        .onChange(of: document?.state) { _, state in
-            if ProcessInfo.processInfo.arguments.contains("--screen=native-ecode") {
-                let output = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ecode-diagnostics.txt")
-                try? ("state=" + (state ?? "nil") + "; message=" + (message ?? "nil") + "; loading=" + String(browser.isLoading)).write(to: output, atomically: true, encoding: .utf8)
-            }
-        }
-        .onChange(of: image != nil) { _, ready in
-            if ready, ProcessInfo.processInfo.arguments.contains("--screen=native-ecode") {
+ecode_source = ecode_source.replace(ecode_hook, '''            render()
+            if image != nil, ProcessInfo.processInfo.arguments.contains("--screen=native-ecode") {
                 let output = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ecode-screenshot.txt")
                 try? "PASS: actual native e-code view mounted with production reader; synthetic canvas is not a credential".write(to: output, atomically: true, encoding: .utf8)
             }
-        }
-''')
-ecode_view.write_text(ecode_source, encoding='utf-8')
+            do { try await Task.sleep(for: .seconds(1)) }''')
 ecode_hook = '        while owner == runOwner, !Task.isCancelled, session.requestEpoch == epoch, session.phase == .loggedIn {'
 if ecode_source.count(ecode_hook) != 1:
     raise RuntimeError('E-code lifecycle diagnostic hook changed')

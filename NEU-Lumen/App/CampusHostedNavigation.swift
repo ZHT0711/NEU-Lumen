@@ -23,7 +23,7 @@ final class CampusNavigationController: UINavigationController, UINavigationCont
             present(browser, animated: true)
         case .card: pushViewController(CampusCardController(environment: environment, sceneState: sceneState), animated: true)
         case .academic: pushHosted(AcademicCenterView(), environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
-        case .ecode: pushHosted(NativeECodeView(), environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
+        case .ecode: pushViewController(ECodeController(environment: environment, sceneState: sceneState), animated: true)
         case .nativeService(let service):
             pushHosted(NativeServiceHost(initial: service), environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
         }

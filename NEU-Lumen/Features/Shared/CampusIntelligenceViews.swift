@@ -21,20 +21,6 @@ struct CampusIntelligenceCoordinator: View {
     }
 }
 
-struct CampusIntelligenceDigestView: View {
-    let title: String
-    let digest: CampusIntelligenceStore.Digest
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: "sparkles").font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.accent)
-            Text(digest.text).font(.subheadline).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            Text(digest.caption + " · Apple 智能生成，请以原始信息为准")
-                .font(.caption2).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 @MainActor
 func assignmentIntelligenceSections(_ repository: PortalRepository) -> [CampusListSection] {
     guard let digest = repository.intelligenceDigest(for: .assignments) else { return [] }

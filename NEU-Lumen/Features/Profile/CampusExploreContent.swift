@@ -111,9 +111,23 @@ final class CampusExploreController: CampusListController {
     }
 
     private func openMap(_ campus: Campus) {
-        (navigationController as? CampusNavigationController)?.pushHosted(
-            NativeCampusMapView(initialCampus: campus).navigationTitle(campus.title),
-            environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
+        guard let navigation = navigationController as? CampusNavigationController else { return }
+        let map = CampusMapController(environment: environment, initialCampus: campus)
+        map.openIndoor = { [weak self] in self?.openIndoor() }
+        map.openJourney = { [weak self] in self?.openJourney() }
+        navigation.pushViewController(map, animated: true)
+    }
+
+    private func openIndoor() {
+        let indoor = IndoorNavigationController(environment: environment) { [weak self] in
+            self?.openJourney()
+        }
+        indoor.hidesBottomBarWhenPushed = true
+        navigationController?.pushViewController(indoor, animated: true)
+    }
+
+    private func openJourney() {
+        navigationController?.pushViewController(CampusJourneyController(environment: environment), animated: true)
     }
 
     private func exploreHeader() -> UIView {

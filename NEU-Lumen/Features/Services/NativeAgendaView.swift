@@ -296,7 +296,7 @@ final class NativeAgendaController: UIViewController, UIAdaptivePresentationCont
     }
 
     private func openCourse(_ occurrence: CourseOccurrence) {
-        let navigation = CourseDetailController.navigation(occurrence: occurrence, environment: environment, sceneState: sceneState) {
+        let navigation = CourseDetailController.navigation(occurrence: occurrence, environment: environment) {
             [repo] in repo.planner.remove(id: $0)
         }
         show(navigation, onDismiss: nil)

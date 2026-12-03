@@ -1,19 +1,16 @@
 import Observation
-import SwiftUI
 import UIKit
 
 final class CourseDetailController: CampusListController {
     private let occurrence: CourseOccurrence
     private let environment: AppEnvironment
-    private let sceneState: CampusSceneState
     private let onDelete: (String) -> Void
     private let epoch: UUID
     var onClose: (() -> Void)?
 
-    static func navigation(occurrence: CourseOccurrence, environment: AppEnvironment, sceneState: CampusSceneState,
+    static func navigation(occurrence: CourseOccurrence, environment: AppEnvironment,
                            onDelete: @escaping (String) -> Void) -> UINavigationController {
-        let detail = CourseDetailController(occurrence: occurrence, environment: environment,
-                                            sceneState: sceneState, onDelete: onDelete)
+        let detail = CourseDetailController(occurrence: occurrence, environment: environment, onDelete: onDelete)
         let navigation = CampusNavigationController(rootViewController: detail)
         navigation.modalPresentationStyle = .pageSheet
         navigation.sheetPresentationController?.detents = [.medium(), .large()]
@@ -21,11 +18,10 @@ final class CourseDetailController: CampusListController {
         return navigation
     }
 
-    private init(occurrence: CourseOccurrence, environment: AppEnvironment, sceneState: CampusSceneState,
+    private init(occurrence: CourseOccurrence, environment: AppEnvironment,
                  onDelete: @escaping (String) -> Void) {
         self.occurrence = occurrence
         self.environment = environment
-        self.sceneState = sceneState
         self.onDelete = onDelete
         epoch = environment.session.requestEpoch
         super.init()
@@ -88,8 +84,13 @@ final class CourseDetailController: CampusListController {
         navigation.sheetPresentationController?.animateChanges {
             navigation.sheetPresentationController?.selectedDetentIdentifier = .large
         }
-        navigation.pushHosted(IndoorNavigationView(destination: occurrence.slot.room), environment: environment,
-                              sceneState: sceneState)
+        let location = occurrence.slot.room
+        let directions = IndoorNavigationController(environment: environment, destination: location) { [weak self] in
+            guard let self, let navigation = self.navigationController as? CampusNavigationController else { return }
+            navigation.pushViewController(CampusJourneyController(environment: self.environment, destination: location), animated: true)
+        }
+        directions.hidesBottomBarWhenPushed = true
+        navigation.pushViewController(directions, animated: true)
     }
 
     private func confirmDeletion(_ id: String) {
