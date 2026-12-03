@@ -33,6 +33,24 @@ struct CampusIntelligenceDigestView: View {
     }
 }
 
+struct AssignmentIntelligenceSection: View {
+    @Environment(AppEnvironment.self) private var environment
+    var body: some View {
+        if let digest = environment.repository.intelligenceDigest(for: .assignments) {
+            Section {
+                CampusIntelligenceDigestView(title: "临期作业速览", digest: digest)
+                ForEach(environment.repository.intelligenceAssignments.prefix(5)) { item in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(item.title).font(.subheadline.weight(.medium))
+                        Text(item.platform + " · 截止 " + item.deadline.formatted(date: .abbreviated, time: .shortened))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct CampusIntelligenceSettingsView: View {
     @Environment(AppEnvironment.self) private var environment
     var body: some View {
