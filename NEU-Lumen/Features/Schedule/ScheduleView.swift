@@ -564,8 +564,17 @@ private final class TimetableGridView: UIView {
             stack.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -5),
             stack.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -5)
         ])
-        button.accessibilityLabel = [occurrence.slot.name, occurrence.slot.room, exam ? "考试" : ""]
-            .filter { !$0.isEmpty }.joined(separator: "，")
+        let day = occurrence.date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).year().month().day().weekday(.wide))
+        let time: String
+        if let interval = LiveActivitySchedule.interval(for: occurrence) {
+            let endDate: Date.FormatStyle.DateStyle = Calendar.current.isDate(interval.start, inSameDayAs: interval.end) ? .omitted : .abbreviated
+            time = interval.start.formatted(date: .omitted, time: .shortened) + " 至 " +
+                interval.end.formatted(date: endDate, time: .shortened)
+        } else {
+            time = Semester.hm(occurrence.slot.startMinutes) + " 至 " + Semester.hm(occurrence.slot.endMinutes)
+        }
+        button.accessibilityLabel = "\(day)，\(exam ? "考试：" : "")\(occurrence.slot.name)，\(time)，\(occurrence.slot.room)"
+        button.accessibilityHint = "打开安排详情"
         button.addAction(UIAction { _ in
             UISelectionFeedbackGenerator().selectionChanged()
             open(occurrence)
