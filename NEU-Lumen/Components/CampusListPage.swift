@@ -51,7 +51,7 @@ struct CampusListPage: UIViewControllerRepresentable {
     }
 }
 
-final class CampusListController: UITableViewController {
+class CampusListController: UITableViewController {
     private var sections: [CampusListSection] = []
     private var refresh: (() async -> Void)?
     private weak var scrollActivity: TabBarScrollActivity?

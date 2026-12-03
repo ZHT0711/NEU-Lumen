@@ -1,0 +1,76 @@
+import SwiftUI
+import UIKit
+
+/// Keeps navigation in UIKit while a destination still supplies a SwiftUI view.
+final class CampusNavigationController: UINavigationController, UINavigationControllerDelegate {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        delegate = self
+    }
+
+    func navigationController(_ navigationController: UINavigationController,
+                              willShow viewController: UIViewController, animated: Bool) {
+        setNavigationBarHidden(viewController is CampusHostedRoute, animated: animated)
+    }
+
+    func open(_ destination: AppDestination, environment: AppEnvironment, sceneState: CampusSceneState,
+              tabBarRequest: (@MainActor (Bool, UUID) -> Void)?) {
+        switch destination {
+        case .web(let url):
+            let browser = UIHostingController(rootView: CampusHostedContent(environment: environment, sceneState: sceneState,
+                content: NavigationStack { PortalWebViewScreen(url: url) }))
+            browser.modalPresentationStyle = .fullScreen
+            present(browser, animated: true)
+        case .card: pushHosted(CardView(), environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
+        case .academic: pushHosted(AcademicCenterView(), environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
+        case .ecode: pushHosted(NativeECodeView(), environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
+        case .nativeService(let service):
+            pushHosted(NativeServiceHost(initial: service), environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
+        }
+    }
+
+    func pushHosted<Content: View>(_ content: Content, environment: AppEnvironment, sceneState: CampusSceneState,
+                                   tabBarRequest: (@MainActor (Bool, UUID) -> Void)? = nil) {
+        let page = CampusHostedNavigationPage(environment: environment, sceneState: sceneState, content: content,
+                                              tabBarRequest: tabBarRequest)
+        pushViewController(page, animated: true)
+    }
+}
+
+private protocol CampusHostedRoute {}
+
+private final class CampusHostedNavigationPage<Content: View>:
+    UIHostingController<CampusHostedContent<CampusHostedRouteContent<Content>>>, CampusHostedRoute {
+    init(environment: AppEnvironment, sceneState: CampusSceneState, content: Content,
+         tabBarRequest: (@MainActor (Bool, UUID) -> Void)?) {
+        let action = CampusHostedBackAction()
+        super.init(rootView: CampusHostedContent(environment: environment, sceneState: sceneState,
+            content: CampusHostedRouteContent(content: content, back: action, tabBarRequest: tabBarRequest)))
+        action.run = { [weak self] in self?.navigationController?.popViewController(animated: true) }
+    }
+
+    required dynamic init?(coder: NSCoder) { nil }
+}
+
+@MainActor
+private final class CampusHostedBackAction {
+    var run: (() -> Void)?
+}
+
+private struct CampusHostedRouteContent<Content: View>: View {
+    let content: Content
+    let back: CampusHostedBackAction
+    let tabBarRequest: (@MainActor (Bool, UUID) -> Void)?
+
+    var body: some View {
+        NavigationStack {
+            content.toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("返回", systemImage: "chevron.backward") { back.run?() }
+                        .labelStyle(.iconOnly)
+                }
+            }
+        }
+        .environment(\.campusTabBarRequest, tabBarRequest)
+    }
+}

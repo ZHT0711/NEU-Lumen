@@ -9,6 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = (ROOT / "NEU-Lumen/Features/Home/HomeView.swift").read_text(encoding="utf-8")
+NAVIGATION = (ROOT / "NEU-Lumen/App/CampusHostedNavigation.swift").read_text(encoding="utf-8")
 CARD = (ROOT / "NEU-Lumen/Features/Card/CardView.swift").read_text(encoding="utf-8")
 
 
@@ -32,16 +33,16 @@ class HomeCardEntryTests(unittest.TestCase):
     def test_home_tile_opens_native_card_not_recharge(self):
         tile = block(HOME, "private var cardEntrySection:")
         action = block(tile, "action: {")
-        self.assertEqual(action.strip(), "path.append(.card)")
+        self.assertIn("self?.open(.card)", action)
         self.assertNotIn("CampusPaymentEntry.cardRecharge", HOME)
         self.assertNotIn(".web(", tile)
         self.assertIn('.text("校园卡", detail: cardEntrySubtitle', tile)
         self.assertIn('identifier: "home.card"', tile)
 
     def test_native_card_destination_remains_available(self):
-        self.assertRegex(HOME, r"case \.card:\s*CardView\(\)")
-        self.assertIn("NavigationStack(path: $path)", HOME)
-        self.assertIn(".navigationDestination(for: AppDestination.self)", HOME)
+        self.assertRegex(NAVIGATION, r"case \.card:\s*pushHosted\(CardView\(\)")
+        self.assertIn("CampusHomeController: CampusListController", HOME)
+        self.assertIn("CampusNavigationController", HOME)
 
     def test_home_summary_describes_the_original_overview(self):
         subtitle = block(HOME, "private var cardEntrySubtitle:")

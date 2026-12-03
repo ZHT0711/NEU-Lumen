@@ -2,54 +2,24 @@ import Observation
 import SwiftUI
 import UIKit
 
-struct ServicesView: View {
+struct ServicesView: UIViewControllerRepresentable {
     @Environment(AppEnvironment.self) private var environment
-    @Environment(\.tabBarScrollActivity) private var scrollActivity
-    @State private var path: [AppDestination] = []
-    @State private var showFavorites = false
+    @Environment(\.scenePhase) private var phase
+    @State private var sceneState = CampusSceneState()
 
-    var body: some View {
-        NavigationStack(path: $path) {
-            ServiceDirectoryPage(environment: environment, scrollActivity: scrollActivity,
-                                 open: { path.append($0) }, editFavorites: { showFavorites = true })
-                .navigationTitle("服务大厅")
-                .navigationBarTitleDisplayMode(.inline)
-                .sheet(isPresented: $showFavorites) { FavoritesEditor() }
-                .onChange(of: environment.session.requestEpoch) { _, _ in
-                    path = []
-                    showFavorites = false
-                }
-                .navigationDestination(for: AppDestination.self) { destination in
-                    switch destination {
-                    case .web(let url): PortalWebViewScreen(url: url)
-                    case .card: CardView()
-                    case .academic: AcademicCenterView()
-                    case .ecode: NativeECodeView()
-                    case .nativeService(let service): NativeServiceHost(initial: service)
-                    }
-                }
-        }
+    func makeUIViewController(context: Context) -> CampusNavigationController {
+        sceneState.phase = phase
+        return ServiceDirectoryController.navigation(environment: environment, sceneState: sceneState)
+    }
+
+    func updateUIViewController(_ controller: CampusNavigationController, context: Context) {
+        let newPhase = phase
+        guard sceneState.phase != newPhase else { return }
+        Task { @MainActor in self.sceneState.phase = newPhase }
     }
 }
 
-private struct ServiceDirectoryPage: UIViewControllerRepresentable {
-    let environment: AppEnvironment
-    let scrollActivity: TabBarScrollActivity?
-    let open: (AppDestination) -> Void
-    let editFavorites: () -> Void
-
-    func makeUIViewController(context: Context) -> ServiceDirectoryController {
-        ServiceDirectoryController(environment: environment, scrollActivity: scrollActivity,
-                                   open: open, editFavorites: editFavorites)
-    }
-
-    func updateUIViewController(_ controller: ServiceDirectoryController, context: Context) {
-        controller.open = open
-        controller.editFavorites = editFavorites
-    }
-}
-
-private final class ServiceDirectoryController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate {
+final class ServiceDirectoryController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate {
     private enum Command { case favorites, directory, resetCategory, smartSearch, retry }
     private enum Item {
         case service(NativeCampusService), app(PortalApp), action(String, String, Command), info(String)
@@ -62,7 +32,9 @@ private final class ServiceDirectoryController: UIViewController, UICollectionVi
     }
 
     private let environment: AppEnvironment
+    private let sceneState: CampusSceneState
     private let scrollActivity: TabBarScrollActivity?
+    private let tabBarRequest: (@MainActor (Bool, UUID) -> Void)?
     private let search = UISearchBar()
     private let scope = UISegmentedControl(items: ["校园服务", "应用目录"])
     private let hotSearch = UIButton(type: .system)
@@ -86,15 +58,21 @@ private final class ServiceDirectoryController: UIViewController, UICollectionVi
     private var offset: CGFloat = 0
     private var keyword: String { (search.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     private var repository: PortalRepository { environment.repository }
-    var open: (AppDestination) -> Void
-    var editFavorites: () -> Void
 
-    init(environment: AppEnvironment, scrollActivity: TabBarScrollActivity?,
-         open: @escaping (AppDestination) -> Void, editFavorites: @escaping () -> Void) {
+    static func navigation(environment: AppEnvironment, sceneState: CampusSceneState,
+                           scrollActivity: TabBarScrollActivity? = nil,
+                           tabBarRequest: (@MainActor (Bool, UUID) -> Void)? = nil) -> CampusNavigationController {
+        let root = ServiceDirectoryController(environment: environment, sceneState: sceneState,
+                                              scrollActivity: scrollActivity, tabBarRequest: tabBarRequest)
+        return CampusNavigationController(rootViewController: root)
+    }
+
+    private init(environment: AppEnvironment, sceneState: CampusSceneState,
+                 scrollActivity: TabBarScrollActivity?, tabBarRequest: (@MainActor (Bool, UUID) -> Void)?) {
         self.environment = environment
+        self.sceneState = sceneState
         self.scrollActivity = scrollActivity
-        self.open = open
-        self.editFavorites = editFavorites
+        self.tabBarRequest = tabBarRequest
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -103,6 +81,8 @@ private final class ServiceDirectoryController: UIViewController, UICollectionVi
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        title = "服务大厅"
+        navigationItem.largeTitleDisplayMode = .never
         view.backgroundColor = .systemGroupedBackground
         view.tintColor = AppTheme.tintColor
         search.placeholder = "搜索服务和应用"
@@ -181,6 +161,10 @@ private final class ServiceDirectoryController: UIViewController, UICollectionVi
         hotWords = words
         if let category, !categories.contains(where: { $0.name == category }) { self.category = nil }
         if owner != epoch {
+            if owner != nil {
+                navigationController?.presentedViewController?.dismiss(animated: false)
+                navigationController?.popToRootViewController(animated: false)
+            }
             owner = epoch
             search.text = nil
             favoritesOnly = false
@@ -355,6 +339,18 @@ private final class ServiceDirectoryController: UIViewController, UICollectionVi
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: false)
         activate(sections[indexPath.section].items[indexPath.item])
+    }
+
+    private func open(_ destination: AppDestination) {
+        (navigationController as? CampusNavigationController)?.open(
+            destination, environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
+    }
+
+    private func editFavorites() {
+        let favorites = FavoritesController(repository: repository) { [weak self] in
+            self?.presentedViewController?.dismiss(animated: true)
+        }
+        present(UINavigationController(rootViewController: favorites), animated: true)
     }
 
     private func activate(_ item: Item) {

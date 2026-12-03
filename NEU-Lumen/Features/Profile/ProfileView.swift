@@ -1,26 +1,272 @@
+import Observation
 import SwiftUI
 import UIKit
 
-/// 我的：账号信息、会话管理、关于与免责声明。
-struct ProfileView: View {
-    @Environment(AppEnvironment.self) private var environment
-    @State private var path: [AppDestination] = []
-    @State private var selectedPage: ProfilePage?
-    @Environment(\.openURL) private var openURL
+final class CampusProfileController: CampusListController {
+    private enum ProfilePage {
+        case intelligence, reminders, liveActivity, widgets, appearance, account, backup, explore, about
+    }
+
+    private let environment: AppEnvironment
+    private let sceneState: CampusSceneState
+    private let scrollActivity: TabBarScrollActivity?
+    private let tabBarRequest: (@MainActor (Bool, UUID) -> Void)?
+
+    private lazy var refreshButton = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"),
+        primaryAction: UIAction { [weak self] _ in
+            guard let session = self?.environment.session else { return }
+            Task { await session.refreshUserProfile() }
+        })
+
+    init(environment: AppEnvironment, sceneState: CampusSceneState, scrollActivity: TabBarScrollActivity?,
+         tabBarRequest: (@MainActor (Bool, UUID) -> Void)?) {
+        self.environment = environment
+        self.sceneState = sceneState
+        self.scrollActivity = scrollActivity
+        self.tabBarRequest = tabBarRequest
+        super.init()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "我的"
+        navigationItem.rightBarButtonItem = refreshButton
+        refreshButton.accessibilityLabel = "刷新个人资料"
+        observe()
+    }
+
+    private func observe() {
+        let (sections, refreshing) = withObservationTracking {
+            (profileSections, environment.session.refreshingProfile)
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observe() }
+        }
+        refreshButton.isEnabled = !refreshing
+        apply(sections: sections, refresh: nil, scrollActivity: scrollActivity)
+    }
+
+    private func open(_ page: ProfilePage) {
+        switch page {
+        case .appearance: openSettings(.appearance)
+        case .account: openSettings(.account)
+        case .about: openSettings(.about)
+        case .widgets:
+            let controller = WidgetSettingsController(repository: environment.repository)
+            controller.title = "小组件"
+            controller.navigationItem.largeTitleDisplayMode = .never
+            navigationController?.pushViewController(controller, animated: true)
+        case .intelligence: pushHosted(CampusIntelligenceSettingsView())
+        case .reminders: pushHosted(CampusReminderView())
+        case .liveActivity: pushHosted(LiveActivitySettingsView())
+        case .backup: pushHosted(WebDAVBackupView())
+        case .explore: pushHosted(ProfileCampusExploreView())
+        }
+    }
+
+    private func openSettings(_ page: ProfileSettingsController.Page) {
+        let controller = ProfileSettingsController(environment: environment, page: page)
+        navigationController?.pushViewController(controller, animated: true)
+    }
+
+    private func pushHosted<Content: View>(_ content: Content) {
+        (navigationController as? CampusNavigationController)?.pushHosted(
+            content, environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
+    }
+
+    private var profileSections: [CampusListSection] {
+        let user = environment.session.user
+        let details = [user?.sid, user?.identityDetails, user?.email].compactMap { $0 }.filter { !$0.isEmpty }
+        let name = user?.displayName ?? "未登录"
+        let collegeEmblem = user?.department.contains("未来技术") == true
+        var account: [CampusListRow] = [.custom {
+            ProfileIdentityView(name: name, details: details, collegeEmblem: collegeEmblem)
+        }]
+        if user?.hasCoreProfile != true { account.append(.text("个人资料尚未同步完整")) }
+        if let error = environment.session.profileSyncError { account.append(.text(error, tint: .systemOrange)) }
+
+        var campus: [CampusListRow] = []
+        if environment.repository.intelligence.available {
+            campus.append(pageRow("Apple 智能", icon: "sparkles", page: .intelligence))
+        }
+        campus += [
+            pageRow("提醒与通知", icon: "bell.badge", page: .reminders),
+            pageRow("锁屏与灵动岛", icon: "circle.dotted.and.circle", page: .liveActivity),
+            pageRow("小组件", icon: "rectangle.grid.1x2", page: .widgets)
+        ]
+        let settings: [CampusListRow] = [
+            pageRow("校园外观", icon: "paintpalette", page: .appearance),
+            pageRow("账号与登录", icon: "person.crop.circle.badge.checkmark", page: .account),
+            pageRow("WebDAV 备份", icon: "externaldrive.badge.icloud", page: .backup),
+            pageRow("走进东大", icon: "building.columns", page: .explore),
+            pageRow("关于 NEU-Lumen", icon: "info.circle", page: .about)
+        ]
+        return [
+            CampusListSection(rows: account),
+            CampusListSection(title: "校园与提醒", rows: campus),
+            CampusListSection(title: "设置与支持", footer: "NEU-Lumen " + profileVersion, rows: settings)
+        ]
+    }
+
+    private func pageRow(_ title: String, icon: String, page: ProfilePage) -> CampusListRow {
+        .text(title, icon: icon, action: { [weak self] in self?.open(page) })
+    }
+
+}
+
+private final class ProfileSettingsController: CampusListController {
+    enum Page: String { case appearance = "校园外观", account = "账号与登录", about = "关于 NEU-Lumen" }
+
+    private let environment: AppEnvironment
+    private let page: Page
+    private var quickServiceCount: Int {
+        get { UserDefaults.standard.object(forKey: "lumen.home.quickServiceCount") as? Int ?? 4 }
+        set { UserDefaults.standard.set(newValue, forKey: "lumen.home.quickServiceCount") }
+    }
+
+    init(environment: AppEnvironment, page: Page) {
+        self.environment = environment
+        self.page = page
+        super.init()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = page.rawValue
+        navigationItem.largeTitleDisplayMode = .never
+        observe()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        render(sections)
+    }
+
+    private var sections: [CampusListSection] {
+        switch page {
+        case .appearance: appearanceSettings
+        case .account: accountSettings
+        case .about: aboutPage
+        }
+    }
+
+    private func observe() {
+        let sections = withObservationTracking { self.sections } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observe() }
+        }
+        render(sections)
+    }
+
+    private func render(_ sections: [CampusListSection]) {
+        apply(sections: sections, refresh: nil, scrollActivity: nil)
+    }
+
+    private func openWebLogin() {
+        let session = environment.session
+        let login = CampusWebLoginController(session: session) { await session.completeWebLogin($0) }
+        login.onClose = { [weak login] in login?.dismiss(animated: true) }
+        present(UINavigationController(rootViewController: login), animated: true)
+    }
+
+    private func confirmLogout() {
+        let alert = UIAlertController(title: "退出登录？", message: "将清除本机保存的会话与凭据。", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "退出", style: .destructive) { [session = environment.session] _ in session.logout() })
+        present(alert, animated: true)
+    }
+
+    private var appearanceSettings: [CampusListSection] {
+        let repository = environment.repository
+        let active = repository.campusOverride
+        let automatic = repository.suggestedCampus.map { "根据学院/专业识别为\($0.title)，可手动调整。" }
+            ?? "学院/专业尚无法确定校区，当前展示\(repository.campus.title)插画，可手动选择。"
+        let campuses: [Campus?] = [nil] + Campus.allCases.map(Optional.some)
+        return [
+            CampusListSection(title: "首页常用应用", footer: "按收藏顺序显示，应用不足时显示已有收藏。可在首页编辑与排序。", rows: [
+                .custom { [weak self] in
+                    let picker = CampusSegmentedControl(titles: ["4 个", "8 个"], label: "显示数量")
+                    picker.selectedSegmentIndex = HomeQuickServiceCount.normalized(self?.quickServiceCount ?? 4) == 4 ? 0 : 1
+                    picker.onSelect = { [weak self] in self?.quickServiceCount = $0 == 0 ? 4 : 8 }
+                    let container = UIStackView(arrangedSubviews: [picker])
+                    container.isLayoutMarginsRelativeArrangement = true
+                    container.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
+                    return container
+                }
+            ]),
+            CampusListSection(title: "首页校区", footer: automatic, rows: campuses.map { campus in
+                .text(campus?.title ?? "自动识别", icon: campus == active ? "checkmark" : "building.columns",
+                      action: { repository.setCampusOverride(campus) })
+            })
+        ]
+    }
+
+    private var accountSettings: [CampusListSection] {
+        let session = environment.session
+        let username = session.rememberedUsername.isEmpty ? "未保存" : session.rememberedUsername
+        let saved = session.hasSavedCredentials
+        let status: String
+        if saved { status = session.canAutomaticallySignIn ? "密码已保存，自动续登" : "密码已保存，需更新认证" }
+        else { status = session.usesWebSession ? "会话已保存，未保存密码" : "关闭" }
+        var rows: [CampusListRow] = [
+            .text("记住的账号", detail: username),
+            .text("保持登录", detail: status)
+        ]
+        for error in [session.sessionSaveError, session.credentialSaveError].compactMap({ $0 }) {
+            rows.append(.text(error, icon: "exclamationmark.triangle", tint: .systemOrange))
+        }
+        rows.append(.text(saved ? "更新网页登录（保留账号和收藏）" : "保存密码并更新网页登录",
+                          icon: "globe", action: { [weak self] in self?.openWebLogin() }))
+        if saved {
+            rows.append(.text("清除保存的密码", detail: "保留当前会话、账号与收藏。下次认证过期时需手动登录。",
+                              icon: "key.slash", tint: .systemRed, action: { session.disablePasswordLogin() }))
+        }
+        rows.append(.text("登录会话", detail: session.client.hasLoginSession ? "已取得" : "需重新登录"))
+        rows.append(.text("退出登录", icon: "rectangle.portrait.and.arrow.right", tint: .systemRed, action: { [weak self] in self?.confirmLogout() }))
+        return [CampusListSection(title: "会话", rows: rows)]
+    }
+
+    private var aboutPage: [CampusListSection] {
+        [
+            CampusListSection(title: "关于", rows: [
+                .custom { ProfileIdentityView.brand() },
+                .text("版本", detail: profileVersion),
+                .text("数据来源", detail: "东北大学一号通门户"),
+                .text("GitHub 仓库", detail: "ZHT0711/NEU-Lumen", icon: "link", action: {
+                    if let url = URL(string: "https://github.com/ZHT0711/NEU-Lumen") { UIApplication.shared.open(url) }
+                }),
+                .text("慕课解析器开源许可", icon: "doc.plaintext", action: { [weak self] in self?.navigationController?.pushViewController(ProfileLicenseController(), animated: true) })
+            ]),
+            CampusListSection(title: "隐私与免责声明", rows: [
+                .text("NEU-Lumen 是东北大学一号通门户（personal.neu.edu.cn）的第三方原生 iOS 客户端，与学校官方无关。凭据仅保存在本机钥匙串，不上传、不打日志；请遵守学校相关使用规定。")
+            ])
+        ]
+    }
+}
+
+private var profileVersion: String {
+    let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+    return "\(name) (\(build))"
+}
+
+private struct ProfileCampusExploreView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @State private var showAquaCoreEasterEgg = false
+
     private var campusInk: Color {
         colorScheme == .dark ? Color(red: 0.59, green: 0.69, blue: 0.95) : AppTheme.accent
     }
-    @State private var showWebLogin = false
-    @AppStorage("lumen.home.quickServiceCount") private var quickServiceCount = 4
-    @State private var confirmLogout = false
-    @State private var showLicense = false
-    @State private var showAquaCoreEasterEgg = false
 
-    private var version: String {
-        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        return "\(name) (\(build))"
+    var body: some View {
+        ScrollView { campusExploreSection.padding(20) }
+            .navigationTitle("走进东大")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showAquaCoreEasterEgg) {
+                AquaCoreEasterEggView().presentationDetents([.medium])
+            }
     }
 
     private var campusExploreSection: some View {
@@ -29,8 +275,8 @@ struct ProfileView: View {
                 .font(.headline)
                 .onTapGesture(count: 3) { showAquaCoreEasterEgg = true }
                 .accessibilityAction(named: Text("查看致意")) { showAquaCoreEasterEgg = true }
-            Button {
-                path.append(.web(URL(string: "https://www.neu.edu.cn/xygk/dxwh.htm")!))
+            NavigationLink {
+                PortalWebViewScreen(url: URL(string: "https://www.neu.edu.cn/xygk/dxwh.htm")!)
             } label: {
                 VStack(alignment: .leading, spacing: 8) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -64,7 +310,7 @@ struct ProfileView: View {
     }
 
     private func campusLink(_ title: String, icon: String, url: String) -> some View {
-        Button { path.append(.web(URL(string: url)!)) } label: {
+        NavigationLink { PortalWebViewScreen(url: URL(string: url)!) } label: {
             Label(title, systemImage: icon)
                 .font(.subheadline.weight(.medium))
                 .frame(maxWidth: .infinity, minHeight: 48)
@@ -73,178 +319,7 @@ struct ProfileView: View {
         .buttonStyle(.lumenPress)
     }
 
-    var body: some View {
-        NavigationStack(path: $path) {
-            CampusListPage(sections: profileSections)
-            .sheet(isPresented: $showWebLogin) {
-                WebLoginSheet { await environment.session.completeWebLogin($0) }
-            }
-            .sheet(isPresented: $showAquaCoreEasterEgg) {
-                AquaCoreEasterEggView()
-                    .presentationDetents([.medium])
-            }
-            .navigationTitle("我的")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("刷新个人资料", systemImage: "arrow.clockwise") {
-                        Task { await environment.session.refreshUserProfile() }
-                    }.disabled(environment.session.refreshingProfile)
-                }
-            }
-            .navigationDestination(item: $selectedPage, destination: profileDestination)
-            .navigationDestination(for: AppDestination.self) { destination in
-                switch destination {
-                case .web(let url): PortalWebViewScreen(url: url)
-                case .card: CardView()
-                case .academic: AcademicCenterView()
-                case .ecode: NativeECodeView()
-                case .nativeService(let service): NativeServiceHost(initial: service)
-                }
-            }
-            .alert("退出登录？", isPresented: $confirmLogout) {
-                Button("退出", role: .destructive) {
-                    environment.session.logout()
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("将清除本机保存的会话与凭据。")
-            }
-        }
-    }
 
-
-    private enum ProfilePage: Hashable {
-        case intelligence, reminders, liveActivity, widgets, appearance, account, backup, explore, about
-    }
-
-    @ViewBuilder
-    private func profileDestination(_ destination: ProfilePage) -> some View {
-        switch destination {
-        case .intelligence: CampusIntelligenceSettingsView()
-        case .reminders: CampusReminderView()
-        case .liveActivity: LiveActivitySettingsView()
-        case .widgets: CampusWidgetSettingsView()
-        case .appearance: appearanceSettings
-        case .account: accountSettings
-        case .backup: WebDAVBackupView()
-        case .explore:
-            ScrollView { campusExploreSection.padding(20) }
-                .navigationTitle("走进东大").navigationBarTitleDisplayMode(.inline)
-        case .about: aboutPage
-        }
-    }
-
-    private var profileSections: [CampusListSection] {
-        let user = environment.session.user
-        let details = [user?.sid, user?.identityDetails, user?.email].compactMap { $0 }.filter { !$0.isEmpty }
-        let name = user?.displayName ?? "未登录"
-        let collegeEmblem = user?.department.contains("未来技术") == true
-        var account: [CampusListRow] = [.custom {
-            ProfileIdentityView(name: name, details: details, collegeEmblem: collegeEmblem)
-        }]
-        if user?.hasCoreProfile != true { account.append(.text("个人资料尚未同步完整")) }
-        if let error = environment.session.profileSyncError { account.append(.text(error, tint: .systemOrange)) }
-
-        var campus: [CampusListRow] = []
-        if environment.repository.intelligence.available {
-            campus.append(pageRow("Apple 智能", icon: "sparkles", page: .intelligence))
-        }
-        campus += [
-            pageRow("提醒与通知", icon: "bell.badge", page: .reminders),
-            pageRow("锁屏与灵动岛", icon: "circle.dotted.and.circle", page: .liveActivity),
-            pageRow("小组件", icon: "rectangle.grid.1x2", page: .widgets)
-        ]
-        let settings: [CampusListRow] = [
-            pageRow("校园外观", icon: "paintpalette", page: .appearance),
-            pageRow("账号与登录", icon: "person.crop.circle.badge.checkmark", page: .account),
-            pageRow("WebDAV 备份", icon: "externaldrive.badge.icloud", page: .backup),
-            pageRow("走进东大", icon: "building.columns", page: .explore),
-            pageRow("关于 NEU-Lumen", icon: "info.circle", page: .about)
-        ]
-        return [
-            CampusListSection(rows: account),
-            CampusListSection(title: "校园与提醒", rows: campus),
-            CampusListSection(title: "设置与支持", footer: "NEU-Lumen " + version, rows: settings)
-        ]
-    }
-
-    private func pageRow(_ title: String, icon: String, page: ProfilePage) -> CampusListRow {
-        .text(title, icon: icon, action: { selectedPage = page })
-    }
-
-    private var appearanceSettings: some View {
-        let repository = environment.repository
-        let active = repository.campusOverride
-        let automatic = repository.suggestedCampus.map { "根据学院/专业识别为\($0.title)，可手动调整。" }
-            ?? "学院/专业尚无法确定校区，当前展示\(repository.campus.title)插画，可手动选择。"
-        let campuses: [Campus?] = [nil] + Campus.allCases.map(Optional.some)
-        return CampusListPage(sections: [
-            CampusListSection(title: "首页常用应用", footer: "按收藏顺序显示，应用不足时显示已有收藏。可在首页编辑与排序。", rows: [
-                .custom {
-                    let picker = CampusSegmentedControl(titles: ["4 个", "8 个"], label: "显示数量")
-                    picker.selectedSegmentIndex = HomeQuickServiceCount.normalized(quickServiceCount) == 4 ? 0 : 1
-                    picker.onSelect = { quickServiceCount = $0 == 0 ? 4 : 8 }
-                    let container = UIStackView(arrangedSubviews: [picker])
-                    container.isLayoutMarginsRelativeArrangement = true
-                    container.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
-                    return container
-                }
-            ]),
-            CampusListSection(title: "首页校区", footer: automatic, rows: campuses.map { campus in
-                .text(campus?.title ?? "自动识别", icon: campus == active ? "checkmark" : "building.columns",
-                      action: { repository.setCampusOverride(campus) })
-            })
-        ])
-        .navigationTitle("校园外观").navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var accountSettings: some View {
-        let session = environment.session
-        let username = session.rememberedUsername.isEmpty ? "未保存" : session.rememberedUsername
-        let saved = session.hasSavedCredentials
-        let status: String
-        if saved { status = session.canAutomaticallySignIn ? "密码已保存，自动续登" : "密码已保存，需更新认证" }
-        else { status = session.usesWebSession ? "会话已保存，未保存密码" : "关闭" }
-        var rows: [CampusListRow] = [
-            .text("记住的账号", detail: username),
-            .text("保持登录", detail: status)
-        ]
-        for error in [session.sessionSaveError, session.credentialSaveError].compactMap({ $0 }) {
-            rows.append(.text(error, icon: "exclamationmark.triangle", tint: .systemOrange))
-        }
-        rows.append(.text(saved ? "更新网页登录（保留账号和收藏）" : "保存密码并更新网页登录",
-                          icon: "globe", action: { showWebLogin = true }))
-        if saved {
-            rows.append(.text("清除保存的密码", detail: "保留当前会话、账号与收藏。下次认证过期时需手动登录。",
-                              icon: "key.slash", tint: .systemRed, action: { session.disablePasswordLogin() }))
-        }
-        rows.append(.text("登录会话", detail: session.client.hasLoginSession ? "已取得" : "需重新登录"))
-        rows.append(.text("退出登录", icon: "rectangle.portrait.and.arrow.right", tint: .systemRed, action: { confirmLogout = true }))
-        return CampusListPage(sections: [CampusListSection(title: "会话", rows: rows)])
-            .navigationTitle("账号与登录").navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var aboutPage: some View {
-        CampusListPage(sections: [
-            CampusListSection(title: "关于", rows: [
-                .custom { ProfileIdentityView.brand() },
-                .text("版本", detail: version),
-                .text("数据来源", detail: "东北大学一号通门户"),
-                .text("GitHub 仓库", detail: "ZHT0711/NEU-Lumen", icon: "link", action: {
-                    if let url = URL(string: "https://github.com/ZHT0711/NEU-Lumen") { openURL(url) }
-                }),
-                .text("慕课解析器开源许可", icon: "doc.plaintext", action: { showLicense = true })
-            ]),
-            CampusListSection(title: "隐私与免责声明", rows: [
-                .text("NEU-Lumen 是东北大学一号通门户（personal.neu.edu.cn）的第三方原生 iOS 客户端，与学校官方无关。凭据仅保存在本机钥匙串，不上传、不打日志；请遵守学校相关使用规定。")
-            ])
-        ])
-        .navigationTitle("关于 NEU-Lumen").navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(isPresented: $showLicense) {
-            ProfileLicensePage()
-                .navigationTitle("开源许可")
-        }
-    }
 }
 
 private final class ProfileIdentityView: UIStackView {
@@ -297,17 +372,17 @@ private final class ProfileIdentityView: UIStackView {
     }
 }
 
-private struct ProfileLicensePage: UIViewRepresentable {
-    func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
-        view.isEditable = false
-        view.adjustsFontForContentSizeCategory = true
-        view.font = .preferredFont(forTextStyle: .footnote)
-        view.textContainerInset = .init(top: 16, left: 16, bottom: 16, right: 16)
-        view.text = Bundle.main.url(forResource: "MOOC-reminder-LICENSE", withExtension: "txt")
+private final class ProfileLicenseController: UIViewController {
+    override func loadView() {
+        title = "开源许可"
+        navigationItem.largeTitleDisplayMode = .never
+        let text = UITextView()
+        text.isEditable = false
+        text.adjustsFontForContentSizeCategory = true
+        text.font = .preferredFont(forTextStyle: .footnote)
+        text.textContainerInset = .init(top: 16, left: 16, bottom: 16, right: 16)
+        text.text = Bundle.main.url(forResource: "MOOC-reminder-LICENSE", withExtension: "txt")
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "MIT License · Copyright (c) 2026 furina061006"
-        return view
+        view = text
     }
-
-    func updateUIView(_ view: UITextView, context: Context) {}
 }

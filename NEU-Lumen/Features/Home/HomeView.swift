@@ -1,78 +1,151 @@
-import SwiftUI
+import Observation
 import UIKit
 
-/// 首页仪表盘：问候、数据条、下一节课、今日时间轴、常用应用、办事动态、校园资讯。
-struct HomeView: View {
-    @Environment(AppEnvironment.self) private var environment
-    @Environment(\.colorScheme) private var colorScheme
-    @Binding var selection: AppTab
-    @State private var showFavorites = false
-    @State private var showsCampusData = false
-    @AppStorage("lumen.home.quickServiceCount") private var quickServiceCount = 4
-    @State private var path: [AppDestination] = []
-    @State private var refreshTask: Task<Void, Never>?
-
-    private var campusInk: Color {
-        colorScheme == .dark ? Color(red: 0.59, green: 0.69, blue: 0.95) : AppTheme.accent
+/// 首页仪表盘：账户速览、今日课表、常用应用和校园资讯。
+final class CampusHomeController: CampusListController {
+    private let environment: AppEnvironment
+    private let sceneState: CampusSceneState
+    private let tabScrollActivity: TabBarScrollActivity
+    private let select: (AppTab) -> Void
+    private let tabBarRequest: @MainActor (Bool, UUID) -> Void
+    private var showsCampusData = false
+    private var accountEpoch: UUID?
+    private var refreshTask: Task<Void, Never>?
+    private var clockTask: Task<Void, Never>?
+    private var repo: PortalRepository { environment.repository }
+    private var quickServiceCount: Int {
+        get { UserDefaults.standard.object(forKey: "lumen.home.quickServiceCount") as? Int ?? 4 }
+        set { UserDefaults.standard.set(newValue, forKey: "lumen.home.quickServiceCount") }
     }
 
-    private var accountID: String {
-        guard let user = environment.session.user else { return "" }
-        return user.sid.isEmpty ? user.uid : user.sid
+    private var campusInk: UIColor {
+        traitCollection.userInterfaceStyle == .dark
+            ? UIColor(red: 0.59, green: 0.69, blue: 0.95, alpha: 1) : AppTheme.tintColor
     }
 
-    private var repo: PortalRepository {
-        environment.repository
+    private lazy var remindersButton = UIBarButtonItem(image: UIImage(systemName: "bell"),
+        primaryAction: UIAction { [weak self] _ in
+            self?.environment.pendingActivityURL = URL(string: "neulumen://activity/reminders")
+        })
+    private lazy var refreshButton = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"),
+        primaryAction: UIAction { [weak self] _ in self?.startRefresh(force: true) })
+
+    init(environment: AppEnvironment, sceneState: CampusSceneState, scrollActivity: TabBarScrollActivity,
+         tabBarRequest: @escaping @MainActor (Bool, UUID) -> Void, select: @escaping (AppTab) -> Void) {
+        self.environment = environment
+        self.sceneState = sceneState
+        self.tabScrollActivity = scrollActivity
+        self.tabBarRequest = tabBarRequest
+        self.select = select
+        super.init()
     }
 
-    var body: some View {
-        NavigationStack(path: $path) {
-            TimelineView(.periodic(from: .now, by: 60)) { context in
-                CampusListPage(sections: sections(at: context.date)) { await refreshHomeData(force: true) }
-            }
-            .navigationTitle("东大 · Lumen")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        environment.pendingActivityURL = URL(string: "neulumen://activity/reminders")
-                    } label: { Image(systemName: environment.reminders.unreadCount > 0 ? "bell.badge" : "bell") }
-                    .accessibilityLabel("提醒与通知")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        refreshTask?.cancel()
-                        refreshTask = Task { await refreshHomeData(force: true) }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .accessibilityLabel("刷新首页")
-                    .disabled(repo.homeState == .loading)
-                }
-            }
-            .onDisappear { refreshTask?.cancel(); refreshTask = nil }
-            .task(id: accountID) {
-                refreshTask?.cancel()
-                await repo.ensureLoadedForCurrentUser()
-                await refreshHomeData(force: false)
-            }
-            .navigationDestination(for: AppDestination.self) { dest in
-                switch dest {
-                case .web(let url):
-                    PortalWebViewScreen(url: url)
-                case .card:
-                    CardView()
-                case .academic:
-                    AcademicCenterView()
-                case .ecode:
-                    NativeECodeView()
-                case .nativeService(let service):
-                    NativeServiceHost(initial: service)
-                }
+    required init?(coder: NSCoder) { nil }
+
+    deinit {
+        refreshTask?.cancel()
+        clockTask?.cancel()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "东大 · Lumen"
+        navigationItem.largeTitleDisplayMode = .never
+        remindersButton.accessibilityLabel = "提醒与通知"
+        refreshButton.accessibilityLabel = "刷新首页"
+        navigationItem.rightBarButtonItems = [refreshButton, remindersButton]
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: CampusHomeController, _) in
+            controller.render()
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(defaultsChanged),
+            name: UserDefaults.didChangeNotification, object: UserDefaults.standard)
+        observe()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        render()
+        startRefresh(force: false)
+        clockTask?.cancel()
+        clockTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                self?.render()
             }
         }
-        .sheet(isPresented: $showFavorites) { FavoritesEditor() }
-        .tint(campusInk)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        refreshTask?.cancel()
+        clockTask?.cancel()
+        tabScrollActivity.restore()
+    }
+
+    @objc nonisolated private func defaultsChanged() {
+        Task { @MainActor [weak self] in self?.render() }
+    }
+
+    private func observe() {
+        let (epoch, sections, loading, count) = withObservationTracking {
+            (environment.session.requestEpoch, self.sections(at: Date()), repo.homeState == .loading,
+             environment.reminders.unreadCount)
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observe() }
+        }
+        refreshButton.isEnabled = !loading
+        remindersButton.image = UIImage(systemName: count > 0 ? "bell.badge" : "bell")
+        if accountEpoch != epoch {
+            let previous = accountEpoch
+            accountEpoch = epoch
+            showsCampusData = false
+            if previous != nil {
+                navigationController?.presentedViewController?.dismiss(animated: false)
+                navigationController?.popToRootViewController(animated: false)
+                if viewIfLoaded?.window != nil { startRefresh(force: false) }
+                render()
+                return
+            }
+        }
+        render(sections)
+    }
+
+    private func render() { render(sections(at: Date())) }
+
+    private func render(_ sections: [CampusListSection]) {
+        view.tintColor = campusInk
+        apply(sections: sections, refresh: { [weak self] in await self?.refreshHomeData(force: true) },
+              scrollActivity: tabScrollActivity)
+    }
+
+    private func startRefresh(force: Bool) {
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self, repo] in
+            await repo.ensureLoadedForCurrentUser()
+            guard !Task.isCancelled else { return }
+            await self?.refreshHomeData(force: force)
+        }
+    }
+
+    private func openAssignments() {
+        let title = repo.intelligenceAssignments.first?.platform
+        environment.pendingLearningPlatform = LearningPlatform.allCases.first { $0.title == title }
+        environment.pendingLearningSection = "作业"
+        select(.grades)
+    }
+
+    private func openCodePortal() { open(.web(repo.ecodeEntryURL)) }
+
+    private func editFavorites() {
+        let favorites = FavoritesController(repository: repo) { [weak self] in
+            self?.presentedViewController?.dismiss(animated: true)
+        }
+        present(UINavigationController(rootViewController: favorites), animated: true)
+    }
+
+    private func open(_ destination: AppDestination) {
+        (navigationController as? CampusNavigationController)?.open(
+            destination, environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
     }
 
     private func refreshHomeData(force: Bool) async {
@@ -96,10 +169,10 @@ struct HomeView: View {
         else { semester = Semester.isExamWeek(week) ? "第 \(week) 周 · 考试周" : "第 \(week) 教学周" }
         let calendarDate = date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).month().day().weekday(.wide))
         let campus = repo.campus
-        let ink = UIColor(campusInk)
-        let header: [CampusListRow] = [.custom {
+        let ink = campusInk
+        let header: [CampusListRow] = [.custom { [weak self] in
             CampusHomeHeader(campus: campus, ink: ink, greeting: greeting, date: calendarDate, semester: semester,
-                             openPortal: { path.append(.web(repo.ecodeEntryURL)) }, openCode: { path.append(.ecode) })
+                             openPortal: { [weak self] in self?.openCodePortal() }, openCode: { [weak self] in self?.open(.ecode) })
         }]
         var sections = [CampusListSection(rows: header)]
         if repo.usedOfflineFallback {
@@ -111,25 +184,23 @@ struct HomeView: View {
         if let digest = repo.intelligenceDigest(for: .assignments) {
             sections.append(CampusListSection(title: "临期作业提醒", rows: [
                 digestRow(digest),
-                .text("查看待完成作业", icon: "checklist", action: {
-                    environment.pendingLearningPlatform = LearningPlatform.allCases.first {
-                        $0.title == repo.intelligenceAssignments.first?.platform
-                    }
-                    environment.pendingLearningSection = "作业"
-                    selection = .grades
+                .text("查看待完成作业", icon: "checklist", action: { [weak self] in
+                    self?.openAssignments()
                 })
             ]))
         }
         sections += [quickAppsSection, cardEntrySection]
         if !repo.dataCards.isEmpty {
             var rows: [CampusListRow] = [
-                .text(showsCampusData ? "收起校园数据" : "查看校园数据", icon: "chart.bar.doc.horizontal", action: {
-                    showsCampusData.toggle()
+                .text(showsCampusData ? "收起校园数据" : "查看校园数据", icon: "chart.bar.doc.horizontal", action: { [weak self] in
+                    self?.showsCampusData.toggle()
+                    self?.render()
                 })
             ]
             if showsCampusData {
                 rows += repo.dataCards.map { card in
-                    .text(card.name, detail: card.value, action: { path.append(.web(repo.dataCardURL(card))) })
+                    let url = repo.dataCardURL(card)
+                    return .text(card.name, detail: card.value, action: { [weak self] in self?.open(.web(url)) })
                 }
             }
             sections.append(CampusListSection(title: "校园数据", rows: rows))
@@ -160,7 +231,7 @@ struct HomeView: View {
                 .filter { !$0.isEmpty }.joined(separator: " · ")
             return .text(slot.name, detail: detail, icon: slot.kind == "exam" ? "pencil.line" : "clock")
         }
-        rows.append(.text("查看课表", icon: "calendar", action: { selection = .schedule }))
+        rows.append(.text("查看课表", icon: "calendar", action: { [weak self] in self?.select(.schedule) }))
         return CampusListSection(title: "今日课表", rows: rows)
     }
 
@@ -169,13 +240,14 @@ struct HomeView: View {
         let count = HomeQuickServiceCount.normalized(quickServiceCount)
         var rows: [CampusListRow] = []
         if favorites.isEmpty {
-            rows.append(.text("添加常用应用", icon: "plus", action: { showFavorites = true }))
+            rows.append(.text("添加常用应用", icon: "plus", action: { [weak self] in self?.editFavorites() }))
         } else {
-            rows.append(.custom { CampusHomeFavorites(apps: favorites, open: open) })
+            rows.append(.custom { [weak self] in CampusHomeFavorites(apps: favorites) { [weak self] in self?.open($0) } })
         }
-        rows.append(.custom {
-            CampusHomeFavorites.menu(count: count, setCount: { quickServiceCount = $0 },
-                                     edit: { showFavorites = true }, all: { selection = .services })
+        rows.append(.custom { [weak self] in
+            CampusHomeFavorites.menu(count: count, setCount: { [weak self] in self?.quickServiceCount = $0 },
+                                     edit: { [weak self] in self?.editFavorites() },
+                                     all: { [weak self] in self?.select(.services) })
         })
         return CampusListSection(title: "常用应用", rows: rows)
     }
@@ -183,9 +255,9 @@ struct HomeView: View {
     private var todosSection: CampusListSection {
         var rows: [CampusListRow] = repo.todos.prefix(2).map { todo in
             let detail = [todo.instance, todo.node, "\(todo.percent)%"].filter { !$0.isEmpty }.joined(separator: " · ")
-            return .text(todo.title, detail: detail, icon: "checklist", action: { openWeb(todo.url) })
+            return .text(todo.title, detail: detail, icon: "checklist", action: { [weak self] in self?.openWeb(todo.url) })
         }
-        rows.append(.text("全部办事", action: { path.append(.nativeService(.affairs)) }))
+        rows.append(.text("全部办事", action: { [weak self] in self?.open(.nativeService(.affairs)) }))
         return CampusListSection(title: "办事动态", rows: rows)
     }
 
@@ -202,14 +274,14 @@ struct HomeView: View {
         let revision = repository.newsRevision
         rows += repo.news.prefix(3).map { item in
             let data = repository.newsThumbnails[item.id]
-            return .custom {
-                CampusHomeNewsButton(item: item, data: data, open: { openWeb(item.url) }) {
+            return .custom { [weak self] in
+                CampusHomeNewsButton(item: item, data: data, open: { [weak self] in self?.openWeb(item.url) }) {
                     guard repository.newsRevision == revision else { return }
                     await repository.loadNewsThumbnail(item)
                 }
             }
         }
-        rows.append(.text("更多校园资讯", action: { path.append(.nativeService(.news)) }))
+        rows.append(.text("更多校园资讯", action: { [weak self] in self?.open(.nativeService(.news)) }))
         return CampusListSection(title: "校园资讯", rows: rows)
     }
 
@@ -219,8 +291,8 @@ struct HomeView: View {
 
     private var cardEntrySection: CampusListSection {
         CampusListSection(rows: [
-            .text("校园卡", detail: cardEntrySubtitle, icon: "creditcard.fill", identifier: "home.card", action: {
-                path.append(.card)
+            .text("校园卡", detail: cardEntrySubtitle, icon: "creditcard.fill", identifier: "home.card", action: { [weak self] in
+                self?.open(.card)
             })
         ])
     }
@@ -246,11 +318,11 @@ struct HomeView: View {
 
     private func open(_ app: PortalApp) {
         guard let destination = AppDestination.service(app) else { return }
-        path.append(destination)
+        open(destination)
     }
 
     private func openWeb(_ raw: String) {
-        if let url = PortalLink.resolve(raw) { path.append(.web(url)) }
+        if let url = PortalLink.resolve(raw) { open(.web(url)) }
     }
 }
 
@@ -340,7 +412,7 @@ private final class CampusHomeHeader: UIView {
         super.layoutSubviews()
         let art = CGRect(x: 0, y: 0, width: bounds.width * 0.83, height: bounds.height * 0.85)
         landmark.frame = art.offsetBy(dx: bounds.width * (campus == .hunnan ? 0.15 : 0.31), dy: bounds.height * 0.25)
-        landmark.path = CampusLandmarkArt(campus: campus).path(in: art).cgPath
+        landmark.path = CampusLandmarkArt(campus: campus).cgPath(in: art)
     }
 
     override func accessibilityActivate() -> Bool {

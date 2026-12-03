@@ -18,7 +18,7 @@ private struct WidgetSettingsPage: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: WidgetSettingsController, context: Context) {}
 }
 
-private final class WidgetSettingsController: UITableViewController {
+final class WidgetSettingsController: UITableViewController {
     private let repository: PortalRepository
     private let sharing = UISwitch()
     private var sharingError: String?

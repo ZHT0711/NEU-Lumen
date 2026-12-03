@@ -327,8 +327,16 @@ private final class FixtureSceneDelegate: UIResponder, UIWindowSceneDelegate {
         .lazy.compactMap { find(in: $0) }.first
     guard let result, result.viewControllers?.count == 5, result.selectedIndex == 0,
           result.tabBar.items?.compactMap(\.title) == ["首页", "课表", "服务", "学习", "我的"],
+          let home = result.viewControllers?[0] as? UINavigationController,
+          home.viewControllers.first is CampusHomeController,
+          let schedule = result.viewControllers?[1] as? UINavigationController,
+          schedule.viewControllers.first is CampusScheduleController,
+          let services = result.viewControllers?[2] as? UINavigationController,
+          services.viewControllers.first is ServiceDirectoryController,
           let learning = result.viewControllers?[3] as? UINavigationController,
-          learning.viewControllers.first is CampusLearningController else {
+          learning.viewControllers.first is CampusLearningController,
+          let profile = result.viewControllers?[4] as? UINavigationController,
+          profile.viewControllers.first is CampusProfileController else {
         throw NetworkError(message: "Main scene did not mount all five UIKit tabs")
     }
 }

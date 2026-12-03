@@ -53,12 +53,7 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
         delegate = self
         view.tintColor = AppTheme.tintColor
         setViewControllers(AppTab.allCases.map { tab in
-            let page: UIViewController
-            if tab == .grades {
-                page = CampusLearningController.navigation(environment: environment, sceneState: sceneState, scrollActivity: scrollActivity)
-            } else {
-                page = host(CampusTabPage(tab: tab, navigation: navigation, scrollActivity: scrollActivity))
-            }
+            let page = controller(for: tab)
             page.tabBarItem = UITabBarItem(title: tab.title, image: UIImage(systemName: tab.symbol), selectedImage: nil)
             return page
         }, animated: false)
@@ -181,6 +176,34 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
         }
     }
 
+    private func controller(for tab: AppTab) -> UIViewController {
+        let navigation = self.navigation
+        let tabBarRequest: @MainActor (Bool, UUID) -> Void = { hidden, request in
+            navigation.setBarHidden(hidden, for: tab, request: request)
+        }
+        switch tab {
+        case .home:
+            let home = CampusHomeController(environment: environment, sceneState: sceneState, scrollActivity: scrollActivity,
+                tabBarRequest: tabBarRequest, select: { navigation.selection = $0 })
+            return CampusNavigationController(rootViewController: home)
+        case .schedule:
+            let schedule = CampusScheduleController(environment: environment, sceneState: sceneState, scrollActivity: scrollActivity)
+            return UINavigationController(rootViewController: schedule)
+        case .services:
+            return ServiceDirectoryController.navigation(environment: environment, sceneState: sceneState,
+                scrollActivity: scrollActivity, tabBarRequest: tabBarRequest)
+        case .grades:
+            return CampusLearningController.navigation(environment: environment, sceneState: sceneState,
+                                                       scrollActivity: scrollActivity)
+        case .profile:
+            let profile = CampusProfileController(environment: environment, sceneState: sceneState,
+                                                  scrollActivity: scrollActivity, tabBarRequest: tabBarRequest)
+            let controller = CampusNavigationController(rootViewController: profile)
+            controller.navigationBar.prefersLargeTitles = true
+            return controller
+        }
+    }
+
     private func host<Content: View>(_ content: Content) -> UIViewController {
         UIHostingController(rootView: CampusHostedContent(environment: environment, sceneState: sceneState, content: content))
     }
@@ -216,35 +239,11 @@ private final class CampusTabNavigation {
     }
 }
 
-private struct CampusTabPage: View {
-    let tab: AppTab
-    let navigation: CampusTabNavigation
-    let scrollActivity: TabBarScrollActivity
-
-    var body: some View {
-        page
-            .environment(\.tabBarScrollActivity, scrollActivity)
-            .environment(\.campusTabBarRequest, { hidden, request in
-                navigation.setBarHidden(hidden, for: tab, request: request)
-            })
-    }
-
-    @ViewBuilder private var page: some View {
-        switch tab {
-        case .home: HomeView(selection: Binding(get: { navigation.selection }, set: { navigation.selection = $0 }))
-        case .schedule: ScheduleView(active: navigation.selection == .schedule)
-        case .services: ServicesView()
-        case .grades: GradesView()
-        case .profile: ProfileView()
-        }
-    }
-}
-
 private struct CampusTabBarRequestKey: EnvironmentKey {
     static let defaultValue: (@MainActor (Bool, UUID) -> Void)? = nil
 }
 
-private extension EnvironmentValues {
+extension EnvironmentValues {
     var campusTabBarRequest: (@MainActor (Bool, UUID) -> Void)? {
         get { self[CampusTabBarRequestKey.self] }
         set { self[CampusTabBarRequestKey.self] = newValue }

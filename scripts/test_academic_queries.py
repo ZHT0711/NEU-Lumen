@@ -99,7 +99,7 @@ class AcademicContracts(unittest.TestCase):
         self.assertIn('NativeCampusService.allCases.filter', services)
         self.assertEqual(services.count('open(.nativeService(service))'), 1)
         self.assertNotIn('AcademicCenterView()', grades)
-        self.assertNotIn('AcademicCenterView()', profile.split('var body:',1)[1].split('.navigationDestination',1)[0])
+        self.assertNotIn('AcademicCenterView()', profile)
 
     def test_navigation_and_accessibility_contract(self):
         hub = (ROOT/'NEU-Lumen/Features/Academic/AcademicCenterView.swift').read_text()

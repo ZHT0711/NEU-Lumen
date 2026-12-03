@@ -50,6 +50,8 @@ struct CampusLibraryArt: Shape {
 struct CampusLandmarkArt: Shape {
     let campus: Campus
 
+    func cgPath(in rect: CGRect) -> CGPath { path(in: rect).cgPath }
+
     func path(in rect: CGRect) -> Path {
         var path = Path()
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
