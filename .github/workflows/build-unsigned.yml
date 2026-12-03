@@ -133,12 +133,27 @@ jobs:
             Tests/ServiceCatalog/main.swift \
             -o "${RUNNER_TEMP}/service-catalog-tests"
           "${RUNNER_TEMP}/service-catalog-tests"
-          node Tests/AcademicBridge/check.mjs
-          node Tests/Learning/check.mjs
-          node Tests/Learning/cg-login.mjs
-          node Tests/OffCampusLogin/document.mjs
-          python3 -m unittest discover -s scripts -p 'test_*.py'
-          python3 Tests/Performance/check.py
+          # Three suites have dedicated --require-swift steps below.
+          # LiveActivity/main.swift already includes the standalone geometry checks.
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            node Tests/AcademicBridge/check.mjs
+            node Tests/Learning/check.mjs
+            node Tests/Learning/cg-login.mjs
+            node Tests/OffCampusLogin/document.mjs
+            python3 Tests/Performance/check.py
+            suites=()
+            for path in scripts/test_*.py; do
+              case "$path" in
+                scripts/test_academic_queries.py|scripts/test_browser_downloads.py|scripts/test_campus_reminders.py) continue ;;
+              esac
+              suites+=("${path##*/}")
+            done
+          else
+            suites=(test_campus_coordinates.py test_campus_intelligence.py test_ecode_refresh.py
+                    test_native_campus_tools.py test_native_mail.py test_native_services.py
+                    test_payment_ux.py test_schedule_performance.py)
+          fi
+          (cd scripts && python3 -m unittest "${suites[@]}")
 
       - name: Test holidays, favorites and card form parser
         shell: bash
