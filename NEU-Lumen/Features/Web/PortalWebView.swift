@@ -327,7 +327,7 @@ final class PortalBrowserController: UIViewController, UIAdaptivePresentationCon
 
     private func textButton(_ title: String, primary: Bool = false, action: @escaping () -> Void) -> UIButton {
         let button = UIButton(type: .system)
-        var style = primary ? UIButton.Configuration.filled() : .tinted()
+        var style = AppTheme.actionButton(prominent: primary)
         style.title = title
         button.configuration = style
         button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
@@ -438,7 +438,7 @@ final class PortalBrowserController: UIViewController, UIAdaptivePresentationCon
         syncLabel.text = syncError ?? hint
         syncLabel.textColor = syncError == nil ? .secondaryLabel : .systemOrange
         let syncing = browser.isSyncing || syncTask != nil
-        var style = UIButton.Configuration.filled()
+        var style = AppTheme.actionButton()
         style.title = syncing ? "正在同步…" : action
         style.showsActivityIndicator = syncing
         syncButton.configuration = style

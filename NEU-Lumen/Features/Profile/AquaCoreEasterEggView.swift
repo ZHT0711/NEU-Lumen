@@ -30,7 +30,7 @@ final class AquaCoreEasterEggController: UIViewController {
         heading.accessibilityTraits.insert(.header)
         let detail = label("让热爱汇成浪潮，一起做有趣、有用的校园项目。", style: .subheadline)
         detail.textColor = .white.withAlphaComponent(0.82)
-        var style = UIButton.Configuration.filled()
+        var style = AppTheme.actionButton()
         style.title = "探索 AquaCore"
         style.image = UIImage(systemName: "arrow.up.right")
         style.imagePadding = 8

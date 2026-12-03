@@ -376,7 +376,7 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
         let current = (search.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         for (title, button) in chipButtons {
             let active = (title == "校区" && current.isEmpty) || current == title
-            var style = active ? UIButton.Configuration.filled() : UIButton.Configuration.filled()
+            var style = AppTheme.actionButton(prominent: active)
             style.title = title
             style.cornerStyle = .capsule
             style.contentInsets = .init(top: 7, leading: 14, bottom: 7, trailing: 14)

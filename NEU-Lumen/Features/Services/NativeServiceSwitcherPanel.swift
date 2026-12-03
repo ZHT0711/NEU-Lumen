@@ -53,7 +53,7 @@ private final class ServiceSwitcherController: UIViewController {
         heading.numberOfLines = 0
         heading.accessibilityTraits.insert(.header)
 
-        var closeStyle = UIButton.Configuration.filled()
+        var closeStyle = AppTheme.actionButton()
         closeStyle.image = UIImage(systemName: "xmark",
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold))
         closeStyle.baseBackgroundColor = .tertiarySystemFill

@@ -74,7 +74,7 @@ extension Array where Element == CourseOccurrence {
                     : $0.slot.startMinutes < $1.slot.startMinutes
             }) {
                 if let previous = merged.last,
-                   current.slot.startMinutes <= previous.slot.endMinutes + 35 {
+                   current.slot.startMinutes <= Swift.min(previous.slot.endMinutes, Int.max - 35) + 35 {
                     var slot = previous.slot
                     slot.endMinutes = Swift.max(slot.endMinutes, current.slot.endMinutes)
                     slot.weekStart = Swift.min(slot.weekStart, current.slot.weekStart)
@@ -140,6 +140,15 @@ struct ScheduleWeekSnapshot {
         }
         var result = Set<Date>()
         var day = calendar.startOfDay(for: first)
+        if replacements.isEmpty {
+            guard day < end else { return [] }
+            var week = sunday(day)
+            while week < end {
+                result.insert(week)
+                week = calendar.date(byAdding: .day, value: 7, to: week)!
+            }
+            return result
+        }
         while day < end {
             result.insert(sunday(day))
             if !replacements.isEmpty, let source = replacements[PortalDate.isoDay(day)], let date = PortalDate.day(source) {

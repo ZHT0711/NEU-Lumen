@@ -40,6 +40,32 @@ for replacements in mappings {
         }
     }
 }
+// Compare the production week selection to a day-by-day oracle across every
+// starting weekday, including empty ranges and non-midnight endpoints.
+for offset in 0..<7 {
+    let start = calendar.date(byAdding: .day, value: offset, to: sunday)!
+    for length in 0...21 {
+        for hour in [0, 12] {
+            let endDay = calendar.date(byAdding: .day, value: length, to: start)!
+            let finish = calendar.date(byAdding: .hour, value: hour, to: endDay)!
+            var expected = Set<Date>()
+            var cursor = start
+            while cursor < finish {
+                let weekday = calendar.component(.weekday, from: cursor)
+                expected.insert(calendar.date(byAdding: .day, value: 1 - weekday, to: cursor)!)
+                cursor = calendar.date(byAdding: .day, value: 1, to: cursor)!
+            }
+            precondition(ScheduleWeekSnapshot.portalWeeks(from: start, to: finish, replacements: [:]) == expected)
+        }
+    }
+}
+for endMinute in [Int.max - 35, Int.max - 1, Int.max] {
+    var slot = item(first, 1).slot
+    slot.endMinutes = endMinute
+    let occurrence = CourseOccurrence(date: first, slot: slot)
+    precondition([occurrence, occurrence].mergeConsecutive() == [occurrence])
+}
+
 let custom = PlannerEvent(id: "fixture", name: "日程", dateIso: "2026-09-28", startMinutes: 510, endMinutes: 555, room: "A101", note: "")
 precondition(custom.toSlot() == custom.toSlot(on: first))
 

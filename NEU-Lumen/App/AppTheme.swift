@@ -3,6 +3,13 @@ import UIKit
 
 /// 设计常量：东大蓝主题、多字重排版系统、课程色板、通用格式化。
 enum AppTheme {
+    static func actionButton(prominent: Bool = true) -> UIButton.Configuration {
+        if #available(iOS 26.0, *) {
+            return prominent ? .prominentGlass() : .glass()
+        }
+        return prominent ? .filled() : .tinted()
+    }
+
     /// 门户 site/info 返回的主题色 #3553A2。
     static let tintColor = UIColor(red: 0x35 / 255.0, green: 0x53 / 255.0, blue: 0xA2 / 255.0, alpha: 1)
     /// 深色渐变底色 #1F2C60。
