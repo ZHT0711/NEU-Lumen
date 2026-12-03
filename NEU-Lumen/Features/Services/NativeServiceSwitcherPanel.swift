@@ -4,41 +4,95 @@ import UIKit
 struct NativeServiceSwitcherPanel: View {
     let selected: NativeCampusService
     let choose: (NativeCampusService) -> Void
-    @Environment(\.dismiss) private var dismiss
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("切换服务").font(.title2.bold())
-                Spacer()
-                Button("关闭", systemImage: "xmark") { dismiss() }
-                    .labelStyle(.iconOnly).font(.title3).foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44).accessibilityIdentifier("services.panel.close")
-            }
-            Text("当前：\(selected.title) · \((NativeCampusService.allCases.firstIndex(of: selected) ?? 0) + 1) / \(NativeCampusService.allCases.count)")
-                .font(.subheadline).foregroundStyle(.secondary)
-            NativeServiceSwitcherGrid(selected: selected, choose: choose)
-        }
-        .padding(.horizontal, 20).padding(.top, 20)
-        .background(Color(.systemGroupedBackground))
-        .accessibilityIdentifier("services.switcher-panel")
-        .presentationDetents([.fraction(0.72), .large])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(28)
-        .presentationBackground(Color(.systemGroupedBackground))
+        ServiceSwitcherPage(selected: selected, choose: choose)
+            .presentationDetents([.fraction(0.72), .large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(28)
+            .presentationBackground(Color(.systemGroupedBackground))
     }
 }
 
-private struct NativeServiceSwitcherGrid: UIViewControllerRepresentable {
+private struct ServiceSwitcherPage: UIViewControllerRepresentable {
     let selected: NativeCampusService
     let choose: (NativeCampusService) -> Void
+    @Environment(\.dismiss) private var dismiss
 
-    func makeUIViewController(context: Context) -> NativeServiceSwitcherGridController {
-        NativeServiceSwitcherGridController(selected: selected, choose: choose)
+    func makeUIViewController(context: Context) -> ServiceSwitcherController {
+        ServiceSwitcherController(selected: selected, choose: choose)
     }
 
-    func updateUIViewController(_ controller: NativeServiceSwitcherGridController, context: Context) {
-        controller.choose = choose
-        controller.updateSelection(selected)
+    func updateUIViewController(_ controller: ServiceSwitcherController, context: Context) {
+        controller.update(selected: selected, choose: choose, close: { dismiss() })
+    }
+}
+
+private final class ServiceSwitcherController: UIViewController {
+    private let grid: NativeServiceSwitcherGridController
+    private let status = UILabel()
+    private var close: (() -> Void)?
+
+    init(selected: NativeCampusService, choose: @escaping (NativeCampusService) -> Void) {
+        grid = NativeServiceSwitcherGridController(selected: selected, choose: choose)
+        super.init(nibName: nil, bundle: nil)
+        update(selected: selected, choose: choose, close: {})
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemGroupedBackground
+        view.accessibilityIdentifier = "services.switcher-panel"
+
+        let heading = UILabel()
+        heading.text = "切换服务"
+        heading.font = .preferredFont(forTextStyle: .title2).withTraits(.traitBold)
+        heading.adjustsFontForContentSizeCategory = true
+        heading.numberOfLines = 0
+        heading.accessibilityTraits.insert(.header)
+
+        let button = UIButton(type: .system)
+        button.setImage(UIImage(systemName: "xmark"), for: .normal)
+        button.tintColor = .secondaryLabel
+        button.accessibilityLabel = "关闭"
+        button.accessibilityIdentifier = "services.panel.close"
+        button.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        button.addAction(UIAction { [weak self] _ in self?.close?() }, for: .primaryActionTriggered)
+
+        let header = UIStackView(arrangedSubviews: [heading, button])
+        header.alignment = .center
+        status.font = .preferredFont(forTextStyle: .subheadline)
+        status.adjustsFontForContentSizeCategory = true
+        status.textColor = .secondaryLabel
+        status.numberOfLines = 0
+
+        addChild(grid)
+        let content = UIStackView(arrangedSubviews: [header, status, grid.view])
+        content.axis = .vertical
+        content.spacing = 16
+        content.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(content)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 20),
+            content.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -20),
+            content.topAnchor.constraint(equalTo: safe.topAnchor, constant: 20),
+            content.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
+        ])
+        grid.didMove(toParent: self)
+    }
+
+    func update(selected: NativeCampusService, choose: @escaping (NativeCampusService) -> Void,
+                close: @escaping () -> Void) {
+        self.close = close
+        grid.choose = choose
+        grid.updateSelection(selected)
+        let services = NativeCampusService.allCases
+        let index = (services.firstIndex(of: selected) ?? 0) + 1
+        status.text = "当前：\(selected.title) · \(index) / \(services.count)"
     }
 }
 
@@ -86,16 +140,7 @@ private final class NativeServiceSwitcherGridController: UICollectionViewControl
                 as? NativeServiceSwitcherCell else { preconditionFailure("Unexpected service cell type") }
         let service = services[indexPath.item]
         let active = service == selectedService
-        cell.contentConfiguration = UIHostingConfiguration {
-            NativeServiceSwitcherCard(service: service, active: active)
-                .accessibilityHidden(true)
-                .allowsHitTesting(false)
-        }.margins(.all, 0)
-        cell.isAccessibilityElement = true
-        cell.accessibilityTraits = active ? [.button, .selected] : .button
-        cell.accessibilityLabel = service.title
-        cell.accessibilityValue = active ? "当前服务" : service.subtitle
-        cell.accessibilityIdentifier = "services.panel." + service.rawValue
+        cell.configure(service: service, active: active)
         cell.onActivate = { [weak self] in self?.chooseService(service) }
         return cell
     }
@@ -133,7 +178,85 @@ private final class NativeServiceSwitcherGridController: UICollectionViewControl
 
 private final class NativeServiceSwitcherCell: UICollectionViewCell {
     static let reuseID = "NativeServiceSwitcherCell"
+    private let illustration = CAShapeLayer()
+    private let icon = UIImageView()
+    private let checkmark = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
+    private let name = UILabel()
+    private var service: NativeCampusService?
+    private var active = false
     var onActivate: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isAccessibilityElement = true
+        contentView.layer.cornerRadius = 18
+        contentView.clipsToBounds = true
+        illustration.fillColor = nil
+        illustration.lineWidth = 1.2
+        illustration.lineCap = .round
+        illustration.lineJoin = .round
+        contentView.layer.addSublayer(illustration)
+
+        for image in [icon, checkmark] {
+            image.contentMode = .scaleAspectFit
+            image.tintColor = AppTheme.tintColor
+            image.widthAnchor.constraint(equalToConstant: 24).isActive = true
+            image.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        }
+        let symbols = UIStackView(arrangedSubviews: [icon, UIView(), checkmark])
+        name.font = .preferredFont(forTextStyle: .callout).withTraits(.traitBold)
+        name.adjustsFontForContentSizeCategory = true
+        name.numberOfLines = 0
+
+        let stack = UIStackView(arrangedSubviews: [symbols, name])
+        stack.axis = .vertical
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
+            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -12)
+        ])
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) {
+            (cell: NativeServiceSwitcherCell, _) in cell.setNeedsLayout()
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        onActivate = nil
+    }
+
+    func configure(service: NativeCampusService, active: Bool) {
+        self.service = service
+        self.active = active
+        icon.image = UIImage(systemName: service.symbol, withConfiguration: UIImage.SymbolConfiguration(textStyle: .title3))
+        checkmark.alpha = active ? 1 : 0
+        name.text = service.title
+        accessibilityTraits = active ? [.button, .selected] : .button
+        accessibilityLabel = service.title
+        accessibilityValue = active ? "当前服务" : service.subtitle
+        accessibilityIdentifier = "services.panel." + service.rawValue
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let ink = dark ? UIColor(red: 0.59, green: 0.69, blue: 0.95, alpha: 1) : AppTheme.tintColor
+        let opacity: CGFloat = traitCollection.accessibilityContrast == .high ? 0.07 : (dark ? 0.24 : 0.15)
+        illustration.strokeColor = ink.withAlphaComponent(opacity).cgColor
+        illustration.frame = contentView.bounds
+        let rect = CGRect(x: contentView.bounds.width - 96, y: contentView.bounds.height - 82, width: 92, height: 78)
+        illustration.path = service.map { service in NativeServiceCardArt(service: service).path(in: rect) }
+        contentView.backgroundColor = active ? ink.withAlphaComponent(0.09) : .secondarySystemGroupedBackground
+        contentView.layer.borderWidth = active ? 2 : 0
+        contentView.layer.borderColor = ink.cgColor
+    }
 
     override func accessibilityActivate() -> Bool {
         guard let onActivate else { return false }
@@ -155,35 +278,9 @@ private final class NativeServiceSwitcherCell: UICollectionViewCell {
     }
 }
 
-private struct NativeServiceSwitcherCard: View {
-    let service: NativeCampusService
-    let active: Bool
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    var body: some View {
-        let ink = colorScheme == .dark ? Color(red: 0.59, green: 0.69, blue: 0.95) : AppTheme.accent
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Image(systemName: service.symbol).font(.title3)
-                Spacer(minLength: 0)
-                if active { Image(systemName: "checkmark.circle.fill") }
-            }.foregroundStyle(AppTheme.accent)
-            Text(service.title).font(.callout.weight(.semibold))
-                .foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(alignment: .bottomTrailing) {
-            NativeServiceCardArt(service: service)
-                .stroke(ink.opacity(contrast == .increased ? 0.07 : colorScheme == .dark ? 0.24 : 0.15),
-                        style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-                .frame(width: 92, height: 78).padding(4)
-        }
-        .background(active ? AppTheme.accent.opacity(0.09) : Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 18))
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(active ? AppTheme.accent : .clear, lineWidth: 2) }
+private extension UIFont {
+    func withTraits(_ traits: UIFontDescriptor.SymbolicTraits) -> UIFont {
+        guard let descriptor = fontDescriptor.withSymbolicTraits(traits) else { return self }
+        return UIFont(descriptor: descriptor, size: 0)
     }
 }

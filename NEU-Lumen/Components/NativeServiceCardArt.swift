@@ -1,12 +1,12 @@
-import SwiftUI
+import CoreGraphics
 
 /// Original line drawings: campus landmarks, dining and everyday university life.
 /// Normalized paths stay sharp at every text size and require no network assets.
-struct NativeServiceCardArt: Shape {
+struct NativeServiceCardArt {
     let service: NativeCampusService
 
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
+    func path(in rect: CGRect) -> CGPath {
+        let p = CGMutablePath()
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
             CGPoint(x: rect.minX + x * rect.width / 100, y: rect.minY + y * rect.height / 100)
         }

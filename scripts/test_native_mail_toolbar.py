@@ -85,10 +85,11 @@ class NativeMailToolbarTests(unittest.TestCase):
         self.assertIn("CGAffineTransform(translationX: 0, y: -lift)", self.scrubber)
 
     def test_picker_grid_uses_uikit_reuse_and_preserves_art_and_accessibility(self):
-        for token in ["UICollectionViewController", "dequeueReusableCell", "UIHostingConfiguration",
+        for token in ["UICollectionViewController", "dequeueReusableCell", "CAShapeLayer",
                       "NativeServiceCardArt(service: service)", "didSelectItemAt indexPath", "accessibilityActivate()",
                       "isAccessibilityCategory", "UIAccessibility.isReduceMotionEnabled"]:
             self.assertIn(token, self.panel)
+        self.assertNotIn("UIHostingConfiguration", self.panel)
         self.assertNotIn("LazyVGrid", self.panel)
 
     def test_telephone_keeps_one_browser_and_renders_without_nested_browser_tools(self):

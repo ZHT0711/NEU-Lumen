@@ -529,7 +529,7 @@ private final class DirectoryCardCell: UICollectionViewCell {
         art.strokeColor = tint.withAlphaComponent(traitCollection.accessibilityContrast == .high ? 0.07 : 0.16).cgColor
         art.frame = contentView.bounds
         let rect = CGRect(x: max(0, contentView.bounds.width - 116), y: max(0, contentView.bounds.height - 82), width: 112, height: 82)
-        art.path = artwork.map { NativeServiceCardArt(service: $0).path(in: rect).cgPath }
+        art.path = artwork.map { NativeServiceCardArt(service: $0).path(in: rect) }
     }
 
     override var isHighlighted: Bool {

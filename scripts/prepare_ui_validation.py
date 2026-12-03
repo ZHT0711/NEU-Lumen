@@ -1412,14 +1412,22 @@ panel_view.write_text(panel_source.replace(panel_hook, r'''
             let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             let cells = collectionView.visibleCells
             let passed = collectionView.numberOfItems(inSection: 0) == 12 && !cells.isEmpty
-                && cells.allSatisfy { $0.contentConfiguration != nil && $0.accessibilityLabel != nil }
+                && cells.allSatisfy { ($0 as? NativeServiceSwitcherCell)?.fixtureHasRenderedContent == true }
                 && NativeServiceScrubberControl.fixtureChecks()
             try? (passed ? "PASS: UIKit service indicator opened 12-item collection; index, VoiceOver and visible cells checked"
                          : "FAIL: UIKit service switcher layout or indicator behavior mismatch")
                 .write(to: folder.appendingPathComponent("services-panel-state.txt"), atomically: true, encoding: .utf8)
         }
     }
-''' + panel_hook), encoding='utf-8')
+''' + panel_hook) + r'''
+private extension NativeServiceSwitcherCell {
+    var fixtureHasRenderedContent: Bool {
+        layoutIfNeeded()
+        return name.text == accessibilityLabel && name.text?.isEmpty == false
+            && icon.image != nil && illustration.path?.isEmpty == false
+    }
+}
+''', encoding='utf-8')
 service_fixture('NEU-Lumen/Core/Models/NativeCampusService.swift',
                 'func owns(host: String) -> Bool {', r'''
         if host == "127.0.0.1", self == .telephone { return true }
