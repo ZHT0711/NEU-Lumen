@@ -30,7 +30,7 @@ final class CampusLearningController: UIViewController {
     private let environment: AppEnvironment
     private let sceneState: CampusSceneState
     private let scrollActivity: TabBarScrollActivity?
-    private let list = CampusListController()
+    private let list = CampusListController(serviceCards: true)
     private let sectionPicker = CampusSegmentedControl(titles: ["作业", "成绩"], label: "学习内容")
     private let platformPicker = CampusSegmentedControl(titles: LearningPlatform.allCases.map(\.title), label: "作业平台")
     private var section = Section.assignments

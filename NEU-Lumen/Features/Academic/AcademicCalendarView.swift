@@ -31,7 +31,7 @@ private struct AcademicCalendarPage: UIViewControllerRepresentable {
 
 final class AcademicCalendarController: UIViewController {
     private let environment: AppEnvironment
-    private let list = CampusListController()
+    private let list = CampusListController(serviceCards: true)
     private let picker = UIDatePicker()
     private var day: String { AcademicQueryPolicy.schoolDay(picker.date) }
     private var account: UUID?

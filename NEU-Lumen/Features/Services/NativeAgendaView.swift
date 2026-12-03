@@ -126,13 +126,20 @@ final class NativeAgendaController: UIViewController, UIAdaptivePresentationCont
         header.axis = .vertical
         header.spacing = 4
         header.isLayoutMarginsRelativeArrangement = true
-        header.directionalLayoutMargins = .init(top: 8, leading: 12, bottom: 4, trailing: 12)
-        AppTheme.styleSectionCard(header)
-        let controls = UIStackView(arrangedSubviews: [header])
-        controls.axis = .vertical
-        controls.isLayoutMarginsRelativeArrangement = true
-        controls.directionalLayoutMargins = .init(top: 4, leading: 16, bottom: 4, trailing: 16)
-
+        let controls: UIView
+        if onClose == nil {
+            table.usesServiceCards = true
+            header.directionalLayoutMargins = .init(top: 8, leading: 12, bottom: 4, trailing: 12)
+            AppTheme.styleSectionCard(header)
+            let inset = UIStackView(arrangedSubviews: [header])
+            inset.axis = .vertical
+            inset.isLayoutMarginsRelativeArrangement = true
+            inset.directionalLayoutMargins = .init(top: 4, leading: 16, bottom: 4, trailing: 16)
+            controls = inset
+        } else {
+            header.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 4, trailing: 16)
+            controls = header
+        }
         addChild(table)
         let content = UIStackView(arrangedSubviews: [controls, table.view])
         content.axis = .vertical

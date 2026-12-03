@@ -74,6 +74,10 @@ private final class AcademicHubController: UITableViewController {
 
     required init?(coder: NSCoder) { nil }
 
+    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        AppTheme.styleSectionRow(cell, in: tableView, at: indexPath)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "AcademicHub")

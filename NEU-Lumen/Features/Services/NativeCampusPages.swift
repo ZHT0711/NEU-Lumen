@@ -51,6 +51,7 @@ final class NativePaymentController: CampusListController, UITextFieldDelegate, 
         self.sceneState = sceneState
         self.active = active
         super.init()
+        usesServiceCards = true
     }
 
     required init?(coder: NSCoder) { nil }
@@ -328,6 +329,7 @@ final class NativePaymentController: CampusListController, UITextFieldDelegate, 
 
     private func openBill(_ bill: CardBill) {
         let page = CampusListController()
+        page.usesServiceCards = true
         page.navigationItem.title = "流水详情"
         page.navigationItem.largeTitleDisplayMode = .never
         page.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done,

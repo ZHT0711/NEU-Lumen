@@ -105,6 +105,7 @@ final class NativeVPNController: CampusListController, UISearchBarDelegate, UIAd
         self.sceneState = sceneState
         self.active = active
         super.init()
+        usesServiceCards = true
     }
 
     required init?(coder: NSCoder) { nil }

@@ -32,7 +32,7 @@ private struct AcademicDirectoryPage: UIViewControllerRepresentable {
 
 final class AcademicDirectoryController: UIViewController, UISearchBarDelegate {
     private let environment: AppEnvironment
-    private let list = CampusListController()
+    private let list = CampusListController(serviceCards: true)
     private let search = UISearchBar()
     private let filter = UIButton(type: .system)
     private var category: String?
@@ -199,7 +199,7 @@ struct AcademicExamsView: UIViewControllerRepresentable {
 final class AcademicExamsController: UIViewController, UISearchBarDelegate {
     private let environment: AppEnvironment
     private let sceneState: CampusSceneState
-    private let list = CampusListController()
+    private let list = CampusListController(serviceCards: true)
     private let termMenu = UIButton(type: .system)
     private let search = UISearchBar()
     private var selectedTerm: String?

@@ -125,6 +125,7 @@ final class NativeNewsController: CampusListController, UISearchBarDelegate {
         self.sceneState = sceneState
         self.active = active
         super.init()
+        usesServiceCards = true
     }
 
     required init?(coder: NSCoder) { nil }

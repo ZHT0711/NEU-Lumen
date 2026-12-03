@@ -17,6 +17,8 @@ struct NativeServiceHost: View {
             TabView(selection: $selected) {
                 ForEach(NativeCampusService.allCases) { service in
                     page(for: service)
+                        .listStyle(.insetGrouped)
+                        .listSectionSpacing(14)
                         .frame(width: viewport.size.width, height: viewport.size.height)
                         .background(Color(.systemGroupedBackground))
                         .clipped()

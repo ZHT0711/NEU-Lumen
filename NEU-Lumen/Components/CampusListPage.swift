@@ -162,7 +162,19 @@ class CampusListController: UITableViewController {
     private weak var scrollActivity: TabBarScrollActivity?
     private var previousOffset: CGFloat = 0
 
+    var usesServiceCards = false
+
+    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        guard usesServiceCards else { return }
+        AppTheme.styleSectionRow(cell, in: tableView, at: indexPath)
+    }
+
     init() { super.init(style: .insetGrouped) }
+    convenience init(serviceCards: Bool) {
+        self.init()
+        usesServiceCards = serviceCards
+    }
+
     required init?(coder: NSCoder) { nil }
 
     override func viewDidLoad() {

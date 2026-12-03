@@ -3,10 +3,24 @@ import UIKit
 
 /// 设计常量：东大蓝主题、多字重排版系统、课程色板、通用格式化。
 enum AppTheme {
-    static func styleSectionCard(_ card: UIView) {
+    static let sectionCardRadius: CGFloat = 18
+
+    @MainActor static func styleSectionCard(_ card: UIView) {
         card.backgroundColor = .secondarySystemGroupedBackground
-        card.layer.cornerRadius = 18
+        card.layer.cornerRadius = sectionCardRadius
         card.layer.cornerCurve = .continuous
+    }
+
+    @MainActor static func styleSectionRow(_ cell: UITableViewCell, in table: UITableView, at index: IndexPath) {
+        var corners: CACornerMask = []
+        if index.row == 0 { corners.formUnion([.layerMinXMinYCorner, .layerMaxXMinYCorner]) }
+        if index.row + 1 == table.numberOfRows(inSection: index.section) {
+            corners.formUnion([.layerMinXMaxYCorner, .layerMaxXMaxYCorner])
+        }
+        cell.layer.cornerCurve = .continuous
+        cell.layer.maskedCorners = corners
+        cell.layer.cornerRadius = sectionCardRadius
+        cell.clipsToBounds = true
     }
 
     static func actionButton(prominent: Bool = true) -> UIButton.Configuration {

@@ -382,8 +382,14 @@ private struct NativeMailReadingView: View {
                         Button("重试读取", systemImage: "arrow.clockwise") { attempt += 1 }.disabled(store.busy)
                         Button("在学校邮箱查看") { web = .message(message.id) }
                     } else { ProgressView("读取邮件正文…") }
-                }.padding(20)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(.secondarySystemGroupedBackground),
+                            in: RoundedRectangle(cornerRadius: AppTheme.sectionCardRadius, style: .continuous))
+                .padding(16)
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("邮件").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("完成") { dismiss() } }

@@ -62,6 +62,7 @@ final class AcademicExamAlarmController: CampusListController {
         self.target = target
         self.epoch = epoch
         super.init()
+        usesServiceCards = true
     }
 
     required init?(coder: NSCoder) { nil }
