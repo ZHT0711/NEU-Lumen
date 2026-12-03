@@ -11,6 +11,15 @@ enum AppTheme {
         card.layer.cornerCurve = .continuous
     }
 
+    @MainActor static func serviceHeader(_ content: UIView) -> UIView {
+        styleSectionCard(content)
+        let inset = UIStackView(arrangedSubviews: [content])
+        inset.axis = .vertical
+        inset.isLayoutMarginsRelativeArrangement = true
+        inset.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
+        return inset
+    }
+
     @MainActor static func styleSectionRow(_ cell: UITableViewCell, in table: UITableView, at index: IndexPath) {
         var corners: CACornerMask = []
         if index.row == 0 { corners.formUnion([.layerMinXMinYCorner, .layerMaxXMinYCorner]) }

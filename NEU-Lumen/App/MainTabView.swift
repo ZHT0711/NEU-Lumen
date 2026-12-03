@@ -42,6 +42,7 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
     private let scrollActivity = TabBarScrollActivity()
     private var selectionFeedback: UISelectionFeedbackGenerator?
     private weak var activityController: UIViewController?
+    private var lastTabTap: (index: Int, time: TimeInterval)?
     private var observing = false
 
     init(environment: AppEnvironment, sceneState: CampusSceneState) {
@@ -78,10 +79,41 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
 
     func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
         let index = tabBarController.selectedIndex
-        guard AppTab.allCases.indices.contains(index), navigation.selection != AppTab.allCases[index] else { return }
+        guard AppTab.allCases.indices.contains(index) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let lastTabTap, lastTabTap.index == index, now - lastTabTap.time <= 0.45 {
+            self.lastTabTap = nil
+            let visible = (viewController as? UINavigationController)?.visibleViewController ?? viewController
+            if let root = visible.viewIfLoaded {
+                scrollToTop(in: root)
+            }
+            scrollActivity.restore()
+        } else {
+            lastTabTap = (index, now)
+        }
+        guard navigation.selection != AppTab.allCases[index] else { return }
         selectionFeedback?.selectionChanged()
         scrollActivity.restore()
         navigation.selection = AppTab.allCases[index]
+    }
+
+    private func scrollToTop(in root: UIView) {
+        func find(in view: UIView) -> UIScrollView? {
+            let frame = view.convert(view.bounds, to: root)
+            guard !view.isHidden, view.alpha > 0.01, root.bounds.intersects(frame) else { return nil }
+            if let scroll = view as? UIScrollView, scroll.isScrollEnabled,
+               scroll.contentOffset.y > -scroll.adjustedContentInset.top + 0.5 {
+                return scroll
+            }
+            for child in view.subviews.reversed() {
+                if let scroll = find(in: child) { return scroll }
+            }
+            return nil
+        }
+        if let scroll = find(in: root) {
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: -scroll.adjustedContentInset.top),
+                                    animated: !UIAccessibility.isReduceMotionEnabled)
+        }
     }
 
     private func observeNavigation() {

@@ -230,14 +230,19 @@ private struct CampusSystemCoordinators: View {
 private final class CampusLaunchController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
-        let icon = UIImageView(image: UIImage(systemName: AppTheme.daylightSymbol(),
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 56)))
-        icon.tintColor = view.tintColor
+        view.backgroundColor = .systemGroupedBackground
+        let icon = UIImageView(image: UIImage(named: "NEUEmblem")?.withRenderingMode(.alwaysTemplate))
+        icon.tintColor = AppTheme.interactiveTint
+        icon.contentMode = .scaleAspectFit
+        icon.widthAnchor.constraint(equalToConstant: 72).isActive = true
+        icon.heightAnchor.constraint(equalTo: icon.widthAnchor).isActive = true
         let title = UILabel()
         title.text = "NEU-Lumen"
-        title.font = .preferredFont(forTextStyle: .title2)
+        title.font = AppTheme.font(.title2, weight: .semibold, design: .rounded)
         title.adjustsFontForContentSizeCategory = true
         let spinner = UIActivityIndicatorView(style: .medium)
+        spinner.color = AppTheme.interactiveTint
+        spinner.accessibilityLabel = "正在打开应用"
         spinner.startAnimating()
         let stack = UIStackView(arrangedSubviews: [icon, title, spinner])
         stack.axis = .vertical

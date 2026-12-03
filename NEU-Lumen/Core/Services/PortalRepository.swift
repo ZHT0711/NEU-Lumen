@@ -943,9 +943,13 @@ final class PortalRepository {
         let calendar = Calendar.current
         let first = calendar.date(byAdding: .day, value: 1, to: sunday)!
         let end = calendar.date(byAdding: .day, value: 8, to: sunday)!
-        return academicExamCache.values.flatMap { $0 }.filter {
-            guard $0.start == nil || $0.end == nil, let date = PortalDate.day(String($0.dateText.prefix(10))) else { return false }
-            return (first..<end).contains(date)
+        let currentTerm = timetableExamTerm?.code
+        return academicExamCache.flatMap { term, exams in
+            exams.filter { exam in
+                guard exam.start == nil || exam.end == nil else { return false }
+                guard let date = PortalDate.day(String(exam.dateText.prefix(10))) else { return term == currentTerm }
+                return (first..<end).contains(date)
+            }
         }.sorted { ($0.dateText, $0.id) < ($1.dateText, $1.id) }
     }
 
@@ -2164,7 +2168,7 @@ extension PortalRepository {
 
     private func loadScheduleExams(force: Bool) async {
         let epoch = session.requestEpoch
-        await loadAcademicQuery(.terms)
+        await loadAcademicQuery(.terms, force: force)
         guard !Task.isCancelled, session.requestEpoch == epoch, let term = timetableExamTerm else { return }
         await loadAcademicExams(term: term.code, force: force)
     }

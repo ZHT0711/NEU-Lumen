@@ -71,7 +71,7 @@ final class AcademicCalendarController: UIViewController {
         }, for: .valueChanged)
 
         addChild(list)
-        let content = UIStackView(arrangedSubviews: [dateRow(), list.view])
+        let content = UIStackView(arrangedSubviews: [AppTheme.serviceHeader(dateRow()), list.view])
         content.axis = .vertical
         content.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(content)

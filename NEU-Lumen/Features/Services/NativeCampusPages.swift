@@ -98,7 +98,7 @@ final class NativePaymentController: CampusListController, UITextFieldDelegate, 
         header.spacing = 8
         header.isLayoutMarginsRelativeArrangement = true
         header.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
-        setHeader(header)
+        setHeader(AppTheme.serviceHeader(header))
         observe()
     }
 

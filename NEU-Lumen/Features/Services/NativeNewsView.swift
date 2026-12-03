@@ -157,7 +157,7 @@ final class NativeNewsController: CampusListController, UISearchBarDelegate {
         header.spacing = 4
         header.isLayoutMarginsRelativeArrangement = true
         header.directionalLayoutMargins = .init(top: 8, leading: 12, bottom: 4, trailing: 12)
-        setHeader(header)
+        setHeader(AppTheme.serviceHeader(header))
         observe()
     }
 

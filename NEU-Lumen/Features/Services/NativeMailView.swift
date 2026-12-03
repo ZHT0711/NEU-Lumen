@@ -149,6 +149,7 @@ struct NativeMailView: View {
                 }
             }
         }
+        .environment(\.defaultMinListRowHeight, 52)
         .privacySensitive()
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {

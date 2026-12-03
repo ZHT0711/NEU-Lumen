@@ -83,12 +83,17 @@ struct LoadingView: View {
     var text: String = "加载中…"
 
     var body: some View {
-        VStack(spacing: 12) {
-            ProgressView()
+        HStack(spacing: 12) {
+            ProgressView().tint(Color(uiColor: AppTheme.interactiveTint))
             Text(text)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .accessibilityElement(children: .combine)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.vertical, 40)
     }

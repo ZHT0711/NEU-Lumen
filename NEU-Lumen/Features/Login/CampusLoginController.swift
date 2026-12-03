@@ -147,10 +147,9 @@ final class CampusLoginController: UIViewController, UITextFieldDelegate {
     }
 
     private func header() -> UIView {
-        let emblem = UIImageView(image: UIImage(named: "NEUEmblem"))
+        let emblem = UIImageView(image: UIImage(named: "NEUEmblem")?.withRenderingMode(.alwaysTemplate))
         emblem.contentMode = .scaleAspectFit
-        emblem.backgroundColor = AppTheme.tintColor
-        emblem.layer.cornerRadius = 23
+        emblem.tintColor = AppTheme.interactiveTint
         emblem.widthAnchor.constraint(equalToConstant: 82).isActive = true
         emblem.heightAnchor.constraint(equalToConstant: 82).isActive = true
         let motto = UIImageView(image: UIImage(named: "NEUMotto"))

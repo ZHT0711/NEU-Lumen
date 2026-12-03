@@ -150,6 +150,7 @@ private final class LibraryTableController: UITableViewController {
         content.image = UIImage(systemName: entry.symbol)
         content.imageProperties.tintColor = AppTheme.tintColor
         content.secondaryTextProperties.numberOfLines = 0
+        content.directionalLayoutMargins = .init(top: 13, leading: 16, bottom: 13, trailing: 16)
         cell.contentConfiguration = content
         cell.accessoryType = .disclosureIndicator
         return cell

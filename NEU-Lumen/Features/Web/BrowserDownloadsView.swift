@@ -133,10 +133,11 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
         let row = UIStackView(arrangedSubviews: [search, filters])
         row.translatesAutoresizingMaskIntoConstraints = false
         let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 56))
+        AppTheme.styleSectionCard(row)
         header.addSubview(row)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 8),
-            row.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -12),
+            row.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
+            row.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
             row.topAnchor.constraint(equalTo: header.topAnchor),
             row.bottomAnchor.constraint(equalTo: header.bottomAnchor)
         ])

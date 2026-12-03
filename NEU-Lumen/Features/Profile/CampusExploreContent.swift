@@ -65,14 +65,14 @@ final class CampusExploreController: CampusListController {
                 rows: history.map { year, title, detail in .text(year + " · " + title, detail: detail) } +
                     [schoolLink("读完整校史", icon: "book", path: "/xygk/bnlc.htm")]),
             CampusListSection(title: "校训与文化", rows: [
-                .custom {
+                .customView({
                     let motto = UIImageView(image: UIImage(named: "NEUMotto"))
                     motto.contentMode = .scaleAspectFit
                     motto.heightAnchor.constraint(equalToConstant: 46).isActive = true
                     motto.accessibilityLabel = "知行合一"
                     motto.isAccessibilityElement = true
                     return motto
-                },
+                }(), plainBackground: true),
                 .text("自强不息、知行合一", detail: "走近校徽、校歌与校训，了解东大人的精神传承。"),
                 schoolLink("校徽 · 校歌 · 校训", icon: "music.note", path: "/xygk/dxwh.htm")
             ])

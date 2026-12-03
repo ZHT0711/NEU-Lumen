@@ -21,6 +21,14 @@ precondition(incompleteExam[0].start != nil && incompleteExam[0].end == nil)
 precondition(incompleteExam[1].start == AcademicServiceParser.examDate(day: "2026-12-01", time: "09:00"))
 precondition(incompleteExam[1].end == AcademicServiceParser.examDate(day: "2026-12-01", time: "11:00"))
 precondition(incompleteExam[2].end == nil)
+for schoolDay in ["2026/12/01", "2026年12月01日", "2026年12月1日", "2026/12/1"] {
+    let rows = try AcademicServiceParser.exams(["code": 0, "datas": [
+        ["courseDesc": "格式兼容", "examDate": schoolDay, "examTimeDescription": "14：00～16：00"]
+    ]], term: "synthetic")
+    precondition(rows.first?.dateText == "2026-12-01")
+    precondition(rows.first?.start == exams[0].start && rows.first?.end == exams[0].end)
+}
+
 precondition(AcademicServiceParser.examDate(day: "2026-12-01", time: "24:00") == nil)
 precondition(AcademicServiceParser.examDate(day: "2026-02-30", time: "14:00") == nil)
 print("Academic directory/exams: full role tree, original ports/fragments, safe protocols, seat fields and strict school clocks passed")

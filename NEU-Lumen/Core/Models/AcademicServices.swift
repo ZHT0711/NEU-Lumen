@@ -71,7 +71,8 @@ enum AcademicServiceParser {
         guard let rows = data as? [[String: Any]], rows.count <= 3000 else { throw AcademicQueryError.invalid("考试安排") }
         return try rows.enumerated().map { index, row in
             guard let title = AcademicQueryParser.scalar(row["courseDesc"]), !title.isEmpty else { throw AcademicQueryError.invalid("考试安排") }
-            let date = AcademicQueryParser.scalar(row["examDate"]) ?? ""
+            let rawDate = AcademicQueryParser.scalar(row["examDate"]) ?? ""
+            let date = normalizedExamDay(rawDate)
             let time = AcademicQueryParser.scalar(row["startTime"]) ?? ""
             let description = AcademicQueryParser.scalar(row["examTimeDescription"]) ?? time
             let range = description.components(separatedBy: CharacterSet(charactersIn: "-–—~～至"))
@@ -89,7 +90,22 @@ enum AcademicServiceParser {
                 type: AcademicQueryParser.scalar(row["examType"]) ?? "", start: start, end: end)
         }
     }
+    private static func normalizedExamDay(_ raw: String) -> String {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let separated = text.replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: "年", with: "-")
+            .replacingOccurrences(of: "月", with: "-")
+            .replacingOccurrences(of: "日", with: "")
+        let prefix = separated.prefix { $0.isNumber || $0 == "-" }
+        let parts = prefix.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4,
+              (1...2).contains(parts[1].count), (1...2).contains(parts[2].count),
+              let month = Int(parts[1]), let day = Int(parts[2]) else { return text }
+        return String(parts[0]) + String(format: "-%02d-%02d", month, day)
+    }
+
     static func examDate(day: String, time: String) -> Date? {
+        let time = time.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "：", with: ":")
         guard let date = AcademicQueryPolicy.schoolDate(String(day.prefix(10))),
               time.range(of: #"^\d{1,2}:\d{2}(:\d{2})?$"#, options: .regularExpression) != nil else { return nil }
         let components = time.split(separator: ":").compactMap { Int($0) }

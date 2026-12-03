@@ -88,9 +88,8 @@ final class CampusProfileController: CampusListController {
         let details = [user?.sid, user?.identityDetails, user?.email].compactMap { $0 }.filter { !$0.isEmpty }
         let name = user?.displayName ?? "未登录"
         let collegeEmblem = user?.department.contains("未来技术") == true
-        var account: [CampusListRow] = [.custom {
-            ProfileIdentityView(name: name, details: details, collegeEmblem: collegeEmblem)
-        }]
+        var account: [CampusListRow] = [.customView(
+            ProfileIdentityView(name: name, details: details, collegeEmblem: collegeEmblem), plainBackground: true)]
         if user?.hasCoreProfile != true { account.append(.text("个人资料尚未同步完整")) }
         if let error = environment.session.profileSyncError { account.append(.text(error, tint: .systemOrange)) }
 
@@ -239,7 +238,7 @@ private final class ProfileSettingsController: CampusListController {
     private var aboutPage: [CampusListSection] {
         [
             CampusListSection(title: "关于", rows: [
-                .custom { ProfileIdentityView.brand() },
+                .customView(ProfileIdentityView.brand(), plainBackground: true),
                 .text("版本", detail: profileVersion),
                 .text("数据来源", detail: "东北大学一号通门户"),
                 .text("GitHub 仓库", detail: "ZHT0711/NEU-Lumen", icon: "link", action: {

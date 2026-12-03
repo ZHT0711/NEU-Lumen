@@ -199,6 +199,7 @@ final class GradeAnalysisController: UITableViewController {
             if isPlan { cell.accessoryType = .disclosureIndicator }
         default: break
         }
+        content.directionalLayoutMargins = .init(top: 13, leading: 16, bottom: 13, trailing: 16)
         cell.contentConfiguration = content
         return cell
     }

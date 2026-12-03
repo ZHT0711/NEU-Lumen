@@ -246,7 +246,11 @@ final class AcademicExamsController: UIViewController, UISearchBarDelegate {
         termMenu.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
 
         addChild(list)
-        let elements = UIStackView(arrangedSubviews: [search, termMenu, list.view])
+        let filters = UIStackView(arrangedSubviews: [search, termMenu])
+        filters.axis = .vertical
+        filters.isLayoutMarginsRelativeArrangement = true
+        filters.directionalLayoutMargins = .init(top: 8, leading: 12, bottom: 8, trailing: 12)
+        let elements = UIStackView(arrangedSubviews: [AppTheme.serviceHeader(filters), list.view])
         elements.axis = .vertical
         elements.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(elements)

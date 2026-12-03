@@ -276,7 +276,7 @@ final class PortalBrowserController: UIViewController, UIAdaptivePresentationCon
         let safari = UIButton(type: .system)
         configureTool(safari, title: "在 Safari 中打开", symbol: "safari") { [weak self] in self?.openInSafari() }
         let leading = capsule([backButton], inset: 4)
-        let trailing = capsule([shareButton, reloadButton, safari], inset: 8)
+        let trailing = capsule([shareButton, reloadButton, safari], inset: 3)
         let controls = UIStackView(arrangedSubviews: [leading, UIView(), trailing])
         controls.spacing = 8
         controls.alignment = .center
@@ -303,15 +303,15 @@ final class PortalBrowserController: UIViewController, UIAdaptivePresentationCon
             effect = UIBlurEffect(style: .systemMaterial)
         }
         let background = UIVisualEffectView(effect: effect)
-        background.layer.cornerRadius = 26
+        background.layer.cornerRadius = 22
         background.clipsToBounds = true
         let row = UIStackView(arrangedSubviews: buttons)
-        row.spacing = 4
+        row.spacing = 0
         row.isLayoutMarginsRelativeArrangement = true
-        row.directionalLayoutMargins = .init(top: 4, leading: inset, bottom: 4, trailing: inset)
+        row.directionalLayoutMargins = .init(top: 0, leading: inset, bottom: 0, trailing: inset)
         pin(row, in: background.contentView)
-        background.heightAnchor.constraint(equalToConstant: 52).isActive = true
-        let width = CGFloat(44 * buttons.count + 4 * (buttons.count - 1)) + 2 * inset
+        background.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        let width = CGFloat(44 * buttons.count) + 2 * inset
         background.widthAnchor.constraint(equalToConstant: width).isActive = true
         return background
     }
@@ -319,7 +319,7 @@ final class PortalBrowserController: UIViewController, UIAdaptivePresentationCon
     private func configureTool(_ button: UIButton, title: String, symbol: String, action: @escaping () -> Void) {
         button.accessibilityLabel = title
         button.tintColor = .label
-        button.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 21)), for: .normal)
+        button.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)), for: .normal)
         button.heightAnchor.constraint(equalToConstant: 44).isActive = true
         button.widthAnchor.constraint(equalToConstant: 44).isActive = true
         button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
@@ -374,7 +374,7 @@ final class PortalBrowserController: UIViewController, UIAdaptivePresentationCon
         backButton.isEnabled = browser.canGoBack
         reloadButton.accessibilityLabel = browser.isLoading ? "停止" : "刷新"
         reloadButton.setImage(UIImage(systemName: browser.isLoading ? "xmark" : "arrow.clockwise",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 21)), for: .normal)
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)), for: .normal)
         errorLabel.text = browser.error
         errorOverlay.isHidden = browser.error == nil
 

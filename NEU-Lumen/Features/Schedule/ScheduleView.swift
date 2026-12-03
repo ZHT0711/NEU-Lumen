@@ -266,6 +266,14 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
             }))
         }
 
+        sections.append(CampusListSection(rows: [.text("教务考试安排", detail: "查看本学期全部考试、待定安排和其他学期", icon: "list.clipboard",
+            action: { [weak self] in
+                guard let self else { return }
+                let controller = AcademicExamsController(environment: self.environment, sceneState: self.sceneState)
+                controller.onClose = { [weak self] in self?.closeSheet() }
+                self.showSheet(UINavigationController(rootViewController: controller), onDismiss: nil)
+            })]))
+
         var agenda: [CampusListRow] = []
         if repo.systemCalendar.agenda.isEmpty {
             agenda.append(.text("本周暂无所选系统日程，可在管理中连接并选择来源。"))
