@@ -391,8 +391,8 @@ private final class TimetableWeekHeaderView: UIView {
         NSLayoutConstraint.activate([
             outer.topAnchor.constraint(equalTo: topAnchor, constant: 2),
             outer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
-            outer.leadingAnchor.constraint(equalTo: leadingAnchor),
-            outer.trailingAnchor.constraint(equalTo: trailingAnchor)
+            outer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            outer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6)
         ])
     }
 
@@ -473,7 +473,7 @@ private final class TimetableGridView: UIView {
             }
             let bands = (0..<5).map { _ in
                 let view = UIView()
-                view.backgroundColor = today ? AppTheme.tintColor.withAlphaComponent(0.06) : .tertiarySystemFill.withAlphaComponent(0.65)
+                view.backgroundColor = today ? AppTheme.tintColor.withAlphaComponent(0.06) : .tertiarySystemFill
                 view.layer.cornerRadius = 8
                 view.layer.cornerCurve = .continuous
                 return view
@@ -544,10 +544,10 @@ private final class TimetableGridView: UIView {
         room.isHidden = occurrence.slot.room.isEmpty
 
         let period = UILabel()
-        period.text = exam ? "考试" : "第 \(placement.firstPeriod)–\(placement.lastPeriod) 节"
+        period.text = exam ? "考试" : "第\(placement.firstPeriod)–\(placement.lastPeriod)节"
         period.font = .systemFont(ofSize: 8.5, weight: .regular)
-        period.textColor = .white.withAlphaComponent(0.80)
-        period.numberOfLines = 1
+        period.textColor = .white.withAlphaComponent(0.84)
+        period.numberOfLines = 2
         period.isHidden = placement.periodCount < 2
 
         let stack = UIStackView(arrangedSubviews: [name, room, period])
