@@ -8,7 +8,10 @@ struct NativeServiceHost: View {
     @State private var preview: NativeCampusService?
     @State private var showSwitcher = false
     @State private var telephoneBrowser: PortalBrowser?
-    init(initial: NativeCampusService) {
+    private let onBack: (() -> Void)?
+
+    init(initial: NativeCampusService, onBack: (() -> Void)? = nil) {
+        self.onBack = onBack
         self.initial = initial
         _selected = State(initialValue: initial)
     }
@@ -41,6 +44,12 @@ struct NativeServiceHost: View {
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbarRole(.editor)
         .toolbar {
+            if let onBack {
+                ToolbarItem(placement: .navigation) {
+                    Button(action: onBack) { Image(systemName: "chevron.backward") }
+                        .accessibilityLabel("返回")
+                }
+            }
             if #available(iOS 26.0, *) {
                 serviceTitle.sharedBackgroundVisibility(.hidden)
             } else {

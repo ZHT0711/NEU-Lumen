@@ -27,14 +27,18 @@ final class CampusNavigationController: UINavigationController, UINavigationCont
         case .academic: pushHosted(AcademicCenterView(), environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
         case .ecode: pushViewController(ECodeController(environment: environment, sceneState: sceneState), animated: true)
         case .nativeService(let service):
-            pushHosted(NativeServiceHost(initial: service), environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
+            let host = NativeServiceHost(initial: service) { [weak self] in
+                self?.popViewController(animated: true)
+            }
+            pushHosted(host, environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest,
+                       providesOwnBackButton: true)
         }
     }
 
     func pushHosted<Content: View>(_ content: Content, environment: AppEnvironment, sceneState: CampusSceneState,
-                                   tabBarRequest: (@MainActor (Bool, UUID) -> Void)? = nil) {
+                                   tabBarRequest: (@MainActor (Bool, UUID) -> Void)? = nil, providesOwnBackButton: Bool = false) {
         let page = CampusHostedNavigationPage(environment: environment, sceneState: sceneState, content: content,
-                                              tabBarRequest: tabBarRequest)
+                                              tabBarRequest: tabBarRequest, providesOwnBackButton: providesOwnBackButton)
         pushViewController(page, animated: true)
     }
 }
@@ -44,10 +48,10 @@ private protocol CampusHostedRoute {}
 private final class CampusHostedNavigationPage<Content: View>:
     UIHostingController<CampusHostedContent<CampusHostedRouteContent<Content>>>, CampusHostedRoute {
     init(environment: AppEnvironment, sceneState: CampusSceneState, content: Content,
-         tabBarRequest: (@MainActor (Bool, UUID) -> Void)?) {
+         tabBarRequest: (@MainActor (Bool, UUID) -> Void)?, providesOwnBackButton: Bool) {
         let action = CampusHostedBackAction()
         super.init(rootView: CampusHostedContent(environment: environment, sceneState: sceneState,
-            content: CampusHostedRouteContent(content: content, back: action, tabBarRequest: tabBarRequest)))
+            content: CampusHostedRouteContent(content: content, back: providesOwnBackButton ? nil : action, tabBarRequest: tabBarRequest)))
         action.run = { [weak self] in self?.navigationController?.popViewController(animated: true) }
     }
 
@@ -61,16 +65,20 @@ private final class CampusHostedBackAction {
 
 private struct CampusHostedRouteContent<Content: View>: View {
     let content: Content
-    let back: CampusHostedBackAction
+    let back: CampusHostedBackAction?
     let tabBarRequest: (@MainActor (Bool, UUID) -> Void)?
 
     var body: some View {
         NavigationStack {
-            content.toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("返回", systemImage: "chevron.backward") { back.run?() }
-                        .labelStyle(.iconOnly)
+            if let back {
+                content.toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("返回", systemImage: "chevron.backward") { back.run?() }
+                            .labelStyle(.iconOnly)
+                    }
                 }
+            } else {
+                content
             }
         }
         .environment(\.campusTabBarRequest, tabBarRequest)
