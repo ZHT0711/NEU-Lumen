@@ -10,6 +10,8 @@ struct NativeGradeAnalysisView: View {
 
     var body: some View {
         GradeAnalysisTable(environment: environment) { showsPlan = true }
+            .padding(.horizontal, AppTheme.sectionCardInset)
+            .background(Color(.systemGroupedBackground))
             .navigationDestination(isPresented: $showsPlan) { AcademicPlanView() }
             .task(id: String(active) + environment.session.requestEpoch.uuidString) {
                 guard active else { return }

@@ -148,6 +148,14 @@ extension PortalRepository {
             items.append(CourseOccurrence(date: Date(), slot: CourseSlot(weekday: PlannerEvent.mondayBasedWeekday(Date()),
                 startMinutes: 600, endMinutes: 695, name: "合成课程：程序设计基础", room: "合成教室 A101")))
         }
+        if ProcessInfo.processInfo.arguments.contains("--screen=schedule"),
+           let examDay = Calendar.current.date(byAdding: .day, value: 3, to: start) {
+            let date = PortalDate.isoDay(examDay)
+            academicExamCache["fixture-timetable"] = try? AcademicServiceParser.exams(["code": 0, "datas": [
+                ["taskId": "exam", "courseDesc": "合成期末考试", "examDate": date, "examTimeDescription": "13:30–15:40", "examPlace": "合成考场"]
+            ]], term: "fixture-timetable")
+            academicExamRevision &+= 1
+        }
         weekCache[start] = items
         weekCache[Calendar.current.date(byAdding: .day, value: 7, to: start)!] = []
         weekCache[Calendar.current.date(byAdding: .day, value: -7, to: start)!] = []
@@ -341,35 +349,41 @@ private final class FixtureSceneDelegate: UIResponder, UIWindowSceneDelegate {
 }
 
 struct NativeMailNavigationFixture: View {
-    // Disposable screenshot-only navigation with the same back button pressure
-    // as entering Mail from Services. No private screenshot or real mailbox data.
-    @State private var path: [NativeCampusService] = [.mail]
     var body: some View {
-        NavigationStack(path: $path) {
-            Color(.systemGroupedBackground)
-                .navigationTitle("服务大厅")
-                .navigationDestination(for: NativeCampusService.self) { service in
-                    NativeServiceHost(initial: service)
-                        .nativeUIFixtureCaption("模拟器合成邮箱 · 非真实邮件")
-                }
-        }
+        NativeServiceNavigationFixture(service: .mail, caption: "模拟器合成邮箱 · 非真实邮件")
     }
 }
 
 struct NativeServiceNavigationFixture: View {
+    let service: NativeCampusService
     let caption: String
-    @State private var path: [NativeCampusService]
-    init(service: NativeCampusService, caption: String) {
-        self.caption = caption
-        _path = State(initialValue: [service])
-    }
+
     var body: some View {
-        NavigationStack(path: $path) {
-            Color(.systemGroupedBackground).navigationTitle("服务大厅")
-                .navigationDestination(for: NativeCampusService.self) { service in
-                    NativeServiceHost(initial: service).nativeUIFixtureCaption(caption)
-                }
-        }
+        NativeServiceRouteFixture(service: service).nativeUIFixtureCaption(caption)
+    }
+}
+
+private struct NativeServiceRouteFixture: UIViewControllerRepresentable {
+    let service: NativeCampusService
+    @Environment(AppEnvironment.self) private var environment
+    @Environment(\.scenePhase) private var phase
+    @State private var sceneState = CampusSceneState()
+
+    func makeUIViewController(context: Context) -> CampusNavigationController {
+        sceneState.phase = phase
+        let root = UIViewController()
+        root.title = "服务大厅"
+        root.view.backgroundColor = .systemGroupedBackground
+        let controller = CampusNavigationController(rootViewController: root)
+        controller.loadViewIfNeeded()
+        controller.open(.nativeService(service), environment: environment, sceneState: sceneState, tabBarRequest: nil)
+        return controller
+    }
+
+    func updateUIViewController(_ controller: CampusNavigationController, context: Context) {
+        let current = phase
+        guard sceneState.phase != current else { return }
+        Task { @MainActor in sceneState.phase = current }
     }
 }
 
@@ -401,11 +415,11 @@ struct UIValidationRoot: View {
                 case "academic-calendar": NavigationStack { AcademicCalendarView().nativeUIFixtureCaption("模拟器合成校历与周次 · 非学校实际安排") }
                 case "academic-plan": NavigationStack { PersonalAcademicProgramDetail(program: PersonalAcademicProgram(id: "SYNTH-PROGRAM", name: "合成个人培养方案 · UI 验证", minimumCredits: "154", facts: [])).nativeUIFixtureCaption("模拟器合成培养方案 · 非真实修读记录") }
                 case "academic-services": NavigationStack { AcademicServicesView().nativeUIFixtureCaption("模拟器合成功能目录 · 非账号实际权限") }
-                case "academic-exams": NavigationStack { AcademicExamsView().navigationTitle("考试安排").nativeUIFixtureCaption("模拟器合成考试 · 非真实考试安排") }
+                case "academic-exams": NavigationStack { AcademicExamsView().academicDetailTitle("考试安排").nativeUIFixtureCaption("模拟器合成考试 · 非真实考试安排") }
                 case "notifications": CampusReminderView().nativeUIFixtureCaption("模拟器合成提醒设置 · 非系统通知到达证明")
                 case "native-payment", "native-electricity", "native-bills": NavigationStack { NativeServiceHost(initial: .payment).nativeUIFixtureCaption("模拟器合成缴费账户 · 非真实账单") }
                 case "native-analysis": NativeServiceNavigationFixture(service: .analysis, caption: "模拟器合成成绩分析 · 非真实修读记录")
-                case "native-map": NavigationStack { NativeServiceHost(initial: .map).nativeUIFixtureCaption("楼门为公开图上配准 · 其他地点为合成演示") }
+                case "native-map": NativeServiceNavigationFixture(service: .map, caption: "楼门为公开图上配准 · 其他地点为合成演示")
                 case "campus-journey": NavigationStack { CampusJourneyView(destination: "浑南一号楼 A102").nativeUIFixtureCaption("模拟器跨楼规划表单 · 未连接现场楼门坐标") }
                 case "indoor-navigation", "indoor-route", "indoor-points": NavigationStack { IndoorNavigationView(destination: "浑南一号楼 A102").nativeUIFixtureCaption("模拟器原生导航 · 合成路线与楼层图，非现场验证") }
                 case "native-library": NavigationStack { NativeServiceHost(initial: .library).nativeUIFixtureCaption("原生图书馆入口 · 本次构建运行界面") }
@@ -446,6 +460,14 @@ struct UIValidationRoot: View {
                         if screen == "home" { try await verifyCampusImageCache() }
                         try await Task.sleep(for: .milliseconds(750))
                         if screen == "home" { try verifyUIKitTabs() }
+                        if screen == "schedule" {
+                            let week = Semester.weekStart(forDay: Date())
+                            let placements = environment.repository.displayWeekSnapshot(starting: week).days.flatMap(\.placements)
+                            guard let exam = placements.first(where: { $0.occurrence.slot.examID == "fixture-timetable:exam" }),
+                                  exam.firstPeriod == 5, exam.lastPeriod == 6 else {
+                                throw NetworkError(message: "Official exam is missing from periods 5–6 in the timetable")
+                            }
+                        }
                         try ("PASS: screenshot page mounted " + screen).write(to: marker, atomically: true, encoding: .utf8)
                     } catch {
                         guard !Task.isCancelled else { return }

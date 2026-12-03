@@ -378,7 +378,6 @@ final class CampusHomeController: CampusListController {
 /// 还原原版 SwiftUI 首页顶部品牌问候卡（26pt 连续圆角、柔和斜向底纹、书法字标与校训留白）。
 private final class CampusHomeHeader: UIView {
     private let cardSurface = UIView()
-    private let gradient = CAGradientLayer()
     private let landmark = CAShapeLayer()
     private let emblemView = UIImageView()
     private let calligraphyView = UIImageView()
@@ -397,16 +396,9 @@ private final class CampusHomeHeader: UIView {
         super.init(frame: .zero)
         backgroundColor = .clear
 
-        cardSurface.layer.cornerRadius = 26
-        cardSurface.layer.cornerCurve = .continuous
-        cardSurface.layer.borderWidth = 1
         cardSurface.clipsToBounds = true
         cardSurface.translatesAutoresizingMaskIntoConstraints = false
         addSubview(cardSurface)
-
-        gradient.startPoint = CGPoint(x: 0, y: 0)
-        gradient.endPoint = CGPoint(x: 1, y: 1)
-        cardSurface.layer.addSublayer(gradient)
 
         landmark.fillColor = UIColor.clear.cgColor
         landmark.lineCap = .round
@@ -414,7 +406,7 @@ private final class CampusHomeHeader: UIView {
         landmark.lineWidth = 1.1
         cardSurface.layer.addSublayer(landmark)
 
-        emblemView.image = UIImage(named: "NEUEmblem")?.withRenderingMode(.alwaysTemplate)
+        emblemView.image = UIImage(named: "NEUEmblemDark")?.withRenderingMode(.alwaysTemplate)
         emblemView.contentMode = .scaleAspectFit
         emblemView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -523,12 +515,6 @@ private final class CampusHomeHeader: UIView {
     func update(campus: Campus, ink: UIColor, greeting: String, date: String, semester: String) {
         currentCampus = campus
         let dark = traitCollection.userInterfaceStyle == .dark
-        cardSurface.backgroundColor = .secondarySystemGroupedBackground
-        cardSurface.layer.borderColor = AppTheme.tintColor.withAlphaComponent(dark ? 0.22 : 0.10).cgColor
-        gradient.colors = [
-            AppTheme.tintColor.withAlphaComponent(dark ? 0.08 : 0.035).cgColor,
-            AppTheme.tintColor.withAlphaComponent(dark ? 0.18 : 0.08).cgColor
-        ]
         landmark.strokeColor = ink.withAlphaComponent(dark ? 0.18 : 0.14).cgColor
 
         emblemView.tintColor = ink
@@ -556,7 +542,6 @@ private final class CampusHomeHeader: UIView {
         super.layoutSubviews()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        gradient.frame = cardSurface.bounds
         let b = cardSurface.bounds
         let art = CGRect(
             x: 0,

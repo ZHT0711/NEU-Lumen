@@ -231,7 +231,7 @@ private final class CampusLaunchController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
-        let icon = UIImageView(image: UIImage(named: "NEUEmblem")?.withRenderingMode(.alwaysTemplate))
+        let icon = UIImageView(image: UIImage(named: "NEUEmblemDark")?.withRenderingMode(.alwaysTemplate))
         icon.tintColor = AppTheme.interactiveTint
         icon.contentMode = .scaleAspectFit
         icon.widthAnchor.constraint(equalToConstant: 72).isActive = true

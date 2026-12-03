@@ -44,12 +44,6 @@ struct NativeServiceHost: View {
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbarRole(.editor)
         .toolbar {
-            if let onBack {
-                ToolbarItem(placement: .navigation) {
-                    Button(action: onBack) { Image(systemName: "chevron.backward") }
-                        .accessibilityLabel("返回")
-                }
-            }
             if #available(iOS 26.0, *) {
                 serviceTitle.sharedBackgroundVisibility(.hidden)
             } else {
@@ -88,31 +82,63 @@ struct NativeServiceHost: View {
         let active = selected == service
         switch service {
         case .academic: AcademicCenterView(active: active, embedded: true)
-        case .payment: NativePaymentView(active: active)
-        case .vpn: NativeVPNView(active: active)
+        case .payment:
+            NativePaymentView(active: active)
+                .padding(.horizontal, AppTheme.sectionCardInset)
+        case .vpn:
+            NativeVPNView(active: active)
+                .padding(.horizontal, AppTheme.sectionCardInset)
         case .affairs: NativeAffairsView(active: active)
         case .mail: NativeMailView(active: active)
-        case .news: NativeNewsView(active: active)
+        case .news:
+            NativeNewsView(active: active)
+                .padding(.horizontal, AppTheme.sectionCardInset)
         case .agenda: NativeAgendaView(active: active)
-        case .downloads: BrowserDownloadsView(store: .shared, embedded: true)
+        case .downloads:
+            BrowserDownloadsView(store: .shared, embedded: true)
+                .padding(.horizontal, AppTheme.sectionCardInset)
         case .analysis: NativeGradeAnalysisView(active: active, embedded: true)
         case .map: NativeCampusMapView(active: active)
-        case .library: NativeLibraryView()
+        case .library:
+            NativeLibraryView()
+                .padding(.horizontal, AppTheme.sectionCardInset)
         case .telephone: NativeTelephoneView(active: active, browser: $telephoneBrowser)
         }
     }
 
     private var serviceTitle: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            let scrubber = NativeServiceScrubber(selected: $selected, preview: $preview) { showSwitcher = true }
-                .frame(width: 120, height: 44, alignment: .leading)
-            if #available(iOS 17.5, *) {
-                scrubber
-            } else {
-                scrubber
-                    .sensoryFeedback(.selection, trigger: preview ?? selected)
-                    .sensoryFeedback(.impact(weight: .light, intensity: 0.55), trigger: showSwitcher) { _, showing in showing }
+            HStack(spacing: 10) {
+                if let onBack {
+                    let back = Button(action: onBack) {
+                        Image(systemName: "chevron.backward")
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("返回")
+                    .accessibilityIdentifier("services.back")
+
+                    if #available(iOS 26.0, *) {
+                        back.buttonStyle(.glass)
+                    } else {
+                        back.buttonStyle(.borderless)
+                    }
+                }
+                serviceScrubber
             }
+        }
+    }
+
+    @ViewBuilder private var serviceScrubber: some View {
+        let scrubber = NativeServiceScrubber(selected: $selected, preview: $preview) { showSwitcher = true }
+            .frame(width: 120, height: 44, alignment: .leading)
+        if #available(iOS 17.5, *) {
+            scrubber
+        } else {
+            scrubber
+                .sensoryFeedback(.selection, trigger: preview ?? selected)
+                .sensoryFeedback(.impact(weight: .light, intensity: 0.55), trigger: showSwitcher) { _, showing in showing }
         }
     }
 }

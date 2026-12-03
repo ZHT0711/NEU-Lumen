@@ -110,20 +110,15 @@ enum Semester {
         String(format: "%02d:%02d", minutes / 60, minutes % 60)
     }
 
-    /// 分钟 → 所在小节序号（1...10）。
+    /// 从首个尚未结束的小节开始，课间开始的考试放在下一节。
     static func periodOf(startMinutes: Int) -> Int {
-        for (i, s) in periodStarts.enumerated() where startMinutes >= s && startMinutes < periodEnds[i] {
-            return i + 1
-        }
-        return startMinutes < periodStarts[0] ? 1 : periodStarts.count
+        guard let index = periodEnds.firstIndex(where: { $0 > startMinutes }) else { return periodEnds.count }
+        return index + 1
     }
 
-    /// 结束时间落在某节结束时（如 12:10）→ 该节。
+    /// 到最后一个已开始的小节结束，结束时间恰好等于下一节开始时不占下一节。
     static func endPeriod(of endMinutes: Int) -> Int {
-        for (i, s) in periodStarts.enumerated() where endMinutes > s && endMinutes <= periodEnds[i] {
-            return i + 1
-        }
-        return endMinutes < periodStarts[0] ? 1 : periodStarts.count
+        (periodStarts.lastIndex { $0 < endMinutes } ?? 0) + 1
     }
 
     static func minutesNow() -> Int {

@@ -66,6 +66,20 @@ for endMinute in [Int.max - 35, Int.max - 1, Int.max] {
     precondition([occurrence, occurrence].mergeConsecutive() == [occurrence])
 }
 
+let startPeriods = (0..<1440).map { Semester.periodOf(startMinutes: $0) }
+let endPeriods = (0..<1440).map { Semester.endPeriod(of: $0) }
+for periods in [startPeriods, endPeriods] {
+    precondition(periods == periods.sorted(), "Later clock times must not move upward in the timetable")
+    precondition(periods.first == 1 && periods.last == Semester.periodStarts.count)
+}
+for (index, (start, end)) in zip(Semester.periodStarts, Semester.periodEnds).enumerated() {
+    precondition(startPeriods[start] == index + 1 && endPeriods[end] == index + 1)
+    if index + 1 < Semester.periodStarts.count {
+        precondition(startPeriods[end] == index + 2)
+        precondition(endPeriods[Semester.periodStarts[index + 1]] == index + 1)
+    }
+}
+
 let custom = PlannerEvent(id: "fixture", name: "日程", dateIso: "2026-09-28", startMinutes: 510, endMinutes: 555, room: "A101", note: "")
 precondition(custom.toSlot() == custom.toSlot(on: first))
 

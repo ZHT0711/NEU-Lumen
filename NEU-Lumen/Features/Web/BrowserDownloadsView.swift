@@ -135,9 +135,10 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
         let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 56))
         AppTheme.styleSectionCard(row)
         header.addSubview(row)
+        let inset = embedded ? 0 : AppTheme.sectionCardInset
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
-            row.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
+            row.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: inset),
+            row.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -inset),
             row.topAnchor.constraint(equalTo: header.topAnchor),
             row.bottomAnchor.constraint(equalTo: header.bottomAnchor)
         ])

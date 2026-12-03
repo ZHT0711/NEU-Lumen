@@ -17,7 +17,7 @@ struct AcademicCenterView: View {
         }
         .navigationDestination(item: $destination) { entry in
             switch entry {
-            case .exams: AcademicExamsView().navigationTitle("考试安排").navigationBarTitleDisplayMode(.inline)
+            case .exams: AcademicExamsView().academicDetailTitle("考试安排")
             case .calendar: AcademicCalendarView()
             case .plan: AcademicPlanView()
             case .directory: AcademicServicesView()
@@ -29,6 +29,24 @@ struct AcademicCenterView: View {
         .task(id: String(active) + environment.session.requestEpoch.uuidString) {
             if active { await environment.repository.loadAcademicQuery(.terms) }
         }
+    }
+}
+
+extension View {
+    func academicDetailTitle(_ title: String) -> some View {
+        navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarRole(.editor)
+            .toolbar {
+                let item = ToolbarItem(placement: .topBarLeading) {
+                    Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                }
+                if #available(iOS 26.0, *) {
+                    item.sharedBackgroundVisibility(.hidden)
+                } else {
+                    item
+                }
+            }
     }
 }
 

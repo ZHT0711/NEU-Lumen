@@ -149,6 +149,7 @@ struct NativeMailView: View {
                 }
             }
         }
+        .contentMargins(.horizontal, AppTheme.sectionCardInset, for: .scrollContent)
         .environment(\.defaultMinListRowHeight, 52)
         .privacySensitive()
         .scrollDismissesKeyboard(.interactively)

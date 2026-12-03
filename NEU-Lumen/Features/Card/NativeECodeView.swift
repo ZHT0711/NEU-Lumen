@@ -79,6 +79,13 @@ final class ECodeController: UIViewController {
         addChild(list)
         pin(list.view, to: view)
         list.didMove(toParent: self)
+        let logo = UIImageView(image: UIImage(named: "NEULogo")?.withRenderingMode(.alwaysTemplate))
+        logo.tintColor = AppTheme.interactiveTint
+        logo.contentMode = .scaleAspectFit
+        logo.heightAnchor.constraint(equalToConstant: 54).isActive = true
+        logo.accessibilityLabel = "东北大学"
+        logo.isAccessibilityElement = true
+        list.setHeader(logo)
         pin(webContainer, to: view)
         NotificationCenter.default.addObserver(self, selector: #selector(willResignActive),
                                                name: UIApplication.willResignActiveNotification, object: nil)
@@ -196,16 +203,6 @@ final class ECodeController: UIViewController {
                                message: message, error: browser.error, loading: browser.isLoading, website: showWebsite)
         guard next != screen else { return }
         screen = next
-        let brand = CampusListSection(rows: [.custom {
-            let logo = UIImageView(image: UIImage(named: "NEULogo")?.withRenderingMode(.alwaysTemplate))
-            logo.tintColor = AppTheme.tintColor
-            logo.contentMode = .scaleAspectFit
-            logo.heightAnchor.constraint(equalToConstant: 54).isActive = true
-            logo.accessibilityLabel = "东北大学"
-            logo.isAccessibilityElement = true
-            return logo
-        }])
-
         var rows: [CampusListRow] = []
         if browser.isLoading { rows.append(.text("正在读取学校校园码…", icon: "arrow.clockwise")) }
         if showsCode, let image, let observedAt {
@@ -228,7 +225,7 @@ final class ECodeController: UIViewController {
         }
         actions.append(.text("刷新校园码", icon: "arrow.clockwise", action: refreshAction))
         let footnote = "保持联网，校园码随学校页面自动更新。"
-        list.apply(sections: [brand, CampusListSection(rows: rows), CampusListSection(footer: footnote, rows: actions)],
+        list.apply(sections: [CampusListSection(rows: rows), CampusListSection(footer: footnote, rows: actions)],
                    refresh: nil, scrollActivity: nil)
     }
 

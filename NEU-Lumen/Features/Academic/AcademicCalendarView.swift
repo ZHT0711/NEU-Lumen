@@ -8,8 +8,7 @@ struct AcademicCalendarView: View {
 
     var body: some View {
         AcademicCalendarPage(environment: environment) { showOriginalWeb = true }
-            .navigationTitle("校历与周次")
-            .navigationBarTitleDisplayMode(.inline)
+            .academicDetailTitle("校历与周次")
             .sheet(isPresented: $showOriginalWeb) {
                 NavigationStack { PortalWebViewScreen(url: AcademicWebSyncSheet.entryURL) }
             }

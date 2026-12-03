@@ -38,12 +38,17 @@ final class CampusProfileController: CampusListController {
     }
 
     private func observe() {
-        let (sections, refreshing) = withObservationTracking {
-            (profileSections, environment.session.refreshingProfile)
+        let (sections, identity, refreshing) = withObservationTracking {
+            let user = environment.session.user
+            let details = [user?.sid, user?.identityDetails, user?.email].compactMap { $0 }.filter { !$0.isEmpty }
+            let identity = ProfileIdentityView(name: user?.displayName ?? "未登录", details: details,
+                collegeEmblem: user?.department.contains("未来技术") == true)
+            return (profileSections, identity, environment.session.refreshingProfile)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observe() }
         }
         refreshButton.isEnabled = !refreshing
+        setHeader(AppTheme.serviceHeader(identity))
         apply(sections: sections, refresh: nil, scrollActivity: scrollActivity)
     }
 
@@ -84,13 +89,8 @@ final class CampusProfileController: CampusListController {
     }
 
     private var profileSections: [CampusListSection] {
-        let user = environment.session.user
-        let details = [user?.sid, user?.identityDetails, user?.email].compactMap { $0 }.filter { !$0.isEmpty }
-        let name = user?.displayName ?? "未登录"
-        let collegeEmblem = user?.department.contains("未来技术") == true
-        var account: [CampusListRow] = [.customView(
-            ProfileIdentityView(name: name, details: details, collegeEmblem: collegeEmblem), plainBackground: true)]
-        if user?.hasCoreProfile != true { account.append(.text("个人资料尚未同步完整")) }
+        var account: [CampusListRow] = []
+        if environment.session.user?.hasCoreProfile != true { account.append(.text("个人资料尚未同步完整")) }
         if let error = environment.session.profileSyncError { account.append(.text(error, tint: .systemOrange)) }
 
         var campus: [CampusListRow] = []
@@ -109,8 +109,8 @@ final class CampusProfileController: CampusListController {
             pageRow("走进东大", icon: "building.columns", page: .explore),
             pageRow("关于 NEU-Lumen", icon: "info.circle", page: .about)
         ]
-        return [
-            CampusListSection(rows: account),
+        let status = account.isEmpty ? [] : [CampusListSection(rows: account)]
+        return status + [
             CampusListSection(title: "校园与提醒", rows: campus),
             CampusListSection(title: "设置与支持", footer: "NEU-Lumen " + profileVersion, rows: settings)
         ]
@@ -143,6 +143,7 @@ private final class ProfileSettingsController: CampusListController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = page.rawValue
+        if page == .about { setHeader(ProfileIdentityView.brand()) }
         navigationItem.largeTitleDisplayMode = .never
         observe()
     }
@@ -238,7 +239,6 @@ private final class ProfileSettingsController: CampusListController {
     private var aboutPage: [CampusListSection] {
         [
             CampusListSection(title: "关于", rows: [
-                .customView(ProfileIdentityView.brand(), plainBackground: true),
                 .text("版本", detail: profileVersion),
                 .text("数据来源", detail: "东北大学一号通门户"),
                 .text("GitHub 仓库", detail: "ZHT0711/NEU-Lumen", icon: "link", action: {

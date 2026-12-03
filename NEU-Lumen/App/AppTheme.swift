@@ -4,6 +4,7 @@ import UIKit
 /// 设计常量：东大蓝主题、多字重排版系统、课程色板、通用格式化。
 enum AppTheme {
     static let sectionCardRadius: CGFloat = 18
+    static let sectionCardInset: CGFloat = 16
 
     @MainActor static func styleSectionCard(_ card: UIView) {
         card.backgroundColor = .secondarySystemGroupedBackground
@@ -11,12 +12,12 @@ enum AppTheme {
         card.layer.cornerCurve = .continuous
     }
 
-    @MainActor static func serviceHeader(_ content: UIView) -> UIView {
+    @MainActor static func serviceHeader(_ content: UIView, horizontalInset: CGFloat = sectionCardInset) -> UIView {
         styleSectionCard(content)
         let inset = UIStackView(arrangedSubviews: [content])
         inset.axis = .vertical
         inset.isLayoutMarginsRelativeArrangement = true
-        inset.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
+        inset.directionalLayoutMargins = .init(top: 8, leading: horizontalInset, bottom: 8, trailing: horizontalInset)
         return inset
     }
 

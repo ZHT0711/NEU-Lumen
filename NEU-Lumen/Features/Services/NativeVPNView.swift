@@ -126,7 +126,7 @@ final class NativeVPNController: CampusListController, UISearchBarDelegate, UIAd
         header.axis = .vertical
         header.isLayoutMarginsRelativeArrangement = true
         header.directionalLayoutMargins = .init(top: 4, leading: 12, bottom: 4, trailing: 12)
-        setHeader(AppTheme.serviceHeader(header))
+        setHeader(AppTheme.serviceHeader(header, horizontalInset: 0))
         observe()
     }
 

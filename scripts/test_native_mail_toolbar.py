@@ -35,6 +35,10 @@ class NativeMailToolbarTests(unittest.TestCase):
         body = self.host.split("var body: some View {", 1)[1]
         self.assertIn("GeometryReader { viewport in", body)
         self.assertIn("ToolbarItem(placement: .topBarLeading)", body)
+        leading = body.split("ToolbarItem(placement: .topBarLeading)", 1)[1].split("private var serviceScrubber", 1)[0]
+        self.assertIn("HStack(spacing: 10)", leading)
+        self.assertLess(leading.index('accessibilityIdentifier("services.back")'), leading.index("serviceScrubber"))
+        self.assertNotIn("placement: .navigation", body)
         toolbar = body.split(".toolbar {", 1)[1]
         self.assertIn("NativeServiceScrubber(selected: $selected, preview: $preview)", toolbar)
         self.assertNotIn("placement: .principal", body)

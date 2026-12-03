@@ -72,7 +72,9 @@ final class CampusExploreController: CampusListController {
                     motto.accessibilityLabel = "知行合一"
                     motto.isAccessibilityElement = true
                     return motto
-                }(), plainBackground: true),
+                }(), plainBackground: true)
+            ]),
+            CampusListSection(rows: [
                 .text("自强不息、知行合一", detail: "走近校徽、校歌与校训，了解东大人的精神传承。"),
                 schoolLink("校徽 · 校歌 · 校训", icon: "music.note", path: "/xygk/dxwh.htm")
             ])
