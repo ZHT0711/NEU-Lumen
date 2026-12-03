@@ -388,16 +388,9 @@ struct UIValidationRoot: View {
                 case "schedule": ScheduleView()
                 case "services", "services-directory": ServicesView()
                 case "services-art": NativeServiceNavigationFixture(service: .map, caption: "本次构建服务切换面板 · 各服务校园线稿")
-                case "profile": NavigationStack {
-                    ScrollViewReader { proxy in
-                        ScrollView { CampusExploreContent().padding(.horizontal, 16) }
-                            .task {
-                                try? await Task.sleep(for: .milliseconds(150))
-                                proxy.scrollTo("campus-explore-campuses", anchor: .top)
-                            }
-                    }.navigationTitle("走进东大")
+                case "profile":
+                    CampusExploreContent(startAtCampuses: true)
                         .nativeUIFixtureCaption("本次构建校园线稿 · 参考学校公开校园照片")
-                }
                 case "favorites": FavoritesEditor()
                 case "holidays": ScheduleSettingsSheet()
                 case "calendar": SystemCalendarSheet(sunday: Semester.weekStart(forDay: Date()))

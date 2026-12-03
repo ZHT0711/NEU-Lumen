@@ -67,7 +67,9 @@ final class CampusProfileController: CampusListController {
         case .liveActivity: pushHosted(LiveActivitySettingsView())
         case .backup:
             navigationController?.pushViewController(WebDAVBackupController(environment: environment), animated: true)
-        case .explore: pushHosted(ProfileCampusExploreView())
+        case .explore:
+            let explorer = CampusExploreController(environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
+            navigationController?.pushViewController(explorer, animated: true)
         }
     }
 
@@ -256,76 +258,6 @@ private var profileVersion: String {
     let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
     let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
     return "\(name) (\(build))"
-}
-
-private struct ProfileCampusExploreView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var showAquaCoreEasterEgg = false
-
-    private var campusInk: Color {
-        colorScheme == .dark ? Color(red: 0.59, green: 0.69, blue: 0.95) : AppTheme.accent
-    }
-
-    var body: some View {
-        ScrollView { campusExploreSection.padding(20) }
-            .navigationTitle("走进东大")
-            .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showAquaCoreEasterEgg) {
-                AquaCoreEasterEggView().presentationDetents([.medium])
-            }
-    }
-
-    private var campusExploreSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("走进东大", systemImage: "building.columns")
-                .font(.headline)
-                .onTapGesture(count: 3) { showAquaCoreEasterEgg = true }
-                .accessibilityAction(named: Text("查看致意")) { showAquaCoreEasterEgg = true }
-            NavigationLink {
-                PortalWebViewScreen(url: URL(string: "https://www.neu.edu.cn/xygk/dxwh.htm")!)
-            } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("自强不息\n知行合一")
-                            .font(.system(.title3, design: .serif).weight(.semibold))
-                            .tracking(4)
-                        Label("东大精神，日常相伴", systemImage: "arrow.up.right")
-                            .font(.caption)
-                    }
-                    CampusGatesArt()
-                        .stroke(campusInk.opacity(0.65), style: StrokeStyle(lineWidth: 1.1, lineCap: .round, lineJoin: .round))
-                        .frame(height: 90).accessibilityHidden(true)
-                    HStack {
-                        Text("南湖校区").frame(maxWidth: .infinity)
-                        Text("浑南校区").frame(maxWidth: .infinity)
-                    }.font(.caption2).foregroundStyle(.secondary)
-                }
-                .foregroundStyle(campusInk)
-                .padding(20)
-                .frame(minHeight: 136)
-                .background(AppTheme.accent.opacity(0.045))
-                .clipShape(RoundedRectangle(cornerRadius: 20))
-            }
-            .buttonStyle(.lumenPress)
-            HStack {
-                campusLink("东大官网", icon: "globe.asia.australia", url: "https://www.neu.edu.cn/")
-                campusLink("校史纵览", icon: "building.columns", url: "https://www.neu.edu.cn/xygk/lsyg.htm")
-            }
-            CampusExploreContent()
-        }
-    }
-
-    private func campusLink(_ title: String, icon: String, url: String) -> some View {
-        NavigationLink { PortalWebViewScreen(url: URL(string: url)!) } label: {
-            Label(title, systemImage: icon)
-                .font(.subheadline.weight(.medium))
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .background(AppTheme.accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-        }
-        .buttonStyle(.lumenPress)
-    }
-
-
 }
 
 private final class ProfileIdentityView: UIStackView {

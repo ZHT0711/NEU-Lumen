@@ -182,22 +182,22 @@ final class SystemCalendarController: UIViewController {
     }
 }
 
-struct SystemEventEditor: UIViewControllerRepresentable {
-    let event: EKEvent
-    let store: EKEventStore
+final class SystemEventNavigationController: UINavigationController, EKEventViewDelegate {
     var onDismiss: () -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(onDismiss: onDismiss) }
-    func makeUIViewController(context: Context) -> UINavigationController {
+
+    init(event: EKEvent, onDismiss: @escaping () -> Void) {
+        self.onDismiss = onDismiss
         let controller = EKEventViewController()
         controller.event = event
         controller.allowsEditing = event.calendar.allowsContentModifications
-        controller.delegate = context.coordinator
-        return UINavigationController(rootViewController: controller)
+        super.init(nibName: nil, bundle: nil)
+        setViewControllers([controller], animated: false)
+        controller.delegate = self
     }
-    func updateUIViewController(_ uiViewController: UINavigationController, context: Context) {}
-    final class Coordinator: NSObject, EKEventViewDelegate {
-        let onDismiss: () -> Void
-        init(onDismiss: @escaping () -> Void) { self.onDismiss = onDismiss }
-        func eventViewController(_ controller: EKEventViewController, didCompleteWith action: EKEventViewAction) { onDismiss() }
+
+    required init?(coder: NSCoder) { nil }
+
+    func eventViewController(_ controller: EKEventViewController, didCompleteWith action: EKEventViewAction) {
+        onDismiss()
     }
 }

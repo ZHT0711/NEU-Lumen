@@ -160,8 +160,8 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         if item.isReminder {
             repo.systemCalendar.completeReminder(id: item.id)
         } else if let event = repo.systemCalendar.event(for: item) {
-            let editor = SystemEventEditor(event: event, store: repo.systemCalendar.store) { [weak self] in self?.closeSheet() }
-            showHosted(editor, onDismiss: { [weak self] in Task { await self?.refreshSystemAgenda(force: true) } })
+            let editor = SystemEventNavigationController(event: event) { [weak self] in self?.closeSheet() }
+            showSheet(editor, onDismiss: { [weak self] in Task { await self?.refreshSystemAgenda(force: true) } })
         } else {
             let alert = UIAlertController(title: "此日程已更新，请刷新课表。", message: nil, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "好", style: .cancel))
@@ -170,16 +170,15 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
     }
 
     private func openCourse(_ occurrence: CourseOccurrence) {
-        showHosted(CourseDetailSheet(occurrence: occurrence) { [repo] id in repo.planner.remove(id: id) })
+        let navigation = CourseDetailController.navigation(occurrence: occurrence, environment: environment, sceneState: sceneState) {
+            [repo] id in repo.planner.remove(id: id)
+        }
+        showSheet(navigation, onDismiss: nil)
     }
 
     private func addEvent() {
-        showHosted(AddEventSheet { [repo] event in repo.planner.add(event) })
-    }
-
-    private func showHosted<Content: View>(_ content: Content, onDismiss: (() -> Void)? = nil) {
-        let host = UIHostingController(rootView: CampusHostedContent(environment: environment, sceneState: sceneState, content: content))
-        showSheet(host, onDismiss: onDismiss)
+        let editor = AddEventController(date: Date()) { [repo] in repo.planner.add($0) }
+        showSheet(UINavigationController(rootViewController: editor), onDismiss: nil)
     }
 
     private func showSheet(_ controller: UIViewController, onDismiss: (() -> Void)?) {
@@ -429,159 +428,5 @@ private final class TimetableGridView: UIView {
         button.accessibilityHint = "打开安排详情"
         button.addAction(UIAction { _ in open(occurrence) }, for: .primaryActionTriggered)
         return button
-    }
-}
-
-struct TimetableExamSummary: View {
-    let exam: AcademicExam
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(exam.title, systemImage: "pencil.line").font(.subheadline)
-            Text([exam.dateText, exam.timeText.isEmpty ? "时间待公布" : exam.timeText, exam.place]
-                .filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(.secondary)
-        }
-    }
-}
-
-/// 事件详情。
-struct CourseDetailSheet: View {
-    let occurrence: CourseOccurrence
-    let onDelete: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @Environment(AppEnvironment.self) private var environment
-    @State private var deleting = false
-    @State private var detailDetent = PresentationDetent.medium
-
-    var body: some View {
-        NavigationStack {
-            List {
-                LabeledContent("名称", value: occurrence.slot.name)
-                LabeledContent("日期", value: PortalDate.isoDay(occurrence.date))
-                LabeledContent("时间", value: "\(Semester.hm(occurrence.slot.startMinutes)) – \(Semester.hm(occurrence.slot.endMinutes))")
-                LabeledContent("地点", value: occurrence.slot.room)
-                if let scheduled = environment.repository.scheduleExam(for: occurrence) {
-                    if !scheduled.exam.seat.isEmpty {
-                        LabeledContent("座位号", value: scheduled.exam.seat)
-                    }
-                    if !scheduled.exam.teachers.isEmpty {
-                        LabeledContent("监考教师", value: scheduled.exam.teachers)
-                    }
-                    ScheduledLiveActivityButton(exam: scheduled.exam, term: scheduled.term)
-                } else {
-                    ScheduledLiveActivityButton(course: occurrence)
-                }
-                if !occurrence.slot.room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    NavigationLink {
-                        IndoorNavigationView(destination: occurrence.slot.room)
-                            .onAppear { detailDetent = .large }
-                    } label: {
-                        Label("楼内导航 · Pathly", systemImage: "figure.walk")
-                    }
-                }
-                LabeledContent("类型", value: occurrence.slot.kind == "custom" ? "本机日程" : occurrence.slot.kind == "exam" ? "考试" : "课程")
-                if let eventID = occurrence.slot.eventID,
-                   let event = environment.repository.planner.events.first(where: { $0.id == eventID }), !event.note.isEmpty {
-                    LabeledContent("备注", value: event.note)
-                }
-            }
-            .navigationTitle("详情")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                if let eventID = occurrence.slot.eventID {
-                    Button(role: .destructive) {
-                        deleting = true
-                    } label: {
-                        Text("删除此日程")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .padding()
-                    .confirmationDialog("删除此本机日程？", isPresented: $deleting, titleVisibility: .visible) {
-                        Button("删除日程", role: .destructive) { onDelete(eventID); dismiss() }
-                        Button("取消", role: .cancel) {}
-                    } message: { Text(occurrence.slot.name) }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large], selection: $detailDetent)
-    }
-}
-
-/// 添加本机日程。
-struct AddEventSheet: View {
-    var onAdd: (PlannerEvent) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var name = ""
-    @State private var date = Date()
-    @State private var startPeriod = 1
-    @State private var endPeriod = 2
-    @State private var room = ""
-    @State private var note = ""
-
-    init(date: Date = Date(), onAdd: @escaping (PlannerEvent) -> Void) {
-        self.onAdd = onAdd
-        _date = State(initialValue: date)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("日程") {
-                    TextField("名称（如：高数期中考试）", text: $name)
-                }
-                Section("时间") {
-                    DatePicker("日期", selection: $date, displayedComponents: .date)
-                    Picker("开始节次", selection: $startPeriod) {
-                        ForEach(1...10, id: \.self) { p in
-                            Text("第\(p)节 \(Semester.hm(Semester.periodStarts[p - 1]))").tag(p)
-                        }
-                    }
-                    Picker("结束节次", selection: $endPeriod) {
-                        ForEach(startPeriod...10, id: \.self) { p in
-                            Text("第\(p)节 \(Semester.hm(Semester.periodEnds[p - 1]))").tag(p)
-                        }
-                    }
-                }
-                Section("地点与备注") {
-                    TextField("地点（可选）", text: $room)
-                    TextField("备注（可选）", text: $note)
-                }
-            }
-            .navigationTitle("添加日程")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        let event = PlannerEvent(
-                            name: name.trimmingCharacters(in: .whitespaces),
-                            dateIso: PortalDate.isoDay(date),
-                            startMinutes: Semester.periodStarts[startPeriod - 1],
-                            endMinutes: Semester.periodEnds[endPeriod - 1],
-                            room: room,
-                            note: note
-                        )
-                        onAdd(event)
-                        dismiss()
-                    }
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            }
-            .onChange(of: startPeriod) { _, newValue in
-                if endPeriod < newValue {
-                    endPeriod = newValue
-                }
-            }
-        }
     }
 }

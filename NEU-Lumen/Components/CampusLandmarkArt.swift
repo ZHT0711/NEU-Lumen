@@ -3,6 +3,8 @@ import SwiftUI
 /// The Hunnan library's two brick wings, recessed glass atrium and entrance.
 /// Drawn from the campus committee's "校区风采" library photograph.
 struct CampusLibraryArt: Shape {
+    func cgPath(in rect: CGRect) -> CGPath { path(in: rect).cgPath }
+
     func path(in rect: CGRect) -> Path {
         var path = Path()
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
@@ -170,6 +172,8 @@ struct CampusLandmarkArt: Shape {
 
 /// 南湖校门居左，浑南校门居右，共用一条地平线。
 struct CampusGatesArt: Shape {
+    func cgPath(in rect: CGRect) -> CGPath { path(in: rect).cgPath }
+
     func path(in rect: CGRect) -> Path {
         var path = Path()
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height) }

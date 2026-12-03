@@ -3,6 +3,8 @@ import SwiftUI
 /// 以东大校园中央塔楼、两侧教学楼和松树为意象的原生矢量线稿。
 /// 使用相对坐标绘制，随设备尺寸缩放；颜色和透明度由页面控制。
 struct CampusLineArt: Shape {
+    func cgPath(in rect: CGRect) -> CGPath { path(in: rect).cgPath }
+
     func path(in rect: CGRect) -> Path {
         var path = Path()
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {

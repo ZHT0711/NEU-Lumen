@@ -29,11 +29,11 @@ enum AppTab: CaseIterable, Hashable {
 @MainActor
 final class CampusMainTabController: UITabBarController, UITabBarControllerDelegate {
     private enum ActivityDestination {
-        case reminders, widgetSettings, hosted(HostedActivityDestination)
+        case reminders, widgetSettings, todaySchedule, hosted(HostedActivityDestination)
     }
 
     private enum HostedActivityDestination {
-        case settings, card, exams, todaySchedule, service(NativeCampusService)
+        case settings, card, exams, service(NativeCampusService)
     }
 
     private let environment: AppEnvironment
@@ -126,7 +126,7 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
                 destination = name.flatMap(NativeCampusService.init(rawValue:)).map { .hosted(.service($0)) }
             case "/course":
                 navigation.selection = .schedule
-                destination = parameters.contains { $0.name == "today" && $0.value == "1" } ? .hosted(.todaySchedule) : nil
+                destination = parameters.contains { $0.name == "today" && $0.value == "1" } ? .todaySchedule : nil
             case "/profile":
                 navigation.selection = .profile
                 destination = nil
@@ -166,6 +166,10 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
             widgets.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done,
                 primaryAction: UIAction { [weak widgets] _ in widgets?.dismiss(animated: true) })
             controller = UINavigationController(rootViewController: widgets)
+        case .todaySchedule:
+            let agenda = NativeAgendaController(environment: environment, sceneState: sceneState, showCoursesFirst: true)
+            agenda.onClose = { [weak agenda] in agenda?.dismiss(animated: true) }
+            controller = UINavigationController(rootViewController: agenda)
         case .hosted(let page):
             controller = host(NavigationStack {
                 activityContent(page)
@@ -187,7 +191,6 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
         case .settings: LiveActivitySettingsView()
         case .card: CardView()
         case .exams: AcademicExamsView()
-        case .todaySchedule: NativeAgendaView(showCoursesFirst: true).navigationTitle("今日课表")
         case .service(let service): NativeServiceHost(initial: service)
         }
     }
