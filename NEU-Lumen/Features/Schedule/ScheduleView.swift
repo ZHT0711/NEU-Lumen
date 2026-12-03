@@ -75,9 +75,7 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         add.accessibilityLabel = "添加日程"
         let refresh = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"),
             primaryAction: UIAction { [weak self] _ in
-                if !UIAccessibility.isReduceMotionEnabled {
-                    self?.navigationItem.rightBarButtonItems?.last?.addSymbolEffect(.bounce)
-                }
+                UISelectionFeedbackGenerator().selectionChanged()
                 self?.startWeekLoad(force: true)
             })
         refresh.accessibilityLabel = "刷新课表"

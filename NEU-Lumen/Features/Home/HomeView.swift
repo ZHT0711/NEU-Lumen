@@ -34,13 +34,10 @@ final class CampusHomeController: CampusListController {
         primaryAction: UIAction { [weak self] _ in
             self?.environment.pendingActivityURL = URL(string: "neulumen://activity/reminders")
         })
-    private lazy var refreshButton = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"),
+    private lazy var refreshButton: UIBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"),
         primaryAction: UIAction { [weak self] _ in
-            guard let self else { return }
-            if !UIAccessibility.isReduceMotionEnabled {
-                self.refreshButton.addSymbolEffect(.bounce)
-            }
-            self.startRefresh(force: true)
+            UISelectionFeedbackGenerator().selectionChanged()
+            self?.startRefresh(force: true)
         })
 
     init(environment: AppEnvironment, sceneState: CampusSceneState, scrollActivity: TabBarScrollActivity,
@@ -113,9 +110,11 @@ final class CampusHomeController: CampusListController {
             Task { @MainActor [weak self] in self?.observe() }
         }
         refreshButton.isEnabled = !loading
-        remindersButton.image = UIImage(systemName: count > 0 ? "bell.badge.fill" : "bell")
-        if count > lastUnreadCount, !UIAccessibility.isReduceMotionEnabled {
-            remindersButton.addSymbolEffect(.bounce)
+        let bellImage = UIImage(systemName: count > 0 ? "bell.badge.fill" : "bell")
+        if let bellImage, (count > 0) != (lastUnreadCount > 0), !UIAccessibility.isReduceMotionEnabled {
+            remindersButton.setSymbolImage(bellImage, contentTransition: .replace)
+        } else {
+            remindersButton.image = bellImage
         }
         lastUnreadCount = count
         if accountEpoch != epoch {

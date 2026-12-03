@@ -47,9 +47,7 @@ final class CampusCardController: CampusListController {
             primaryAction: UIAction { [weak self] _ in self?.openCardWeb() })
         web.accessibilityLabel = "一卡通网页"
         let refresh = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), primaryAction: UIAction { [weak self] _ in
-            if !UIAccessibility.isReduceMotionEnabled {
-                self?.navigationItem.rightBarButtonItems?.first?.addSymbolEffect(.bounce)
-            }
+            UISelectionFeedbackGenerator().selectionChanged()
             self?.load(force: true)
         })
         refresh.accessibilityLabel = "刷新校园卡"

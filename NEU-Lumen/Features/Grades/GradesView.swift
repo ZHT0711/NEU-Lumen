@@ -43,11 +43,9 @@ final class CampusLearningController: UIViewController {
 
     private lazy var webButton = UIBarButtonItem(image: UIImage(systemName: "globe"),
         primaryAction: UIAction { [weak self] _ in self?.openPlatform() })
-    private lazy var refreshButton = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"),
+    private lazy var refreshButton: UIBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"),
         primaryAction: UIAction { [weak self] _ in
-            if !UIAccessibility.isReduceMotionEnabled {
-                self?.refreshButton.addSymbolEffect(.bounce)
-            }
+            UISelectionFeedbackGenerator().selectionChanged()
             Task { await self?.refresh() }
         })
 
