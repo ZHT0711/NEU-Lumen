@@ -394,9 +394,7 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
 
     private func cardContainer(rows: [UIView]) -> UIView {
         let card = UIView()
-        card.backgroundColor = .secondarySystemGroupedBackground
-        card.layer.cornerRadius = 18
-        card.layer.cornerCurve = .continuous
+        AppTheme.styleSectionCard(card)
         card.clipsToBounds = true
 
         let stack = UIStackView()

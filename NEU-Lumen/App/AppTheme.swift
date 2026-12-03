@@ -3,6 +3,12 @@ import UIKit
 
 /// 设计常量：东大蓝主题、多字重排版系统、课程色板、通用格式化。
 enum AppTheme {
+    static func styleSectionCard(_ card: UIView) {
+        card.backgroundColor = .secondarySystemGroupedBackground
+        card.layer.cornerRadius = 18
+        card.layer.cornerCurve = .continuous
+    }
+
     static func actionButton(prominent: Bool = true) -> UIButton.Configuration {
         if #available(iOS 26.0, *) {
             return prominent ? .prominentGlass() : .glass()

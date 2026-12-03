@@ -283,8 +283,7 @@ final class ScheduleSettingsController: UIViewController {
         let card = stack(children, spacing: 10)
         card.isLayoutMarginsRelativeArrangement = true
         card.directionalLayoutMargins = .init(top: 12, leading: 14, bottom: 12, trailing: 14)
-        card.backgroundColor = .secondarySystemGroupedBackground
-        card.layer.cornerRadius = 14
+        AppTheme.styleSectionCard(card)
         let body = stack([heading, card], spacing: 8)
         if let footer { body.addArrangedSubview(label(footer, font: .footnote, color: .secondaryLabel)) }
         return body
