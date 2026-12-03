@@ -69,7 +69,7 @@ final class CampusLearningController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "学习"
+        navigationItem.title = "学习"
         view.backgroundColor = .systemGroupedBackground
         navigationItem.rightBarButtonItems = [refreshButton, webButton]
         refreshButton.accessibilityLabel = "刷新学习数据"

@@ -1,5 +1,5 @@
 import CryptoKit
-import SwiftUI
+import UIKit
 
 struct ScheduledLiveActivitySelection {
     let event: ScheduledLiveActivityPlan.Event
@@ -25,88 +25,53 @@ struct ScheduledLiveActivitySelection {
     }
 }
 
-struct ScheduledLiveActivityButton: View {
-    @Environment(AppEnvironment.self) private var environment
-    @State private var confirmation: Confirmation?
-    @State private var showsConfirmation = false
-    @State private var error: String?
-    @State private var showsError = false
-    let selection: ScheduledLiveActivitySelection?
-
-    private struct Confirmation {
-        let selection: ScheduledLiveActivitySelection
-        let account: String
-        let epoch: UUID
-        let leadTimes: [Int]
-    }
-
-    init(course: CourseOccurrence) { selection = .course(course) }
-    init(exam: AcademicExam, term: String) { selection = .exam(exam, term: term) }
-
-    var body: some View {
-        if #available(iOS 26.0, *), let selection {
-            let manager = environment.liveActivityManager
-            if manager.scheduledCountdown?.event == selection.event {
-                Button("取消实时活动预约", systemImage: "timer") { manager.cancelScheduledCountdown() }
-                    .disabled(manager.isChangingScheduledCountdown)
-            } else if ScheduledLiveActivityPlan(event: selection.event, leadMinutes: 5, now: Date()) != nil {
-                Button("预约实时活动", systemImage: "timer") { prepareConfirmation(selection) }
-                    .disabled(manager.isChangingScheduledCountdown)
-                    .confirmationDialog("何时开始倒计时？", isPresented: $showsConfirmation,
-                                        titleVisibility: .visible, presenting: confirmation) { confirmation in
-                        ForEach(confirmation.leadTimes, id: \.self) { minutes in
-                            Button("提前 \(minutes) 分钟") { schedule(confirmation, leadMinutes: minutes) }
-                        }
-                        Button("取消", role: .cancel) {}
-                    } message: { confirmation in
-                        Text(explanation(for: confirmation.selection))
-                    }
-                    .alert("无法预约实时活动", isPresented: $showsError, presenting: error) { _ in
-                        Button("好", role: .cancel) {}
-                    } message: { message in
-                        Text(message)
-                    }
-            }
+@available(iOS 26.0, *)
+@MainActor
+extension ScheduledLiveActivitySelection {
+    func listRow(environment: AppEnvironment, presenter: UIViewController) -> CampusListRow? {
+        let manager = environment.liveActivityManager
+        if manager.scheduledCountdown?.event == event {
+            let cancel: (() -> Void)? = manager.isChangingScheduledCountdown ? nil : { manager.cancelScheduledCountdown() }
+            return .text("取消实时活动预约", icon: "timer", action: cancel)
         }
+        guard ScheduledLiveActivityPlan(event: event, leadMinutes: 5, now: Date()) != nil else { return nil }
+        let epoch = environment.session.requestEpoch
+        let action: (() -> Void)? = manager.isChangingScheduledCountdown ? nil : { [weak presenter] in
+            if let presenter { showLeadOptions(environment: environment, presenter: presenter, epoch: epoch) }
+        }
+        return .text("预约实时活动", icon: "timer", action: action)
     }
 
-    private func prepareConfirmation(_ selection: ScheduledLiveActivitySelection) {
-        let session = environment.session
-        guard session.phase == .loggedIn, let user = session.user else { return }
-        let account = user.sid.isEmpty ? user.uid : user.sid
+    private func showLeadOptions(environment: AppEnvironment, presenter: UIViewController, epoch: UUID) {
+        guard epoch == environment.session.requestEpoch, let account = environment.liveActivityAccount else { return }
         let now = Date()
         let leads = ScheduledLiveActivityPlan.leadTimes.filter {
-            ScheduledLiveActivityPlan(event: selection.event, leadMinutes: $0, now: now) != nil
+            ScheduledLiveActivityPlan(event: event, leadMinutes: $0, now: now) != nil
         }
-        guard !account.isEmpty, !leads.isEmpty else { return }
-        confirmation = .init(selection: selection, account: account, epoch: session.requestEpoch, leadTimes: leads)
-        showsConfirmation = true
-    }
-
-    private func explanation(for selection: ScheduledLiveActivitySelection) -> String {
-        let time = LiveActivityDataPolicy.dateText(selection.event.startsAt, format: "M月d日 HH:mm",
-                                                   calendar: CampusReminderPolicy.calendar)
+        guard !leads.isEmpty else { return }
+        let time = LiveActivityDataPolicy.dateText(event.startsAt, format: "M月d日 HH:mm", calendar: CampusReminderPolicy.calendar)
         let replacement = environment.liveActivityManager.scheduledCountdown != nil ? "本次会替换现有预约。" : ""
-        return "\(selection.label) · \(time)（北京时间）。届时系统会开始显示倒计时并发出提示。锁屏只显示倒计时，详细安排可在应用内查看。\(replacement)"
-    }
-
-    @available(iOS 26.0, *)
-    private func schedule(_ confirmation: Confirmation, leadMinutes: Int) {
-        let session = environment.session
-        let repository = environment.repository
-        let event = confirmation.selection.event
-        Task { @MainActor in
-            do {
-                try await environment.liveActivityManager.scheduleCountdown(event: event, leadMinutes: leadMinutes,
-                                                                            account: confirmation.account) {
-                    guard session.phase == .loggedIn, session.requestEpoch == confirmation.epoch,
-                          let user = session.user, (user.sid.isEmpty ? user.uid : user.sid) == confirmation.account else { return false }
-                    return repository.scheduledLiveActivityIsCurrent(event) == true
+        let message = "\(label) · \(time)（北京时间）。届时系统会开始显示倒计时并发出提示。锁屏只显示倒计时，详细安排可在应用内查看。\(replacement)"
+        let alert = UIAlertController(title: "何时开始倒计时？", message: message, preferredStyle: .alert)
+        for minutes in leads {
+            alert.addAction(UIAlertAction(title: "提前 \(minutes) 分钟", style: .default) { [weak presenter] _ in
+                Task { @MainActor in
+                    do {
+                        try await environment.liveActivityManager.scheduleCountdown(event: event, leadMinutes: minutes,
+                                                                                    account: account) {
+                            guard environment.session.requestEpoch == epoch, environment.liveActivityAccount == account else { return false }
+                            return environment.repository.scheduledLiveActivityIsCurrent(event) == true
+                        }
+                    } catch {
+                        guard let presenter, presenter.viewIfLoaded?.window != nil else { return }
+                        let alert = UIAlertController(title: "无法预约实时活动", message: error.localizedDescription, preferredStyle: .alert)
+                        alert.addAction(UIAlertAction(title: "好", style: .cancel))
+                        presenter.present(alert, animated: true)
+                    }
                 }
-            } catch {
-                self.error = error.localizedDescription
-                showsError = true
-            }
+            })
         }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        presenter.present(alert, animated: true)
     }
 }

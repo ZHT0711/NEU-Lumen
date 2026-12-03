@@ -320,24 +320,23 @@ private final class FixtureSceneDelegate: UIResponder, UIWindowSceneDelegate {
 }
 
 @MainActor private func verifyUIKitTabs() throws {
-    func find(in controller: UIViewController) -> UITabBarController? {
-        (controller as? UITabBarController) ?? controller.children.lazy.compactMap { find(in: $0) }.first
+    func find(in controller: UIViewController) -> CampusMainTabController? {
+        (controller as? CampusMainTabController) ?? controller.children.lazy.compactMap { find(in: $0) }.first
     }
     let result = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }
         .lazy.compactMap { find(in: $0) }.first
-    guard let result, result.viewControllers?.count == 5, result.selectedIndex == 0,
-          result.tabBar.items?.compactMap(\.title) == ["首页", "课表", "服务", "学习", "我的"],
-          let home = result.viewControllers?[0] as? UINavigationController,
-          home.viewControllers.first is CampusHomeController,
-          let schedule = result.viewControllers?[1] as? UINavigationController,
-          schedule.viewControllers.first is CampusScheduleController,
-          let services = result.viewControllers?[2] as? UINavigationController,
-          services.viewControllers.first is ServiceDirectoryController,
-          let learning = result.viewControllers?[3] as? UINavigationController,
-          learning.viewControllers.first is CampusLearningController,
-          let profile = result.viewControllers?[4] as? UINavigationController,
-          profile.viewControllers.first is CampusProfileController else {
-        throw NetworkError(message: "Main scene did not mount all five UIKit tabs")
+    guard let result else { throw NetworkError(message: "Main scene has no UIKit tab controller") }
+    let tabs = result.viewControllers ?? []
+    let titles = result.tabBar.items?.compactMap(\.title) ?? []
+    let roots = tabs.compactMap { ($0 as? UINavigationController)?.viewControllers.first }
+    let expectedTypes: [UIViewController.Type] = [CampusHomeController.self, CampusScheduleController.self,
+                                                   ServiceDirectoryController.self, CampusLearningController.self,
+                                                   CampusProfileController.self]
+    let expectedRoots = expectedTypes.map { String(describing: $0) }
+    let rootTypes = roots.map { String(describing: type(of: $0)) }
+    guard tabs.count == 5, result.selectedIndex == 0, titles == ["首页", "课表", "服务", "学习", "我的"],
+          rootTypes == expectedRoots else {
+        throw NetworkError(message: "UIKit tabs: selected=\(result.selectedIndex), count=\(tabs.count), titles=\(titles), roots=\(rootTypes)")
     }
 }
 
@@ -395,14 +394,14 @@ struct UIValidationRoot: View {
                 case "holidays": ScheduleSettingsSheet()
                 case "calendar": SystemCalendarSheet(sunday: Semester.weekStart(forDay: Date()))
                 case "grades", "mooc", "chaoxing": GradesView()
-                case "card": NavigationStack { CardView() }
+                case "card": CardView()
                 case "native-ecode": NavigationStack { NativeECodeView().nativeUIFixtureCaption("模拟器合成校园码 · 不是有效身份或付款凭证") }
                 case "live-activity", "live-activity-custom": NavigationStack { LiveActivitySettingsView() }
                 case "academic-center": NativeServiceNavigationFixture(service: .academic, caption: "模拟器合成学业查询 · 非真实账号数据")
                 case "academic-calendar": NavigationStack { AcademicCalendarView().nativeUIFixtureCaption("模拟器合成校历与周次 · 非学校实际安排") }
                 case "academic-plan": NavigationStack { PersonalAcademicProgramDetail(program: PersonalAcademicProgram(id: "SYNTH-PROGRAM", name: "合成个人培养方案 · UI 验证", minimumCredits: "154", facts: [])).nativeUIFixtureCaption("模拟器合成培养方案 · 非真实修读记录") }
                 case "academic-services": NavigationStack { AcademicServicesView().nativeUIFixtureCaption("模拟器合成功能目录 · 非账号实际权限") }
-                case "academic-exams": NavigationStack { AcademicExamsView().nativeUIFixtureCaption("模拟器合成考试 · 非真实考试安排") }
+                case "academic-exams": NavigationStack { AcademicExamsView().navigationTitle("考试安排").nativeUIFixtureCaption("模拟器合成考试 · 非真实考试安排") }
                 case "notifications": CampusReminderView().nativeUIFixtureCaption("模拟器合成提醒设置 · 非系统通知到达证明")
                 case "native-payment", "native-electricity", "native-bills": NavigationStack { NativeServiceHost(initial: .payment).nativeUIFixtureCaption("模拟器合成缴费账户 · 非真实账单") }
                 case "native-analysis": NativeServiceNavigationFixture(service: .analysis, caption: "模拟器合成成绩分析 · 非真实修读记录")

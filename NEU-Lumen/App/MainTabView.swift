@@ -29,11 +29,11 @@ enum AppTab: CaseIterable, Hashable {
 @MainActor
 final class CampusMainTabController: UITabBarController, UITabBarControllerDelegate {
     private enum ActivityDestination {
-        case reminders, widgetSettings, todaySchedule, hosted(HostedActivityDestination)
+        case reminders, widgetSettings, todaySchedule, exams, card, hosted(HostedActivityDestination)
     }
 
     private enum HostedActivityDestination {
-        case settings, card, exams, service(NativeCampusService)
+        case settings, service(NativeCampusService)
     }
 
     private let environment: AppEnvironment
@@ -57,9 +57,11 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
         delegate = self
         view.tintColor = AppTheme.tintColor
         setViewControllers(AppTab.allCases.map { tab in
-            let page = controller(for: tab)
-            page.tabBarItem = UITabBarItem(title: tab.title, image: UIImage(systemName: tab.symbol), selectedImage: nil)
-            return page
+            let navigation = controller(for: tab)
+            let image = UIImage(systemName: tab.symbol)
+            navigation.viewControllers.first?.tabBarItem = UITabBarItem(title: tab.title, image: image, selectedImage: nil)
+            navigation.tabBarItem = UITabBarItem(title: tab.title, image: image, selectedImage: nil)
+            return navigation
         }, animated: false)
         customizableViewControllers = []
         if #available(iOS 17.5, *) { selectionFeedback = UISelectionFeedbackGenerator(view: tabBar) }
@@ -116,10 +118,10 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
             destination = .hosted(.settings)
         } else if url.host == "activity" {
             switch url.path {
-            case "/card": destination = .hosted(.card)
+            case "/card": destination = .card
             case "/reminders": destination = .reminders
             case "/widget-settings": destination = .widgetSettings
-            case "/exams": destination = .hosted(.exams)
+            case "/exams": destination = .exams
             case "/services":
                 navigation.selection = .services
                 let name = parameters.first { $0.name == "native" }?.value
@@ -170,6 +172,14 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
             let agenda = NativeAgendaController(environment: environment, sceneState: sceneState, showCoursesFirst: true)
             agenda.onClose = { [weak agenda] in agenda?.dismiss(animated: true) }
             controller = UINavigationController(rootViewController: agenda)
+        case .exams:
+            let exams = AcademicExamsController(environment: environment, sceneState: sceneState)
+            exams.onClose = { [weak exams] in exams?.dismiss(animated: true) }
+            controller = UINavigationController(rootViewController: exams)
+        case .card:
+            let card = CampusCardController(environment: environment, sceneState: sceneState)
+            card.onClose = { [weak card] in card?.dismiss(animated: true) }
+            controller = UINavigationController(rootViewController: card)
         case .hosted(let page):
             controller = host(NavigationStack {
                 activityContent(page)
@@ -189,13 +199,11 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
     @ViewBuilder private func activityContent(_ destination: HostedActivityDestination) -> some View {
         switch destination {
         case .settings: LiveActivitySettingsView()
-        case .card: CardView()
-        case .exams: AcademicExamsView()
         case .service(let service): NativeServiceHost(initial: service)
         }
     }
 
-    private func controller(for tab: AppTab) -> UIViewController {
+    private func controller(for tab: AppTab) -> UINavigationController {
         let navigation = self.navigation
         let tabBarRequest: @MainActor (Bool, UUID) -> Void = { hidden, request in
             navigation.setBarHidden(hidden, for: tab, request: request)

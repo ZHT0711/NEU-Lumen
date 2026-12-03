@@ -21,7 +21,7 @@ final class CampusNavigationController: UINavigationController, UINavigationCont
                                                             environment: environment, sceneState: sceneState)
             browser.modalPresentationStyle = .fullScreen
             present(browser, animated: true)
-        case .card: pushHosted(CardView(), environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
+        case .card: pushViewController(CampusCardController(environment: environment, sceneState: sceneState), animated: true)
         case .academic: pushHosted(AcademicCenterView(), environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
         case .ecode: pushHosted(NativeECodeView(), environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
         case .nativeService(let service):

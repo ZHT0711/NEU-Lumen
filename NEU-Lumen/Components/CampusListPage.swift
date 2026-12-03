@@ -1,4 +1,3 @@
-import SwiftUI
 import UIKit
 
 @MainActor
@@ -82,25 +81,6 @@ final class CampusSegmentedControl: UISegmentedControl {
     @objc private func selectionChanged() {
         UISelectionFeedbackGenerator().selectionChanged()
         onSelect?(selectedSegmentIndex)
-    }
-}
-
-struct CampusListPage: UIViewControllerRepresentable {
-    var sections: [CampusListSection]
-    var refresh: (() async -> Void)?
-    @Environment(\.tabBarScrollActivity) private var scrollActivity
-
-    init(sections: [CampusListSection], refresh: (() async -> Void)? = nil) {
-        self.sections = sections
-        self.refresh = refresh
-    }
-
-    func makeUIViewController(context: Context) -> CampusListController {
-        CampusListController()
-    }
-
-    func updateUIViewController(_ controller: CampusListController, context: Context) {
-        controller.apply(sections: sections, refresh: refresh, scrollActivity: scrollActivity)
     }
 }
 

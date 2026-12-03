@@ -81,7 +81,7 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "服务大厅"
+        navigationItem.title = "服务大厅"
         navigationItem.largeTitleDisplayMode = .never
         view.backgroundColor = .systemGroupedBackground
         view.tintColor = AppTheme.tintColor

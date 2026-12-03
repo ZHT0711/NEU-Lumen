@@ -31,7 +31,7 @@ final class CampusProfileController: CampusListController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "我的"
+        navigationItem.title = "我的"
         navigationItem.rightBarButtonItem = refreshButton
         refreshButton.accessibilityLabel = "刷新个人资料"
         observe()

@@ -179,75 +179,233 @@ final class AcademicDirectoryController: UIViewController, UISearchBarDelegate {
     }
 }
 
-struct AcademicExamsView: View {
+struct AcademicExamsView: UIViewControllerRepresentable {
     @Environment(AppEnvironment.self) private var environment
-    @State private var term = ""
-    @State private var query = ""
+    @Environment(\.scenePhase) private var phase
+    @State private var sceneState = CampusSceneState()
+
+    func makeUIViewController(context: Context) -> AcademicExamsController {
+        sceneState.phase = phase
+        return AcademicExamsController(environment: environment, sceneState: sceneState)
+    }
+
+    func updateUIViewController(_ controller: AcademicExamsController, context: Context) {
+        let next = phase
+        guard sceneState.phase != next else { return }
+        Task { @MainActor in sceneState.phase = next }
+    }
+}
+
+final class AcademicExamsController: UIViewController, UISearchBarDelegate {
+    private let environment: AppEnvironment
+    private let sceneState: CampusSceneState
+    private let list = CampusListController()
+    private let termMenu = UIButton(type: .system)
+    private let search = UISearchBar()
+    private var selectedTerm: String?
+    private var requestedTerm: String?
+    private var accountEpoch: UUID?
+    private var networkRevision: Int?
+    private var termsTask: Task<Void, Never>?
+    private var examTask: Task<Void, Never>?
     private var repo: PortalRepository { environment.repository }
-    private var exams: [AcademicExam] {
-        repo.academicExams(term: term).filter {
+    private var term: AcademicTerm? {
+        repo.academicTerms.first { $0.code == selectedTerm } ??
+            repo.academicTerms.first { $0.current } ?? repo.academicTerms.first
+    }
+    var onClose: (() -> Void)?
+
+    init(environment: AppEnvironment, sceneState: CampusSceneState) {
+        self.environment = environment
+        self.sceneState = sceneState
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    deinit {
+        termsTask?.cancel()
+        examTask?.cancel()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "考试安排"
+        view.backgroundColor = .systemGroupedBackground
+        navigationItem.largeTitleDisplayMode = .never
+        if onClose != nil {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done,
+                primaryAction: UIAction { [weak self] _ in self?.onClose?() })
+        }
+        search.placeholder = "搜索课程、地点或考试类型"
+        search.autocorrectionType = .no
+        search.searchBarStyle = .minimal
+        search.delegate = self
+        termMenu.contentHorizontalAlignment = .leading
+        termMenu.showsMenuAsPrimaryAction = true
+        termMenu.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+
+        addChild(list)
+        let elements = UIStackView(arrangedSubviews: [search, termMenu, list.view])
+        elements.axis = .vertical
+        elements.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(elements)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            elements.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            elements.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            elements.topAnchor.constraint(equalTo: safe.topAnchor),
+            elements.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+        ])
+        list.didMove(toParent: self)
+        observe()
+    }
+
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) { render() }
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
+
+    private func observe() {
+        let (epoch, network, code, state, error, sections) = withObservationTracking {
+            let code = term?.code ?? ""
+            return (environment.session.requestEpoch, environment.session.networkRevision, code,
+                    repo.academicExamsState(term: code), repo.academicExamsError(term: code), makeSections())
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observe() }
+        }
+        let previousNetwork = networkRevision
+        networkRevision = network
+        if accountEpoch != epoch {
+            if accountEpoch != nil { presentedViewController?.dismiss(animated: false) }
+            accountEpoch = epoch
+            selectedTerm = nil
+            requestedTerm = nil
+            search.text = nil
+            loadTerms(force: false)
+            loadExams(term?.code ?? "")
+            render()
+        } else {
+            if previousNetwork != network, error != nil || state == .loading { loadExams(code, force: true) }
+            else { loadExams(code) }
+            apply(sections)
+        }
+    }
+
+    private func loadTerms(force: Bool) {
+        termsTask?.cancel()
+        termsTask = Task { [weak self, repo] in
+            await repo.loadAcademicQuery(.terms, force: force)
+            guard let self, !Task.isCancelled else { return }
+            if force { self.selectedTerm = nil }
+            self.loadExams(self.term?.code ?? "")
+            self.render()
+        }
+    }
+
+    private func loadExams(_ code: String, force: Bool = false) {
+        guard requestedTerm != code || force else { return }
+        requestedTerm = code
+        examTask?.cancel()
+        guard !code.isEmpty else { return }
+        examTask = Task { [repo] in await repo.loadAcademicExams(term: code, force: force) }
+    }
+
+    private func render() { apply(makeSections()) }
+
+    private func apply(_ sections: [CampusListSection]) {
+        updateTermMenu()
+        list.apply(sections: sections, refresh: { [weak self] in
+            guard let self else { return }
+            if let code = self.term?.code { await self.repo.loadAcademicExams(term: code, force: true) }
+            else { await self.repo.loadAcademicQuery(.terms, force: true) }
+        }, scrollActivity: nil)
+    }
+
+    private func makeSections() -> [CampusListSection] {
+        let code = term?.code ?? ""
+        let query = (search.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let exams = repo.academicExams(term: code).filter {
             query.isEmpty || [$0.title, $0.place, $0.type].contains { $0.localizedCaseInsensitiveContains(query) }
         }.sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
+        var rows: [CampusListRow] = [
+            .text("查询其他考试与报名业务", icon: "square.grid.2x2", action: { [weak self] in self?.openDirectory() })
+        ]
+        if case .failed(let message) = repo.academicState(for: .terms) {
+            rows.append(.text("重新读取学校学期", detail: message, icon: "exclamationmark.triangle", tint: .systemOrange,
+                              action: { [weak self] in self?.loadTerms(force: true) }))
+        }
+        let state = repo.academicExamsState(term: code)
+        if state == .loading { rows.append(.text("读取学校考试安排…", icon: "arrow.clockwise")) }
+        if let error = repo.academicExamsError(term: code) {
+            rows.append(.text("重新读取考试安排", detail: error, icon: "exclamationmark.triangle", tint: .systemOrange,
+                              action: { [weak self] in self?.loadExams(code, force: true) }))
+        }
+        if let date = repo.academicExamsDate(term: code) {
+            rows.append(.text("学校考试安排", detail: date.formatted(date: .abbreviated, time: .shortened)))
+        }
+        if exams.isEmpty, state == .loaded {
+            rows.append(.text("暂无已发布的考试安排", detail: "学校未提供具体时间的考试不会安排定时通知。",
+                              icon: "calendar.badge.checkmark"))
+        }
+        return [CampusListSection(rows: rows)] + exams.map { examSection($0, term: code) }
     }
-    var body: some View {
-        List {
-            Section {
-                Picker("考试学期", selection: $term) { ForEach(repo.academicTerms) { Text($0.name).tag($0.code) } }
-                    .onChange(of: term) { old, new in if old != new, !new.isEmpty { Task { await repo.loadAcademicExams(term: new) } } }
-                NavigationLink("查询其他考试与报名业务") { AcademicServicesView() }
+
+    private func examSection(_ exam: AcademicExam, term: String) -> CampusListSection {
+        var rows: [CampusListRow] = []
+        if !exam.type.isEmpty { rows.append(.text("考试类型", detail: exam.type)) }
+        rows += [
+            .text("日期", detail: exam.dateText.isEmpty ? "学校未提供" : exam.dateText),
+            .text("时间", detail: exam.timeText.isEmpty ? "学校未提供" : exam.timeText),
+            .text("地点", detail: exam.place.isEmpty ? "学校未提供" : exam.place)
+        ]
+        if !exam.seat.isEmpty { rows.append(.text("座位号", detail: exam.seat)) }
+        if !exam.teachers.isEmpty { rows.append(.text("监考教师", detail: exam.teachers)) }
+        if let date = exam.start {
+            rows.append(.text(date > Date() ? "可在“提醒与通知”中开启考试提醒" : "此考试时间已过"))
+        }
+        if #available(iOS 26.0, *) {
+            if let alarm = AcademicExamAlarmController.listRow(exam: exam, term: term, environment: environment, presenter: self) {
+                rows.append(alarm)
             }
-            if case .failed(let message) = repo.academicState(for: .terms) {
-                Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                Button("重新读取学校学期") {
-                    Task {
-                        await repo.loadAcademicQuery(.terms, force: true)
-                        term = (repo.academicTerms.first { $0.current } ?? repo.academicTerms.first)?.code ?? ""
-                    }
-                }
-            }
-            if repo.academicExamsState(term: term) == .loading { ProgressView("读取学校考试安排…") }
-            if let error = repo.academicExamsError(term: term) {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                Button("重新读取考试安排") { Task { await repo.loadAcademicExams(term: term, force: true) } }
-            }
-            if let date = repo.academicExamsDate(term: term) {
-                Text("学校考试安排 · " + date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
-            }
-            if exams.isEmpty, repo.academicExamsState(term: term) == .loaded {
-                ContentUnavailableView("暂无已发布的考试安排", systemImage: "calendar.badge.checkmark", description: Text("学校未提供具体时间的考试不会安排定时通知。"))
-            }
-            ForEach(exams) { exam in
-                Section {
-                    Text(exam.title).font(.headline)
-                    if !exam.type.isEmpty { LabeledContent("考试类型", value: exam.type) }
-                    LabeledContent("日期", value: exam.dateText.isEmpty ? "学校未提供" : exam.dateText)
-                    LabeledContent("时间", value: exam.timeText.isEmpty ? "学校未提供" : exam.timeText)
-                    LabeledContent("地点", value: exam.place.isEmpty ? "学校未提供" : exam.place)
-                    if !exam.seat.isEmpty { LabeledContent("座位号", value: exam.seat) }
-                    if !exam.teachers.isEmpty { LabeledContent("监考教师", value: exam.teachers) }
-                    if let date = exam.start {
-                        Text(date > Date() ? "可在“提醒与通知”中开启考试提醒" : "此考试时间已过")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if #available(iOS 26.0, *) {
-                        AcademicExamAlarmRow(exam: exam, term: term)
-                        ScheduledLiveActivityButton(exam: exam, term: term)
-                    }
-                }.textSelection(.enabled)
+            if let activity = ScheduledLiveActivitySelection.exam(exam, term: term)?.listRow(environment: environment, presenter: self) {
+                rows.append(activity)
             }
         }
-        .navigationTitle("考试安排").navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: "搜索课程、地点或考试类型")
-        .task(id: environment.session.requestEpoch) {
-            await repo.loadAcademicQuery(.terms)
-            term = (repo.academicTerms.first { $0.current } ?? repo.academicTerms.first)?.code ?? ""
-            if !term.isEmpty { await repo.loadAcademicExams(term: term) }
-        }
-        .refreshable { await repo.loadAcademicExams(term: term, force: true) }
-        .onChange(of: environment.session.networkRevision) { _, _ in
-            if repo.academicExamsError(term: term) != nil || repo.academicExamsState(term: term) == .loading {
-                Task { await repo.loadAcademicExams(term: term, force: true) }
+        return CampusListSection(title: exam.title, rows: rows)
+    }
+
+    private func updateTermMenu() {
+        let current = term
+        var style = UIButton.Configuration.plain()
+        style.title = "考试学期 · " + (current?.name ?? "尚未读取")
+        style.image = UIImage(systemName: "chevron.up.chevron.down")
+        style.imagePadding = 8
+        termMenu.configuration = style
+        termMenu.accessibilityLabel = "考试学期"
+        termMenu.accessibilityValue = current?.name
+        let terms = repo.academicTerms
+        termMenu.isEnabled = !terms.isEmpty
+        termMenu.menu = UIMenu(options: .singleSelection, children: terms.map { item in
+            UIAction(title: item.name, state: item.code == current?.code ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                self.selectedTerm = item.code
+                self.loadExams(item.code)
+                self.render()
             }
+        })
+    }
+
+    private func openDirectory() {
+        let page = AcademicDirectoryController(environment: environment) { _ in }
+        page.title = "全部教务功能"
+        page.navigationItem.largeTitleDisplayMode = .never
+        page.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done,
+            primaryAction: UIAction { [weak page] _ in page?.dismiss(animated: true) })
+        page.open = { [weak self, weak page] url in
+            guard let self, let page else { return }
+            let browser = PortalBrowserController.navigation(request: .init(url: url, nativeService: .academic),
+                                                            environment: self.environment, sceneState: self.sceneState)
+            page.present(browser, animated: true)
         }
+        present(UINavigationController(rootViewController: page), animated: true)
     }
 }

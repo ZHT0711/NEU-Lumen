@@ -56,7 +56,7 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "课表"
+        navigationItem.title = "课表"
         navigationItem.largeTitleDisplayMode = .never
         let settings = UIBarButtonItem(image: UIImage(systemName: "slider.horizontal.3"), menu: UIMenu(children: [
             UIAction(title: "学期、节假日与调课", image: UIImage(systemName: "sun.max")) { [weak self] _ in

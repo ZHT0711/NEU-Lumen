@@ -40,7 +40,7 @@ class HomeCardEntryTests(unittest.TestCase):
         self.assertIn('identifier: "home.card"', tile)
 
     def test_native_card_destination_remains_available(self):
-        self.assertRegex(NAVIGATION, r"case \.card:\s*pushHosted\(CardView\(\)")
+        self.assertRegex(NAVIGATION, r"case \.card:\s*pushViewController\(CampusCardController\(")
         self.assertIn("CampusHomeController: CampusListController", HOME)
         self.assertIn("CampusNavigationController", HOME)
 
@@ -56,41 +56,41 @@ class HomeCardEntryTests(unittest.TestCase):
         self.assertIn("case .loading:", subtitle)
 
     def test_recharge_is_an_independent_explicit_control(self):
-        body = block(CARD, "var body: some View")
-        self.assertRegex(body, r"balanceCard\s+rechargeEntry")
+        body = block(CARD, "private func makeSections()")
+        self.assertIn("[balanceCard, rechargeEntry]", body)
         self.assertLess(body.index("rechargeEntry"), body.index("billsSection"))
         entry = block(CARD, "private var rechargeEntry:")
-        self.assertIn('Button("校园卡充值", systemImage:', entry)
-        self.assertEqual(block(entry, "Button(").strip(), "showCardRecharge = true")
-        self.assertIn(".buttonStyle(.bordered)", entry)
-        self.assertIn(".frame(minHeight: 44)", entry)
-        self.assertIn('.accessibilityIdentifier("card.recharge")', entry)
-        self.assertIn(".accessibilityHint(", entry)
-        self.assertNotIn("showCardRecharge", block(CARD, "private var balanceCard:"))
+        self.assertIn('style.title = "校园卡充值"', entry)
+        self.assertIn("self?.openRecharge()", entry)
+        self.assertIn("for: .primaryActionTriggered", entry)
+        self.assertIn("greaterThanOrEqualToConstant: 44", entry)
+        self.assertIn('button.accessibilityIdentifier = "card.recharge"', entry)
+        self.assertIn("button.accessibilityHint", entry)
+        self.assertNotIn("openRecharge", block(CARD, "private var balanceCard:"))
 
     def test_recharge_sheet_reuses_the_payment_browser(self):
-        self.assertIn("@State private var showCardRecharge = false", CARD)
-        sheet = block(CARD, ".sheet(isPresented: $showCardRecharge)")
-        self.assertIn("NavigationStack", sheet)
-        self.assertIn("PortalWebViewScreen(url: CampusPaymentEntry.cardRecharge, nativeService: .payment)", sheet)
-        self.assertNotIn("cardMode:", sheet)
-        self.assertNotIn("cardQuery:", sheet)
+        route = block(CARD, "private func openRecharge()")
+        self.assertIn("openBrowser(.init(url: CampusPaymentEntry.cardRecharge, nativeService: .payment))", route)
+        self.assertNotIn("cardMode:", route)
+        self.assertNotIn("cardQuery:", route)
+        browser = block(CARD, "private func openBrowser(")
+        self.assertIn("PortalBrowserController.navigation(request: request", browser)
+        self.assertIn("present(browser, animated: true)", browser)
         self.assertEqual(CARD.count("CampusPaymentEntry.cardRecharge"), 1)
 
     def test_recharge_does_not_create_or_submit_a_payment(self):
-        # Only a user button can enable presentation; initial state is false.
-        self.assertEqual(CARD.count("showCardRecharge = true"), 1)
+        self.assertEqual(CARD.count("self?.openRecharge()"), 1)
         entry = block(CARD, "private var rechargeEntry:")
-        sheet = block(CARD, ".sheet(isPresented: $showCardRecharge)")
-        for source in (entry, sheet):
+        route = block(CARD, "private func openRecharge()")
+        for source in (entry, route):
             self.assertNotRegex(source, r"URLSession|WKWebView|evaluateJavaScript|\.submit\(|\.click\(|httpMethod|URL\(string:")
         self.assertNotIn("https://pay.neu.edu.cn", HOME + CARD)
-        task = block(CARD, ".task(id:")
-        self.assertNotIn("showCardRecharge", task)
-        self.assertNotIn("CampusPaymentEntry.cardRecharge", task)
+        refresh = block(CARD, "private func refresh(")
+        self.assertNotIn("openRecharge", refresh)
+        self.assertNotIn("CampusPaymentEntry.cardRecharge", refresh)
 
     def test_all_original_overview_sections_and_queries_remain(self):
-        body = block(CARD, "var body: some View")
+        body = block(CARD, "private func makeSections()")
         sections = ["balanceCard", "billsSection", "querySection", "netSection", "electricSection"]
         positions = [body.index(section) for section in sections]
         self.assertEqual(positions, sorted(positions))
@@ -98,46 +98,47 @@ class HomeCardEntryTests(unittest.TestCase):
         for token in ("repo.cardBalance", "balance?.subsidy", "balance?.status", "repo.cardState"):
             self.assertIn(token, balance)
         bills = block(CARD, "private var billsSection:")
-        for token in ("repo.shiftBillsMonth(-1)", "repo.shiftBillsMonth(1)", "Chart(spends)",
-                      "repo.cardBills.enumerated()", "repo.billTruncated", "repo.billsWarning", "repo.billsUpdatedAt"):
+        for token in ("repo.daySpends()", "CardSpendingChart(spends: spends)", "repo.cardBills.map",
+                      "repo.billTruncated", "repo.billsWarning", "repo.billsUpdatedAt"):
             self.assertIn(token, bills)
+        month = block(CARD, "private func monthToolbar(")
+        self.assertIn("repo.shiftBillsMonth(-1)", month)
+        self.assertIn("repo.shiftBillsMonth(1)", month)
         self.assertNotIn("cardBills.prefix(", bills)
         queries = block(CARD, "private var querySection:")
         for title in ("存款信息查询", "补助信息查询", "圈存信息查询", "取款信息查询",
                       "消费信息查询", "交易汇总信息", "捡到卡信息"):
             self.assertIn(title, queries)
-        self.assertIn("cardQuery = title", queries)
-        self.assertIn("showCardWeb = true", queries)
-        self.assertIn("cardMode: true, cardQuery: cardQuery", CARD)
+        self.assertIn("openCardWeb(query: title)", queries)
+        self.assertIn("cardMode: true, cardQuery: query", CARD)
 
     def test_electricity_room_binding_and_net_data_are_preserved(self):
         electric = block(CARD, "private var electricSection:")
-        for token in ("repo.electricRoomCode = roomDraft", "ElectricRoomKey.isValid(roomDraft)",
-                      "ElectricRoomKey.normalize(roomDraft) != repo.electricRoomCode",
-                      "roomDraft = repo.electricRoomCode", "editingRoom = true", "editingRoom = false",
-                      "repo.loadElectric(force: true)", "info.unbound", "info.remainKwh", "info.lastReadAt"):
+        for token in ("repo.electricRoomCode", "repo.loadElectric(force: true)", "info.unbound", "info.remainKwh", "info.lastReadAt"):
             self.assertIn(token, electric)
-        self.assertIn('Button("缴纳电费", systemImage: "bolt.fill") { electricityWeb = true }', electric)
-        sheet = block(CARD, ".sheet(isPresented: $electricityWeb)")
-        self.assertIn("PortalWebViewScreen(url: CampusPaymentEntry.electricity, nativeService: .payment)", sheet)
+        self.assertIn('openElectricityPayment()', electric)
+        room = block(CARD, "private func editRoom()")
+        for token in ("field.text = repo.electricRoomCode", "ElectricRoomKey.isValid(roomDraft)",
+                      "self.environment.session.requestEpoch == expectedEpoch", "repo.electricRoomCode = roomDraft",
+                      "repo.loadElectric(force: true)", 'UIAlertAction(title: "取消", style: .cancel)'):
+            self.assertIn(token, room)
+        route = block(CARD, "private func openElectricityPayment()")
+        self.assertIn("openBrowser(.init(url: CampusPaymentEntry.electricity, nativeService: .payment))", route)
         net = block(CARD, "private var netSection:")
         for token in ("repo.netInfo", "$0.balance", "net?.usedFlowText", "net?.monthTimes", "repo.loadNetInfo(force: true)"):
             self.assertIn(token, net)
 
     def test_account_refresh_and_cached_data_provenance_remain(self):
-        task = block(CARD, ".task(id:")
-        for token in ("repo.ensureLoadedForCurrentUser()", "roomDraft = repo.electricRoomCode",
-                      "editingRoom = false", "repo.loadCardOverview()",
-                      "repo.loadBills(year: repo.billsYear, month: repo.billsMonth)"):
-            self.assertIn(token, task)
-        refresh = block(CARD, ".refreshable")
-        self.assertIn("repo.loadCardOverview(force: true)", refresh)
-        self.assertIn("repo.loadBills(year: repo.billsYear, month: repo.billsMonth, force: true)", refresh)
+        observe = block(CARD, "private func observe()")
+        for token in ("environment.session.requestEpoch", "load(force: false)", "self?.refresh(force: true)"):
+            self.assertIn(token, observe)
+        refresh = block(CARD, "private func refresh(")
+        for token in ("repo.ensureLoadedForCurrentUser()", "repo.loadCardOverview(force: force)",
+                      "repo.loadBills(year: repo.billsYear, month: repo.billsMonth, force: force)"):
+            self.assertIn(token, refresh)
         for prefix in ("card", "bills", "net", "electric"):
             self.assertIn(f"repo.{prefix}Warning", CARD)
             self.assertIn(f"repo.{prefix}UpdatedAt", CARD)
-        self.assertIn("environment.session.user?.sid", CARD)
-        self.assertIn("environment.session.user?.uid", CARD)
 
 
 if __name__ == "__main__":

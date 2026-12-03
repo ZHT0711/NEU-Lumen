@@ -65,7 +65,7 @@ final class CourseDetailController: CampusListController {
         } else {
             selection = .course(occurrence)
         }
-        if #available(iOS 26.0, *), let selection, let row = activityRow(for: selection) { rows.append(row) }
+        if #available(iOS 26.0, *), let selection, let row = selection.listRow(environment: environment, presenter: self) { rows.append(row) }
         if !slot.room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             rows.append(.text("楼内导航 · Pathly", icon: "figure.walk", action: { [weak self] in self?.openNavigation() }))
         }
@@ -81,59 +81,6 @@ final class CourseDetailController: CampusListController {
             ]))
         }
         return [CampusListSection(rows: rows)] + sections
-    }
-
-    @available(iOS 26.0, *)
-    private func activityRow(for selection: ScheduledLiveActivitySelection) -> CampusListRow? {
-        let manager = environment.liveActivityManager
-        if manager.scheduledCountdown?.event == selection.event {
-            let cancel: (() -> Void)? = manager.isChangingScheduledCountdown ? nil : { manager.cancelScheduledCountdown() }
-            return .text("取消实时活动预约", icon: "timer", action: cancel)
-        }
-        guard ScheduledLiveActivityPlan(event: selection.event, leadMinutes: 5, now: Date()) != nil else { return nil }
-        let action: (() -> Void)? = manager.isChangingScheduledCountdown ? nil : { [weak self] in self?.prepareCountdown(selection) }
-        return .text("预约实时活动", icon: "timer", action: action)
-    }
-
-    @available(iOS 26.0, *)
-    private func prepareCountdown(_ selection: ScheduledLiveActivitySelection) {
-        let account = environment.liveActivityAccount
-        guard let account, epoch == environment.session.requestEpoch else { return }
-        let now = Date()
-        let leads = ScheduledLiveActivityPlan.leadTimes.filter {
-            ScheduledLiveActivityPlan(event: selection.event, leadMinutes: $0, now: now) != nil
-        }
-        guard !leads.isEmpty else { return }
-        let time = LiveActivityDataPolicy.dateText(selection.event.startsAt, format: "M月d日 HH:mm",
-                                                   calendar: CampusReminderPolicy.calendar)
-        let replacement = environment.liveActivityManager.scheduledCountdown != nil ? "本次会替换现有预约。" : ""
-        let message = "\(selection.label) · \(time)（北京时间）。届时系统会开始显示倒计时并发出提示。锁屏只显示倒计时，详细安排可在应用内查看。\(replacement)"
-        let alert = UIAlertController(title: "何时开始倒计时？", message: message, preferredStyle: .alert)
-        for minutes in leads {
-            alert.addAction(UIAlertAction(title: "提前 \(minutes) 分钟", style: .default) { [weak self] _ in
-                self?.scheduleCountdown(selection.event, minutes: minutes, account: account)
-            })
-        }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        present(alert, animated: true)
-    }
-
-    @available(iOS 26.0, *)
-    private func scheduleCountdown(_ event: ScheduledLiveActivityPlan.Event, minutes: Int, account: String) {
-        Task { [weak self, environment, epoch] in
-            do {
-                try await environment.liveActivityManager.scheduleCountdown(event: event, leadMinutes: minutes,
-                                                                            account: account) {
-                    guard environment.session.requestEpoch == epoch, environment.liveActivityAccount == account else { return false }
-                    return environment.repository.scheduledLiveActivityIsCurrent(event) == true
-                }
-            } catch {
-                guard let self, self.viewIfLoaded?.window != nil else { return }
-                let alert = UIAlertController(title: "无法预约实时活动", message: error.localizedDescription, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "好", style: .cancel))
-                self.present(alert, animated: true)
-            }
-        }
     }
 
     private func openNavigation() {

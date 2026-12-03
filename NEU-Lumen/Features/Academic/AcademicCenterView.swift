@@ -17,7 +17,7 @@ struct AcademicCenterView: View {
         }
         .navigationDestination(item: $destination) { entry in
             switch entry {
-            case .exams: AcademicExamsView()
+            case .exams: AcademicExamsView().navigationTitle("考试安排").navigationBarTitleDisplayMode(.inline)
             case .calendar: AcademicCalendarView()
             case .plan: AcademicPlanView()
             case .directory: AcademicServicesView()

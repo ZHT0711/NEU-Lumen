@@ -49,7 +49,7 @@ final class CampusHomeController: CampusListController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "东大 · Lumen"
+        navigationItem.title = "东大 · Lumen"
         navigationItem.largeTitleDisplayMode = .never
         remindersButton.accessibilityLabel = "提醒与通知"
         refreshButton.accessibilityLabel = "刷新首页"

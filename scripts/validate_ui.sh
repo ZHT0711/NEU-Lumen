@@ -90,7 +90,10 @@ wait_ui_marker() {
   fi
   cp "$CONTAINER/Documents/$NAME" "$OUTPUT/$NAME"
   cat "$OUTPUT/$NAME"
-  python3 -c 'from pathlib import Path; import sys; t=Path(sys.argv[1]).read_text(); assert t.startswith("PASS:") and not any(s.startswith("FAIL:") for s in t.splitlines())' "$OUTPUT/$NAME"
+  if ! python3 -c 'from pathlib import Path; import sys; t=Path(sys.argv[1]).read_text(); assert t.startswith("PASS:") and not any(s.startswith("FAIL:") for s in t.splitlines())' "$OUTPUT/$NAME"; then
+    xcrun simctl io "$SIM_ID" screenshot "$OUTPUT/failed-${NAME%.txt}.png" || true
+    exit 1
+  fi
 }
 python3 "$ROOT/scripts/ui_fixture_server.py" "$PREVIEW/fixtures" > "$OUTPUT/server.log" 2>&1 &
 SERVER_PID=$!
