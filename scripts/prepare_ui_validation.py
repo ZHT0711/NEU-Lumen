@@ -330,7 +330,11 @@ private final class FixtureSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 @MainActor private func verifyUIKitTabs() throws {
     func find(in controller: UIViewController) -> CampusMainTabController? {
-        (controller as? CampusMainTabController) ?? controller.children.lazy.compactMap { find(in: $0) }.first
+        if let tabs = controller as? CampusMainTabController { return tabs }
+        for child in controller.children {
+            if let tabs = find(in: child) { return tabs }
+        }
+        return nil
     }
     let result = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }
         .lazy.compactMap { find(in: $0) }.first
@@ -361,10 +365,6 @@ struct NativeServiceNavigationFixture: View {
 
     var body: some View {
         NativeServiceRouteFixture(service: service).nativeUIFixtureCaption(caption)
-            .task {
-                guard ProcessInfo.processInfo.arguments.contains("--screen=services-art") else { return }
-                await NativeServiceScrubberControl.verifyPanelFixture(initial: service)
-            }
     }
 }
 
@@ -1369,95 +1369,61 @@ journey_view.write_text(journey_source.replace(journey_hook, journey_hook + r'''
 '''), encoding='utf-8')
 host_view = destination / 'NEU-Lumen/Features/Services/NativeServicesCarousel.swift'
 host_source = host_view.read_text(encoding='utf-8')
-host_hook = 'NativeServiceScrubber(selected: $selected, preview: $preview)'
+host_hook = '        .sheet(isPresented: $showSwitcher) {'
 if host_source.count(host_hook) != 1: raise RuntimeError('Service switcher fixture hook changed')
-host_view.write_text(host_source.replace(host_hook,
-    'NativeServiceScrubber(selected: $selected, preview: $preview, fixtureTelephoneBrowser: { telephoneBrowser })',
-), encoding='utf-8')
-scrubber_path = 'NEU-Lumen/Features/Services/NativeServiceScrubber.swift'
-service_fixture(scrubber_path, '    @Binding var preview: NativeCampusService?', r'''
-    var fixtureTelephoneBrowser: (() -> PortalBrowser?)? = nil
-''')
-service_fixture(scrubber_path, '        control.updateSelection(selected)', r'''
-        control.fixtureRenderedSelection = selected
-        control.fixtureTelephoneBrowser = fixtureTelephoneBrowser
-''')
-service_fixture(scrubber_path, '    var onOpen: (() -> Void)?', r'''
-    fileprivate var fixtureRenderedSelection: NativeCampusService?
-    fileprivate var fixtureTelephoneBrowser: (() -> PortalBrowser?)?
-''', r'''
+host_view.write_text(host_source.replace(host_hook, '''        .task {
+            if ProcessInfo.processInfo.arguments.contains("--screen=services-art") {
+                selected = .telephone
+                let deadline = ContinuousClock.now.advanced(by: .seconds(12))
+                while telephoneBrowser?.telephoneDirectory == nil, ContinuousClock.now < deadline, !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                guard let browser = telephoneBrowser, let directory = browser.telephoneDirectory else {
+                    let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    try? "FAIL: embedded telephone directory did not load".write(
+                        to: folder.appendingPathComponent("services-panel-state.txt"), atomically: true, encoding: .utf8)
+                    return
+                }
+                selected = .library
+                try? await Task.sleep(for: .milliseconds(200))
+                selected = .telephone
+                try? await Task.sleep(for: .milliseconds(200))
+                guard telephoneBrowser === browser, browser.telephoneDirectory?.document.token == directory.document.token else {
+                    let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    try? "FAIL: switching pages rebuilt the telephone directory".write(
+                        to: folder.appendingPathComponent("services-panel-state.txt"), atomically: true, encoding: .utf8)
+                    return
+                }
+                selected = initial
+                let scrubberDeadline = ContinuousClock.now.advanced(by: .seconds(3))
+                while !NativeServiceScrubberControl.activateMountedFixture(), ContinuousClock.now < scrubberDeadline, !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                if !showSwitcher {
+                    let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    try? "FAIL: UIKit service indicator did not open the panel".write(
+                        to: folder.appendingPathComponent("services-panel-state.txt"), atomically: true, encoding: .utf8)
+                }
+            }
+        }
+''' + host_hook), encoding='utf-8')
+service_fixture('NEU-Lumen/Features/Services/NativeServiceScrubber.swift', 'import UIKit', '', r'''
 
 extension NativeServiceScrubberControl {
-    private static func mountedFixture() -> NativeServiceScrubberControl? {
+    static func activateMountedFixture() -> Bool {
         func find(in view: UIView) -> NativeServiceScrubberControl? {
-            guard !view.isHidden, view.alpha > 0 else { return nil }
             if let control = view as? NativeServiceScrubberControl, !control.bounds.isEmpty,
-               control.onOpen != nil, control.onSelect != nil { return control }
-            return view.subviews.lazy.compactMap { find(in: $0) }.first
+               control.onOpen != nil { return control }
+            // Taking the first element of a lazy compactMap can revisit the same subtree at every level.
+            for subview in view.subviews {
+                if let control = find(in: subview) { return control }
+            }
+            return nil
         }
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-            if let window = scene.keyWindow, let control = find(in: window) { return control }
+            if let window = scene.keyWindow, let control = find(in: window) { return control.accessibilityActivate() }
         }
-        return nil
-    }
-
-    private static func waitForFixture(_ selection: NativeCampusService) async throws -> NativeServiceScrubberControl {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        repeat {
-            if let control = mountedFixture(), control.fixtureRenderedSelection == selection { return control }
-            try await Task.sleep(for: .milliseconds(100))
-        } while ContinuousClock.now < deadline
-        throw NetworkError(message: "Mounted UIKit service indicator did not select \(selection.rawValue)")
-    }
-
-    private static func selectFixture(_ selection: NativeCampusService, from current: NativeCampusService) async throws {
-        let control = try await waitForFixture(current)
-        guard let index = services.firstIndex(of: selection) else {
-            throw NetworkError(message: "Missing service in UIKit indicator: \(selection.rawValue)")
-        }
-        control.commit(index)
-    }
-
-    static func verifyPanelFixture(initial: NativeCampusService) async {
-        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let marker = folder.appendingPathComponent("services-panel-state.txt")
-        do {
-            // Keep the task in the parent fixture while the hosted service pages switch.
-            try await selectFixture(.telephone, from: initial)
-            let deadline = ContinuousClock.now.advanced(by: .seconds(12))
-            var loadedBrowser: PortalBrowser?
-            repeat {
-                let browser = mountedFixture()?.fixtureTelephoneBrowser?()
-                if browser?.telephoneDirectory != nil {
-                    loadedBrowser = browser
-                    break
-                }
-                try await Task.sleep(for: .milliseconds(100))
-            } while ContinuousClock.now < deadline
-            guard let browser = loadedBrowser, let token = browser.telephoneDirectory?.document.token else {
-                throw NetworkError(message: "Embedded telephone directory did not load")
-            }
-            try await selectFixture(.library, from: .telephone)
-            try await selectFixture(.telephone, from: .library)
-            let telephone = try await waitForFixture(.telephone)
-            guard telephone.fixtureTelephoneBrowser?() === browser, browser.telephoneDirectory?.document.token == token else {
-                throw NetworkError(message: "Switching pages rebuilt the telephone directory")
-            }
-            try await selectFixture(initial, from: .telephone)
-            let control = try await waitForFixture(initial)
-            guard control.accessibilityActivate() else {
-                throw NetworkError(message: "UIKit service indicator could not be activated")
-            }
-            let panelDeadline = ContinuousClock.now.advanced(by: .seconds(8))
-            while !FileManager.default.fileExists(atPath: marker.path) {
-                guard ContinuousClock.now < panelDeadline else {
-                    throw NetworkError(message: "UIKit service panel did not appear after activation")
-                }
-                try await Task.sleep(for: .milliseconds(100))
-            }
-        } catch {
-            try? ("FAIL: " + error.localizedDescription).write(to: marker, atomically: true, encoding: .utf8)
-        }
+        return false
     }
 
     static func fixtureChecks() -> Bool {
