@@ -134,7 +134,7 @@ final class NativeAgendaController: UIViewController, UIAdaptivePresentationCont
             let inset = UIStackView(arrangedSubviews: [header])
             inset.axis = .vertical
             inset.isLayoutMarginsRelativeArrangement = true
-            inset.directionalLayoutMargins = .init(top: 4, leading: 16, bottom: 4, trailing: 16)
+            inset.directionalLayoutMargins = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
             controls = inset
         } else {
             header.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 4, trailing: 16)
@@ -146,9 +146,10 @@ final class NativeAgendaController: UIViewController, UIAdaptivePresentationCont
         content.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(content)
         let safe = view.safeAreaLayoutGuide
+        let horizontalInset = onClose == nil ? AppTheme.sectionCardInset : 0
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            content.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: horizontalInset),
+            content.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -horizontalInset),
             content.topAnchor.constraint(equalTo: safe.topAnchor),
             content.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])

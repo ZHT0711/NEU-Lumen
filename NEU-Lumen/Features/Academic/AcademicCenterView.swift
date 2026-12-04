@@ -15,6 +15,8 @@ struct AcademicCenterView: View {
             default: destination = entry
             }
         }
+        .padding(.horizontal, AppTheme.sectionCardInset)
+        .background(Color(.systemGroupedBackground))
         .navigationDestination(item: $destination) { entry in
             switch entry {
             case .exams: AcademicExamsView().academicDetailTitle("考试安排")

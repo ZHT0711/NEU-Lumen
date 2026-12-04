@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import CoreGraphics
 import ImageIO
@@ -72,6 +73,29 @@ if kind.hasPrefix("screen:") {
             fatalError("Service header title is duplicated, missing or not in the leading switcher: " + screen + "; OCR: " + text)
         }
         print("PASS: exactly one rendered leading service title " + expectedTitle)
+    }
+    if screen == "academic-center" {
+        guard let row = (request.results ?? []).first(where: {
+            $0.topCandidates(1).first?.string.replacingOccurrences(of: " ", with: "").contains("成绩与绩点") == true
+        }), let bitmap = NSBitmapImageRep(data: try Data(contentsOf: url)) else {
+            fatalError("Could not locate the first academic card in the screenshot")
+        }
+        // Vision uses a bottom-left origin. Read the same row of pixels from the PNG.
+        let y = Int((1 - row.boundingBox.midY) * CGFloat(bitmap.pixelsHigh))
+        let width = bitmap.pixelsWide
+        func brightness(at x: Int) -> CGFloat {
+            guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return 0 }
+            return (color.redComponent + color.greenComponent + color.blueComponent) / 3
+        }
+        let card = brightness(at: width / 2)
+        let edgePixels = 0 ..< width / 8
+        guard card > 0.98,
+              let left = edgePixels.first(where: { brightness(at: $0) >= card - 0.02 }),
+              let right = edgePixels.first(where: { brightness(at: width - 1 - $0) >= card - 0.02 }),
+              min(left, right) >= width / 32 else {
+            fatalError("Academic card must have visible page background on both sides")
+        }
+        print("PASS: academic card screenshot shows \(left) px on the left and \(right) px on the right")
     }
     if screen == "native-mail" {
         // Measured Vision text bounds from THIS simulator image, not source arithmetic.

@@ -95,7 +95,7 @@ final class CampusLearningController: UIViewController {
         filters.axis = .vertical
         filters.spacing = 8
         filters.isLayoutMarginsRelativeArrangement = true
-        filters.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
+        filters.directionalLayoutMargins = .init(top: 8, leading: 0, bottom: 8, trailing: 0)
 
         addChild(list)
         list.tableView.contentInset.bottom = 16
@@ -104,8 +104,8 @@ final class CampusLearningController: UIViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: AppTheme.sectionCardInset),
+            stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -AppTheme.sectionCardInset),
             stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             stack.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])

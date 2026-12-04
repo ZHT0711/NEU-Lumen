@@ -70,13 +70,13 @@ final class AcademicCalendarController: UIViewController {
         }, for: .valueChanged)
 
         addChild(list)
-        let content = UIStackView(arrangedSubviews: [AppTheme.serviceHeader(dateRow()), list.view])
+        let content = UIStackView(arrangedSubviews: [AppTheme.serviceHeader(dateRow(), horizontalInset: 0), list.view])
         content.axis = .vertical
         content.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(content)
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            content.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: AppTheme.sectionCardInset),
+            content.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -AppTheme.sectionCardInset),
             content.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             content.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])

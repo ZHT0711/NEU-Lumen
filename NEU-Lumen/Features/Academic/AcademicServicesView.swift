@@ -70,8 +70,8 @@ final class AcademicDirectoryController: UIViewController, UISearchBarDelegate {
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: AppTheme.sectionCardInset),
+            stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -AppTheme.sectionCardInset),
             stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             stack.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
         ])
@@ -250,14 +250,14 @@ final class AcademicExamsController: UIViewController, UISearchBarDelegate {
         filters.axis = .vertical
         filters.isLayoutMarginsRelativeArrangement = true
         filters.directionalLayoutMargins = .init(top: 8, leading: 12, bottom: 8, trailing: 12)
-        let elements = UIStackView(arrangedSubviews: [AppTheme.serviceHeader(filters), list.view])
+        let elements = UIStackView(arrangedSubviews: [AppTheme.serviceHeader(filters, horizontalInset: 0), list.view])
         elements.axis = .vertical
         elements.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(elements)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            elements.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            elements.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            elements.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: AppTheme.sectionCardInset),
+            elements.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -AppTheme.sectionCardInset),
             elements.topAnchor.constraint(equalTo: safe.topAnchor),
             elements.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
         ])
