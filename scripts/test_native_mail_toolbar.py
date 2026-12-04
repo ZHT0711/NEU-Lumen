@@ -36,10 +36,16 @@ class NativeMailToolbarTests(unittest.TestCase):
         self.assertIn("GeometryReader { viewport in", body)
         self.assertIn("ToolbarItem(placement: .topBarLeading)", body)
         leading = body.split("ToolbarItem(placement: .topBarLeading)", 1)[1].split("private var serviceScrubber", 1)[0]
-        self.assertIn("HStack(spacing: 10)", leading)
-        self.assertLess(leading.index('accessibilityIdentifier("services.back")'), leading.index("serviceScrubber"))
-        self.assertNotIn("placement: .navigation", body)
+        self.assertIn("serviceScrubber", leading)
+        self.assertNotIn('accessibilityIdentifier("services.back")', leading)
         toolbar = body.split(".toolbar {", 1)[1]
+        back = toolbar.split("ToolbarItem(placement: .navigation)", 1)[1].split("if #available", 1)[0]
+        self.assertIn('Button("返回", systemImage: "chevron.backward", action: onBack)', back)
+        self.assertIn(".labelStyle(.iconOnly)", back)
+        self.assertIn(".tint(.primary)", back)
+        self.assertIn('.accessibilityIdentifier("services.back")', back)
+        self.assertNotIn(".buttonStyle", back)
+        self.assertNotIn(".frame(", back)
         self.assertIn("NativeServiceScrubber(selected: $selected, preview: $preview)", toolbar)
         self.assertNotIn("placement: .principal", body)
         self.assertNotIn(".safeAreaInset(edge: .top", body)
@@ -59,7 +65,7 @@ class NativeMailToolbarTests(unittest.TestCase):
     def test_only_indicator_opens_directory_and_school_web_keeps_its_action(self):
         toolbar = self.host.split(".toolbar {", 1)[1].split(".sheet(item: $originalWeb)", 1)[0]
         self.assertEqual(toolbar.count("placement: .topBarTrailing"), 1)
-        self.assertEqual(toolbar.count(".labelStyle(.iconOnly)"), 1)
+        self.assertEqual(toolbar.count(".labelStyle(.iconOnly)"), 2)
         self.assertEqual(toolbar.count(".frame(minWidth: 44, minHeight: 44)"), 1)
         for token in ['Button("学校原站", systemImage: "globe")',
                       "selected.entryURL(apps: environment.repository.apps)",

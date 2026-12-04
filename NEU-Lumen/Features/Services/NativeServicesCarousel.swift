@@ -44,6 +44,14 @@ struct NativeServiceHost: View {
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbarRole(.editor)
         .toolbar {
+            if let onBack {
+                ToolbarItem(placement: .navigation) {
+                    Button("返回", systemImage: "chevron.backward", action: onBack)
+                        .labelStyle(.iconOnly)
+                        .tint(.primary)
+                        .accessibilityIdentifier("services.back")
+                }
+            }
             if #available(iOS 26.0, *) {
                 serviceTitle.sharedBackgroundVisibility(.hidden)
             } else {
@@ -108,25 +116,7 @@ struct NativeServiceHost: View {
 
     private var serviceTitle: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            HStack(spacing: 10) {
-                if let onBack {
-                    let back = Button(action: onBack) {
-                        Image(systemName: "chevron.backward")
-                            .font(.system(size: 17, weight: .semibold))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("返回")
-                    .accessibilityIdentifier("services.back")
-
-                    if #available(iOS 26.0, *) {
-                        back.buttonStyle(.glass)
-                    } else {
-                        back.buttonStyle(.borderless)
-                    }
-                }
-                serviceScrubber
-            }
+            serviceScrubber
         }
     }
 

@@ -73,29 +73,12 @@ if kind.hasPrefix("screen:") {
             fatalError("Service header title is duplicated, missing or not in the leading switcher: " + screen + "; OCR: " + text)
         }
         print("PASS: exactly one rendered leading service title " + expectedTitle)
-    }
-    if screen == "academic-center" {
-        guard let row = (request.results ?? []).first(where: {
-            $0.topCandidates(1).first?.string.replacingOccurrences(of: " ", with: "").contains("成绩与绩点") == true
-        }), let bitmap = NSBitmapImageRep(data: try Data(contentsOf: url)) else {
-            fatalError("Could not locate the first academic card in the screenshot")
+        if screen == "academic-center" {
+            guard let row = (request.results ?? []).first(where: {
+                $0.topCandidates(1).first?.string.replacingOccurrences(of: " ", with: "").contains("成绩与绩点") == true
+            }) else { fatalError("Could not locate the first academic card in the screenshot") }
+            try verifyAcademicScreenshot(at: url, header: title.boundingBox, firstRow: row.boundingBox)
         }
-        // Vision uses a bottom-left origin. Read the same row of pixels from the PNG.
-        let y = Int((1 - row.boundingBox.midY) * CGFloat(bitmap.pixelsHigh))
-        let width = bitmap.pixelsWide
-        func brightness(at x: Int) -> CGFloat {
-            guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return 0 }
-            return (color.redComponent + color.greenComponent + color.blueComponent) / 3
-        }
-        let card = brightness(at: width / 2)
-        let edgePixels = 0 ..< width / 8
-        guard card > 0.98,
-              let left = edgePixels.first(where: { brightness(at: $0) >= card - 0.02 }),
-              let right = edgePixels.first(where: { brightness(at: width - 1 - $0) >= card - 0.02 }),
-              min(left, right) >= width / 32 else {
-            fatalError("Academic card must have visible page background on both sides")
-        }
-        print("PASS: academic card screenshot shows \(left) px on the left and \(right) px on the right")
     }
     if screen == "native-mail" {
         // Measured Vision text bounds from THIS simulator image, not source arithmetic.
@@ -123,4 +106,44 @@ guard text.replacingOccurrences(of: " ", with: "").contains(expected) else {
     fatalError("System expanded metric missing or clipped: " + expected + "; OCR: " + text)
 }
 print("PASS: actual system expanded \(kind); title and metric visible above Settings; simulator synthetic data")
+}
+
+private func verifyAcademicScreenshot(at url: URL, header: CGRect, firstRow: CGRect) throws {
+    guard let bitmap = NSBitmapImageRep(data: try Data(contentsOf: url)) else {
+        fatalError("Could not read the academic screenshot")
+    }
+    let width = bitmap.pixelsWide
+    let height = CGFloat(bitmap.pixelsHigh)
+    func brightness(x: Int, y: Int) -> CGFloat {
+        guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return 0 }
+        return (color.redComponent + color.greenComponent + color.blueComponent) / 3
+    }
+
+    // Vision uses a bottom-left origin. The bottom of the title is near both toolbar button centers.
+    let toolbarY = Int((1 - header.minY) * height)
+    let toolbarBackground = brightness(x: width / 2, y: toolbarY)
+    func buttonWidth(in span: Range<Int>) -> Int? {
+        let outline = span.filter { abs(brightness(x: $0, y: toolbarY) - toolbarBackground) > 0.035 }
+        guard let first = outline.first, let last = outline.last else { return nil }
+        return last - first + 1
+    }
+    let titleStart = Int(header.minX * CGFloat(width))
+    guard let back = buttonWidth(in: 0 ..< max(0, titleStart - width / 100)),
+          let globe = buttonWidth(in: (width * 3 / 4) ..< width),
+          globe >= width / 12, globe <= width / 8,
+          abs(back - globe) <= globe / 7 else {
+        fatalError("Academic toolbar back and globe buttons should have comparable rendered widths")
+    }
+    print("PASS: academic toolbar buttons measure \(back) px (back) and \(globe) px (globe)")
+
+    let rowY = Int((1 - firstRow.midY) * height)
+    let card = brightness(x: width / 2, y: rowY)
+    let edgePixels = 0 ..< width / 8
+    guard card > 0.98,
+          let left = edgePixels.first(where: { brightness(x: $0, y: rowY) >= card - 0.02 }),
+          let right = edgePixels.first(where: { brightness(x: width - 1 - $0, y: rowY) >= card - 0.02 }),
+          min(left, right) >= width / 32 else {
+        fatalError("Academic card must have visible page background on both sides")
+    }
+    print("PASS: academic card screenshot shows \(left) px on the left and \(right) px on the right")
 }
