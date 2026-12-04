@@ -34,16 +34,17 @@ class NativeMailToolbarTests(unittest.TestCase):
     def test_switcher_is_in_leading_navigation_slot(self):
         body = self.host.split("var body: some View {", 1)[1]
         self.assertIn("GeometryReader { viewport in", body)
-        self.assertIn("ToolbarItem(placement: .topBarLeading)", body)
-        leading = body.split("ToolbarItem(placement: .topBarLeading)", 1)[1].split("private var serviceScrubber", 1)[0]
+        leading = body.split("private var serviceTitle:", 1)[1].split("private var serviceScrubber", 1)[0]
+        self.assertIn("ToolbarItem(placement: .topBarLeading)", leading)
         self.assertIn("serviceScrubber", leading)
         self.assertNotIn('accessibilityIdentifier("services.back")', leading)
         toolbar = body.split(".toolbar {", 1)[1]
-        back = toolbar.split("ToolbarItem(placement: .navigation)", 1)[1].split("if #available", 1)[0]
+        back = toolbar.split("ToolbarItem(placement: .topBarLeading)", 1)[1].split("if #available", 1)[0]
         self.assertIn('Button("返回", systemImage: "chevron.backward", action: onBack)', back)
         self.assertIn(".labelStyle(.iconOnly)", back)
         self.assertIn(".tint(.primary)", back)
         self.assertIn('.accessibilityIdentifier("services.back")', back)
+        self.assertLess(toolbar.index('accessibilityIdentifier("services.back")'), toolbar.index("serviceTitle"))
         self.assertNotIn(".buttonStyle", back)
         self.assertNotIn(".frame(", back)
         self.assertIn("NativeServiceScrubber(selected: $selected, preview: $preview)", toolbar)

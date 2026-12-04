@@ -45,7 +45,7 @@ struct NativeServiceHost: View {
         .toolbarRole(.editor)
         .toolbar {
             if let onBack {
-                ToolbarItem(placement: .navigation) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button("返回", systemImage: "chevron.backward", action: onBack)
                         .labelStyle(.iconOnly)
                         .tint(.primary)
