@@ -45,7 +45,8 @@ CHECKS = ('indoor-points-screenshot.txt', 'indoor-route-screenshot.txt', 'vpn-di
           'live-activity-checks.txt', 'live-activity-data-checks.txt',
           LAYOUT_CHECK, ACADEMIC_WEB_CHECK, 'system-island-checks.txt', 'campus-entrances-screenshot.txt',
           'service-title-academic-center.txt', 'service-title-native-analysis.txt', 'service-title-native-downloads.txt',
-          'map-datum-screenshot.txt', 'services-panel-light-checks.txt', 'services-panel-dark-checks.txt') + tuple(f'{screen}-screenshot.txt' for screen in NATIVE_SCREENS)
+          'map-datum-screenshot.txt', 'services-panel-light-checks.txt', 'services-panel-dark-checks.txt',
+          'affairs-card-margins.txt') + tuple(f'{screen}-screenshot.txt' for screen in NATIVE_SCREENS)
 MANIFEST = 'ui-preview.json'
 LEGACY_SCREENSHOTS = ('home-nanhu-light.png',)
 ARCHIVE = 'NEU-Lumen-ui-preview.zip'
@@ -54,7 +55,7 @@ NIGHTLY_SCREENSHOTS = ('home-light.png', 'card-light.png', 'schedule-light.png',
                        'services-art-dark.png', 'native-map-light.png', 'campus-journey-light.png')
 NIGHTLY_CHECKS = ('campus-entrances-screenshot.txt', 'service-title-academic-center.txt',
                   'service-title-native-analysis.txt', 'map-datum-screenshot.txt',
-                  'services-panel-light-checks.txt', 'services-panel-dark-checks.txt')
+                  'services-panel-light-checks.txt', 'services-panel-dark-checks.txt', 'affairs-card-margins.txt')
 
 
 def capture_profile(environment):

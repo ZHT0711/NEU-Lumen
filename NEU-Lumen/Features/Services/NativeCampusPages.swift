@@ -497,6 +497,7 @@ struct NativeAffairsView: View {
                 }
             }
         }
+        .contentMargins(.horizontal, AppTheme.sectionCardInset, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
         .task(id: String(active) + environment.session.requestEpoch.uuidString) {
             store.bind(to: environment.session.requestEpoch)

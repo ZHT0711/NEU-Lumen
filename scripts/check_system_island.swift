@@ -97,6 +97,9 @@ if kind.hasPrefix("screen:") {
         }
         print("PASS: actual mailbox leading title/switcher and batch text bounds are separated")
     }
+    if screen == "native-affairs" {
+        try verifyAffairsCards(at: url, observations: request.results ?? [])
+    }
     print("PASS: rendered screenshot content " + screen)
 } else {
 let letters = text.uppercased().filter(\.isLetter)
@@ -115,8 +118,7 @@ private func verifyAcademicScreenshot(at url: URL, header: CGRect, firstRow: CGR
     let width = bitmap.pixelsWide
     let height = CGFloat(bitmap.pixelsHigh)
     func brightness(x: Int, y: Int) -> CGFloat {
-        guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return 0 }
-        return (color.redComponent + color.greenComponent + color.blueComponent) / 3
+        pixelBrightness(in: bitmap, x: x, y: y)
     }
 
     // Vision uses a bottom-left origin. The bottom of the title is near both toolbar button centers.
@@ -146,4 +148,31 @@ private func verifyAcademicScreenshot(at url: URL, header: CGRect, firstRow: CGR
         fatalError("Academic card must have visible page background on both sides")
     }
     print("PASS: academic card screenshot shows \(left) px on the left and \(right) px on the right")
+}
+
+private func verifyAffairsCards(at url: URL, observations: [VNRecognizedTextObservation]) throws {
+    guard let bitmap = NSBitmapImageRep(data: try Data(contentsOf: url)) else {
+        fatalError("Could not read the affairs screenshot")
+    }
+    let width = bitmap.pixelsWide
+    for label in ["办事服务中心", "更新于"] {
+        guard let row = observations.first(where: { observation in
+            observation.topCandidates(3).contains { $0.string.replacingOccurrences(of: " ", with: "").contains(label) }
+        }) else { fatalError("Could not locate the affairs card row: " + label) }
+        let y = Int((1 - row.boundingBox.midY) * CGFloat(bitmap.pixelsHigh))
+        let card = pixelBrightness(in: bitmap, x: width * 3 / 4, y: y)
+        func isCard(x: Int) -> Bool { abs(pixelBrightness(in: bitmap, x: x, y: y) - card) < 0.025 }
+        let edge = 0 ..< width / 8
+        guard let left = edge.first(where: { isCard(x: $0) }),
+              let right = edge.first(where: { isCard(x: width - 1 - $0) }),
+              min(left, right) >= width / 32, abs(left - right) <= width / 100 else {
+            fatalError("Affairs card lacks symmetric page margins: " + label + " in " + url.lastPathComponent)
+        }
+        print("PASS: \(url.lastPathComponent) \(label) has \(left) px left and \(right) px right")
+    }
+}
+
+private func pixelBrightness(in bitmap: NSBitmapImageRep, x: Int, y: Int) -> CGFloat {
+    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return 0 }
+    return (color.redComponent + color.greenComponent + color.blueComponent) / 3
 }

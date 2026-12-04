@@ -80,7 +80,7 @@ class UIPreviewTests(unittest.TestCase):
             (self.path / name).unlink()
         manifest = preview.package(self.path, environment)
         self.assertEqual(len(manifest['screenshots']), 10)
-        self.assertEqual(len(manifest['required_checks']), 6)
+        self.assertEqual(len(manifest['required_checks']), 7)
         self.assertIsNone(manifest['live_activity_layout'])
         self.assertIsNone(manifest['system_island_preview'])
         with patch.dict(os.environ, environment):
@@ -330,9 +330,9 @@ wait_ui_marker() { cp "$CONTAINER/Documents/$1" "$OUTPUT/$1"; }
 
     def test_exact_new_snapshots_and_required_checks(self):
         self.assertEqual(len(preview.SCREENSHOTS), 59)
-        self.assertEqual(len(preview.CHECKS), 31)
+        self.assertEqual(len(preview.CHECKS), 32)
         self.assertEqual(len(set(preview.SCREENSHOTS)), 59)
-        self.assertEqual(len(set(preview.CHECKS)), 31)
+        self.assertEqual(len(set(preview.CHECKS)), 32)
         for screen in ['native-ecode', 'native-electricity', 'native-bills', 'services-directory']:
             self.assertIn(screen + '-light.png', preview.SCREENSHOTS)
         self.assertIn('ecode-screenshot.txt', preview.CHECKS)
@@ -340,7 +340,7 @@ wait_ui_marker() { cp "$CONTAINER/Documents/$1" "$OUTPUT/$1"; }
         for kind in preview.LIVE_KINDS:
             self.assertIn(f'live-expanded-{kind}-light.png', preview.SCREENSHOTS)
         self.assertIn('live-expanded-ax-stale-light.png', preview.SCREENSHOTS)
-        for name in (preview.LAYOUT_CHECK, *(f'{s}-screenshot.txt' for s in preview.NATIVE_SCREENS)):
+        for name in (preview.LAYOUT_CHECK, 'affairs-card-margins.txt', *(f'{s}-screenshot.txt' for s in preview.NATIVE_SCREENS)):
             path = self.path / name
             original = path.read_bytes()
             path.unlink()

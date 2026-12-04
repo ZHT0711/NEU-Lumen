@@ -104,10 +104,19 @@ launch_screenshot_page() {
   # Stop the previous writer before removing its marker.
   xcrun simctl terminate "$SIM_ID" edu.neu.lumen >/dev/null 2>&1 || true
   rm -f "$CONTAINER/Documents/screen-ready.txt"
-  if [[ "$SCREEN" == services-art ]]; then rm -f "$CONTAINER/Documents/services-panel-state.txt"; fi
+  case "$SCREEN" in
+    services-art) rm -f "$CONTAINER/Documents/services-panel-state.txt" ;;
+    native-affairs) rm -f "$CONTAINER/Documents/affairs-page-state.txt" ;;
+  esac
   xcrun simctl launch --terminate-running-process "$SIM_ID" edu.neu.lumen "--screen=$SCREEN" "$@"
   wait_ui_marker screen-ready.txt 60
   grep -Fxq "PASS: screenshot page mounted $SCREEN" "$OUTPUT/screen-ready.txt"
+}
+capture_dark_affairs_page() {
+  launch_screenshot_page native-affairs
+  wait_ui_marker affairs-page-state.txt 60
+  sleep 1
+  xcrun simctl io "$SIM_ID" screenshot "$OUTPUT/native-affairs-dark.png"
 }
 xcrun simctl status_bar "$SIM_ID" override --time "9:41" --batteryState charged --batteryLevel 100
 xcrun simctl ui "$SIM_ID" appearance light
@@ -133,7 +142,10 @@ if [[ "${UI_PREVIEW_PROFILE:-full}" == nightly ]]; then
   cp "$OUTPUT/services-panel-state.txt" "$OUTPUT/services-panel-dark-state.txt"
   sleep 1
   xcrun simctl io "$SIM_ID" screenshot "$OUTPUT/services-art-dark.png"
+  capture_dark_affairs_page
   xcrun simctl ui "$SIM_ID" appearance light
+  sleep 1
+  xcrun simctl io "$SIM_ID" screenshot "$OUTPUT/native-affairs-light.png"
   exit 0
 fi
 for SCREEN in native-ecode home home-nanhu campus-journey schedule services services-directory services-art grades mooc chaoxing card profile favorites holidays calendar live-activity live-activity-custom native-payment native-electricity native-bills native-analysis native-map indoor-navigation indoor-route indoor-points native-library native-telephone native-vpn native-affairs native-mail native-news native-agenda native-downloads notifications; do
@@ -145,6 +157,7 @@ for SCREEN in native-ecode home home-nanhu campus-journey schedule services serv
   if [[ "$SCREEN" == "indoor-points" ]]; then wait_ui_marker indoor-points-screenshot.txt 60; fi
   if [[ "$SCREEN" == "native-vpn" ]]; then wait_ui_marker vpn-directory-screenshot.txt 60; fi
   if [[ "$SCREEN" == "native-map" ]]; then wait_ui_marker map-datum-screenshot.txt 60; fi
+  if [[ "$SCREEN" == "native-affairs" ]]; then wait_ui_marker affairs-page-state.txt 60; fi
   if [[ "$SCREEN" == "services-art" ]]; then
     wait_ui_marker services-panel-state.txt 60
     cp "$OUTPUT/services-panel-state.txt" "$OUTPUT/services-panel-light-state.txt"
@@ -197,6 +210,7 @@ wait_ui_marker services-panel-state.txt 60
 cp "$OUTPUT/services-panel-state.txt" "$OUTPUT/services-panel-dark-state.txt"
 sleep 1
 xcrun simctl io "$SIM_ID" screenshot "$OUTPUT/services-art-dark.png"
+capture_dark_affairs_page
 for DARK_SCREEN in profile live-activity; do
   launch_screenshot_page "$DARK_SCREEN"
   sleep 1

@@ -223,6 +223,7 @@ struct NativeTelephoneView: View {
                         .background(Color(.systemGroupedBackground))
                 } else if native && !webVisible {
                     NativeServiceDocumentView(browser: browser, service: .telephone, active: active) { showWebsite = true }
+                        .contentMargins(.horizontal, AppTheme.sectionCardInset, for: .scrollContent)
                         .id(environment.session.requestEpoch)
                 } else if !webVisible {
                     LoadingView(text: "正在加载电话簿…")

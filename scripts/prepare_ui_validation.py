@@ -430,7 +430,7 @@ struct UIValidationRoot: View {
                 case "native-library": NavigationStack { NativeServiceHost(initial: .library).nativeUIFixtureCaption("原生图书馆入口 · 本次构建运行界面") }
                 case "native-telephone": NavigationStack { NativeServiceHost(initial: .telephone).nativeUIFixtureCaption("模拟器合成办公电话 · 非真实联系方式") }
                 case "native-vpn": NavigationStack { NativeServiceHost(initial: .vpn).nativeUIFixtureCaption("模拟器合成 WebVPN 目录 · 非真实账号资源") }
-                case "native-affairs": NavigationStack { NativeServiceHost(initial: .affairs).nativeUIFixtureCaption("模拟器合成办事进度 · 非真实申请") }
+                case "native-affairs": NativeServiceNavigationFixture(service: .downloads, caption: "模拟器合成办事进度 · 非真实申请")
                 case "native-mail": NativeMailNavigationFixture()
                 case "native-news": NavigationStack { NativeServiceHost(initial: .news).nativeUIFixtureCaption("模拟器合成资讯 · 非学校实际新闻") }
                 case "native-agenda": NavigationStack { NativeServiceHost(initial: .agenda).nativeUIFixtureCaption("模拟器合成日程 · 非真实课程安排") }
@@ -1230,7 +1230,11 @@ service_fixture('NEU-Lumen/Features/Services/NativeCampusPages.swift',
         if ProcessInfo.processInfo.arguments.contains("--screen=native-affairs") {
             items = [TodoItem(title: "合成申请：在读证明", instance: "合成办事流水 SYNTH-001", node: "合成节点：审核中", percent: 50, time: "今天 09:00", url: "https://ehall.neu.edu.cn/"),
                      TodoItem(title: "合成申请：场地预约", instance: "合成办事流水 SYNTH-002", node: "合成节点：待受理", percent: 0, time: "昨天 16:00", url: "https://ehall.neu.edu.cn/")]
-            loaded = true; hasMore = false; loading = false; return
+            loaded = true; hasMore = false; loading = false; updatedAt = Date()
+            let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            try? "PASS: native pager switched from downloads to affairs and loaded synthetic requests"
+                .write(to: folder.appendingPathComponent("affairs-page-state.txt"), atomically: true, encoding: .utf8)
+            return
         }
 ''')
 
@@ -1372,6 +1376,10 @@ host_source = host_view.read_text(encoding='utf-8')
 host_hook = '        .sheet(isPresented: $showSwitcher) {'
 if host_source.count(host_hook) != 1: raise RuntimeError('Service switcher fixture hook changed')
 host_view.write_text(host_source.replace(host_hook, '''        .task {
+            if ProcessInfo.processInfo.arguments.contains("--screen=native-affairs"), initial == .downloads {
+                do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+                if selected == .downloads { withAnimation { selected = .affairs } }
+            }
             if ProcessInfo.processInfo.arguments.contains("--screen=services-art") {
                 selected = .telephone
                 let deadline = ContinuousClock.now.advanced(by: .seconds(12))

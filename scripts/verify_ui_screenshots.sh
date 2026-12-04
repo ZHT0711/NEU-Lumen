@@ -17,7 +17,7 @@ case "$PROFILE" in
     SCREENS=(services services-directory services-art grades mooc chaoxing
       native-payment native-electricity native-bills native-analysis native-map
       indoor-navigation indoor-route indoor-points native-library native-telephone
-      native-vpn native-affairs native-mail native-news native-agenda native-downloads
+      native-vpn native-mail native-news native-agenda native-downloads
       notifications academic-services academic-exams)
     ;;
   *)
@@ -50,6 +50,13 @@ for MODE in light dark; do
   fi
   "$OCR" "$OUTPUT/services-art-$MODE.png" screen:services-art 2>&1 \
     | tee -a "$CHECKS" | tee -a "$LOG"
+done
+
+AFFAIRS_CHECKS="$OUTPUT/affairs-card-margins.txt"
+cat "$OUTPUT/affairs-page-state.txt" > "$AFFAIRS_CHECKS"
+for MODE in light dark; do
+  "$OCR" "$OUTPUT/native-affairs-$MODE.png" screen:native-affairs 2>&1 \
+    | tee -a "$AFFAIRS_CHECKS" | tee -a "$LOG"
 done
 
 : > "$OUTPUT/screen-content-checks.txt"
