@@ -395,7 +395,7 @@ private final class SemesterTrendSparklineView: UIView {
         heightAnchor.constraint(equalToConstant: 96).isActive = true
         isAccessibilityElement = true
         accessibilityLabel = "学期加权均分趋势"
-        accessibilityValue = points.map { "\($0.name) \(String(format: "%.2f", $0.score))" }.joined(separator: "，")
+        accessibilityValue = self.points.map { "\($0.name) \(String(format: "%.2f", $0.score))" }.joined(separator: "，")
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: SemesterTrendSparklineView, _) in
             view.setNeedsDisplay()
         }
