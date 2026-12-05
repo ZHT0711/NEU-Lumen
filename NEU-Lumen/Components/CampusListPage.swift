@@ -72,9 +72,9 @@ struct CampusListSection {
 @MainActor
 enum CampusListRow {
     case text(String, detail: String? = nil, icon: String? = nil, identifier: String? = nil,
-              hint: String? = nil, tint: UIColor? = nil, action: (() -> Void)? = nil)
+              hint: String? = nil, tint: UIColor? = nil, iconTint: UIColor? = nil, action: (() -> Void)? = nil)
     case value(String, value: String, detail: String? = nil, icon: String? = nil,
-               monospaced: Bool = true, tint: UIColor? = nil, valueColor: UIColor? = nil,
+               monospaced: Bool = true, tint: UIColor? = nil, iconTint: UIColor? = nil, valueColor: UIColor? = nil,
                identifier: String? = nil, action: (() -> Void)? = nil)
     case menu(String, icon: String? = nil, value: String, options: [(String, String)],
               selectedID: String, change: (String) -> Void)
@@ -161,6 +161,8 @@ class CampusListController: UITableViewController {
     private var refresh: (() async -> Void)?
     private weak var scrollActivity: TabBarScrollActivity?
     private var previousOffset: CGFloat = 0
+    private var renderedSignature: [Int] = []
+    private var hasRenderedOnce = false
 
     var usesServiceCards = false
 
@@ -184,6 +186,7 @@ class CampusListController: UITableViewController {
         tableView.separatorInsetReference = .fromAutomaticInsets
         tableView.sectionHeaderTopPadding = 8
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "Fact")
+        tableView.register(CampusHomeWalletCell.self, forCellReuseIdentifier: "HomeWallet")
         tableView.register(CampusValueCell.self, forCellReuseIdentifier: "Value")
         tableView.register(CampusMenuCell.self, forCellReuseIdentifier: "Menu")
         tableView.register(CampusHostCell.self, forCellReuseIdentifier: "Host")
@@ -229,8 +232,25 @@ class CampusListController: UITableViewController {
             }, for: .valueChanged)
             refreshControl = control
         }
-        UIView.performWithoutAnimation {
-            tableView.reloadData()
+        let signature = sections.map(\.rows.count)
+        let shouldAnimate = hasRenderedOnce
+            && viewIfLoaded?.window != nil
+            && signature != renderedSignature
+            && !UIAccessibility.isReduceMotionEnabled
+        renderedSignature = signature
+        hasRenderedOnce = true
+        if shouldAnimate {
+            UIView.transition(
+                with: tableView,
+                duration: 0.20,
+                options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.tableView.reloadData()
+            }
+        } else {
+            UIView.performWithoutAnimation {
+                tableView.reloadData()
+            }
         }
     }
 
@@ -300,33 +320,33 @@ class CampusListController: UITableViewController {
             }
             cell.configure(title: title, icon: icon, value: value, options: options, selectedID: selectedID, change: change)
             return cell
-        case let .value(title, value, detail, icon, monospaced, tint, valueColor, identifier, action):
+        case let .value(title, value, detail, icon, monospaced, tint, iconTint, valueColor, identifier, action):
             guard let cell = tableView.dequeueReusableCell(withIdentifier: "Value", for: indexPath) as? CampusValueCell else {
                 return UITableViewCell()
             }
             cell.configure(title: title, value: value, detail: detail, icon: icon, monospaced: monospaced,
-                           tint: tint, valueColor: valueColor, actionable: action != nil)
+                           tint: tint, iconTint: iconTint, valueColor: valueColor, actionable: action != nil)
             cell.accessibilityIdentifier = identifier
             return cell
-        case let .text(title, detail, icon, identifier, hint, tint, action):
+        case let .text(title, detail, icon, identifier, hint, tint, iconTint, action):
+            if identifier == "home.card",
+               let walletCell = tableView.dequeueReusableCell(withIdentifier: "HomeWallet", for: indexPath) as? CampusHomeWalletCell {
+                walletCell.configure(title: title, detail: detail, icon: icon, hint: hint, actionable: action != nil)
+                walletCell.accessibilityIdentifier = identifier
+                return walletCell
+            }
             let cell = tableView.dequeueReusableCell(withIdentifier: "Fact", for: indexPath)
-            let isHeroCard = identifier == "home.card"
             let hasDetail = detail != nil && detail?.isEmpty == false
             var configuration = hasDetail ? UIListContentConfiguration.subtitleCell() : UIListContentConfiguration.cell()
             configuration.text = title
             configuration.secondaryText = detail
             configuration.image = icon.flatMap {
-                CampusSymbolBadge.image(symbol: $0, tint: tint, traits: cell.traitCollection, filledGradient: isHeroCard)
+                CampusSymbolBadge.image(symbol: $0, tint: iconTint ?? tint, traits: cell.traitCollection)
             }
-            configuration.imageToTextPadding = isHeroCard ? 14 : 12
+            configuration.imageToTextPadding = 12
             configuration.textToSecondaryTextVerticalPadding = 3.5
-            configuration.directionalLayoutMargins = isHeroCard
-                ? .init(top: 14, leading: 14, bottom: 14, trailing: 16)
-                : .init(top: 11.5, leading: 16, bottom: 11.5, trailing: 16)
-            if isHeroCard {
-                configuration.textProperties.font = AppTheme.font(.subheadline, weight: .bold)
-                configuration.secondaryTextProperties.font = AppTheme.font(.caption1, weight: .regular, monospacedDigits: true)
-            } else if hasDetail {
+            configuration.directionalLayoutMargins = .init(top: 11.5, leading: 16, bottom: 11.5, trailing: 16)
+            if hasDetail {
                 configuration.textProperties.font = AppTheme.font(.subheadline, weight: .semibold)
                 configuration.secondaryTextProperties.font = AppTheme.font(.caption1, weight: .regular)
             } else if action != nil {
@@ -350,10 +370,10 @@ class CampusListController: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         switch sections[indexPath.section].rows[indexPath.row] {
-        case .text(_, _, _, _, _, _, let action?):
+        case .text(_, _, _, _, _, _, _, let action?):
             UISelectionFeedbackGenerator().selectionChanged()
             action()
-        case .value(_, _, _, _, _, _, _, _, let action?):
+        case .value(_, _, _, _, _, _, _, _, _, let action?):
             UISelectionFeedbackGenerator().selectionChanged()
             action()
         default:
@@ -464,7 +484,7 @@ private final class CampusValueCell: UITableViewCell {
     required init?(coder: NSCoder) { nil }
 
     func configure(title: String, value: String, detail: String?, icon: String?, monospaced: Bool,
-                   tint: UIColor?, valueColor: UIColor?, actionable: Bool) {
+                   tint: UIColor?, iconTint: UIColor? = nil, valueColor: UIColor?, actionable: Bool) {
         let hasDetail = detail != nil && detail?.isEmpty == false
         titleLabel.font = AppTheme.font(hasDetail ? .subheadline : .body, weight: hasDetail ? .semibold : .medium)
         titleLabel.text = title
@@ -484,7 +504,7 @@ private final class CampusValueCell: UITableViewCell {
             valueLabel.font = AppTheme.font(.subheadline, weight: .medium)
         }
         if let icon {
-            badgeView.image = CampusSymbolBadge.image(symbol: icon, tint: tint, traits: traitCollection)
+            badgeView.image = CampusSymbolBadge.image(symbol: icon, tint: iconTint ?? tint, traits: traitCollection)
             badgeView.isHidden = false
         } else {
             badgeView.isHidden = true
@@ -662,5 +682,279 @@ private final class CampusSectionHeaderView: UITableViewHeaderFooterView {
             actionButton.menu = nil
             actionButton.isHidden = true
         }
+    }
+}
+
+/// 轻量骨架占位视图：替代同步期间的纯文字跳变，遵守系统减弱动态效果。
+final class CampusSkeletonRow: UIView {
+    private let bars: [UIView]
+
+    init(caption: String? = nil, lines: Int = 2) {
+        var created: [UIView] = []
+        let widths: [CGFloat] = [0.56, 0.82, 0.40]
+        for index in 0..<max(1, min(3, lines)) {
+            let bar = UIView()
+            bar.backgroundColor = .tertiarySystemFill
+            bar.layer.cornerRadius = 5
+            bar.layer.cornerCurve = .continuous
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            bar.heightAnchor.constraint(equalToConstant: index == 0 ? 14 : 11).isActive = true
+            created.append(bar)
+        }
+        bars = created
+        super.init(frame: .zero)
+
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.alignment = .fill
+        stack.spacing = 9
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        for (index, bar) in created.enumerated() {
+            let wrapper = UIView()
+            wrapper.addSubview(bar)
+            let ratio = widths[index % widths.count]
+            NSLayoutConstraint.activate([
+                bar.topAnchor.constraint(equalTo: wrapper.topAnchor),
+                bar.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor),
+                bar.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor),
+                bar.widthAnchor.constraint(equalTo: wrapper.widthAnchor, multiplier: ratio)
+            ])
+            stack.addArrangedSubview(wrapper)
+        }
+
+        if let caption, !caption.isEmpty {
+            let note = UILabel()
+            note.text = caption
+            note.font = AppTheme.font(.caption2, weight: .regular)
+            note.adjustsFontForContentSizeCategory = true
+            note.textColor = .tertiaryLabel
+            stack.addArrangedSubview(note)
+        }
+
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 14),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16)
+        ])
+
+        isAccessibilityElement = true
+        accessibilityLabel = caption ?? "正在加载"
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, !UIAccessibility.isReduceMotionEnabled {
+            for (index, bar) in bars.enumerated() {
+                bar.layer.removeAnimation(forKey: "lumen.pulse")
+                let pulse = CABasicAnimation(keyPath: "opacity")
+                pulse.fromValue = 1.0
+                pulse.toValue = 0.45
+                pulse.duration = 0.85
+                pulse.beginTime = CACurrentMediaTime() + Double(index) * 0.12
+                pulse.autoreverses = true
+                pulse.repeatCount = .infinity
+                pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                bar.layer.add(pulse, forKey: "lumen.pulse")
+            }
+        } else {
+            bars.forEach { $0.layer.removeAnimation(forKey: "lumen.pulse") }
+        }
+    }
+}
+
+/// 首页校园卡与网费 Bento 双栏速览卡。
+private final class CampusHomeWalletCell: UITableViewCell {
+    private let badgeView = UIImageView()
+    private let titleLabel = UILabel()
+    private let primaryValueLabel = UILabel()
+    private let fallbackDetailLabel = UILabel()
+    private let divider = UIView()
+    private let netPill = UIView()
+    private let netCaptionLabel = UILabel()
+    private let netValueLabel = UILabel()
+    private let quickTagLabel = UILabel()
+    private let chevronView = UIImageView(image: UIImage(systemName: "chevron.right",
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)))
+    private let mainStack = UIStackView()
+    private let rightStack = UIStackView()
+    private var showsMetrics = false
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+
+        badgeView.contentMode = .scaleAspectFit
+        badgeView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            badgeView.widthAnchor.constraint(equalToConstant: 42),
+            badgeView.heightAnchor.constraint(equalToConstant: 42)
+        ])
+
+        titleLabel.font = AppTheme.font(.caption1, weight: .semibold)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = .secondaryLabel
+
+        primaryValueLabel.font = AppTheme.font(.title3, weight: .bold, design: .rounded, monospacedDigits: true)
+        primaryValueLabel.adjustsFontForContentSizeCategory = true
+        primaryValueLabel.numberOfLines = 1
+        primaryValueLabel.adjustsFontSizeToFitWidth = true
+        primaryValueLabel.minimumScaleFactor = 0.78
+
+        fallbackDetailLabel.font = AppTheme.font(.caption1, weight: .regular, monospacedDigits: true)
+        fallbackDetailLabel.adjustsFontForContentSizeCategory = true
+        fallbackDetailLabel.textColor = .secondaryLabel
+        fallbackDetailLabel.numberOfLines = 2
+
+        let leftText = UIStackView(arrangedSubviews: [titleLabel, primaryValueLabel, fallbackDetailLabel])
+        leftText.axis = .vertical
+        leftText.spacing = 2
+
+        let leftCluster = UIStackView(arrangedSubviews: [badgeView, leftText])
+        leftCluster.alignment = .center
+        leftCluster.spacing = 12
+
+        divider.backgroundColor = .separator.withAlphaComponent(0.45)
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            divider.widthAnchor.constraint(equalToConstant: 0.5),
+            divider.heightAnchor.constraint(equalToConstant: 32)
+        ])
+
+        netPill.layer.cornerRadius = 11
+        netPill.layer.cornerCurve = .continuous
+        netCaptionLabel.font = AppTheme.font(.caption2, weight: .medium)
+        netCaptionLabel.adjustsFontForContentSizeCategory = true
+        netCaptionLabel.textColor = .secondaryLabel
+        netValueLabel.font = AppTheme.font(.subheadline, weight: .bold, design: .rounded, monospacedDigits: true)
+        netValueLabel.adjustsFontForContentSizeCategory = true
+        netValueLabel.textColor = .label
+        netValueLabel.numberOfLines = 1
+        let pillStack = UIStackView(arrangedSubviews: [netCaptionLabel, netValueLabel])
+        pillStack.axis = .vertical
+        pillStack.alignment = .leading
+        pillStack.spacing = 1
+        pillStack.translatesAutoresizingMaskIntoConstraints = false
+        netPill.addSubview(pillStack)
+        NSLayoutConstraint.activate([
+            pillStack.topAnchor.constraint(equalTo: netPill.topAnchor, constant: 6),
+            pillStack.bottomAnchor.constraint(equalTo: netPill.bottomAnchor, constant: -6),
+            pillStack.leadingAnchor.constraint(equalTo: netPill.leadingAnchor, constant: 10),
+            pillStack.trailingAnchor.constraint(equalTo: netPill.trailingAnchor, constant: -10)
+        ])
+
+        quickTagLabel.font = AppTheme.font(.caption2, weight: .medium)
+        quickTagLabel.adjustsFontForContentSizeCategory = true
+        quickTagLabel.textColor = .secondaryLabel
+        quickTagLabel.text = "流水 · 电费"
+
+        chevronView.tintColor = .tertiaryLabel
+        chevronView.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        rightStack.addArrangedSubview(netPill)
+        rightStack.addArrangedSubview(quickTagLabel)
+        rightStack.axis = .vertical
+        rightStack.alignment = .leading
+        rightStack.spacing = 2
+
+        mainStack.addArrangedSubview(leftCluster)
+        mainStack.addArrangedSubview(UIView())
+        mainStack.addArrangedSubview(divider)
+        mainStack.addArrangedSubview(rightStack)
+        mainStack.addArrangedSubview(chevronView)
+        mainStack.alignment = .center
+        mainStack.spacing = 10
+        mainStack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(mainStack)
+
+        let bottom = mainStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -13)
+        bottom.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([
+            mainStack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 13),
+            bottom,
+            mainStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+            mainStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14)
+        ])
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) { (cell: CampusHomeWalletCell, _) in
+            cell.updateTheme()
+        }
+        updateTheme()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func configure(title: String, detail: String?, icon: String?, hint: String?, actionable: Bool) {
+        badgeView.image = icon.flatMap {
+            CampusSymbolBadge.image(symbol: $0, tint: nil, traits: traitCollection, filledGradient: true)
+        }
+        let metrics = Self.parseMetrics(from: detail)
+        if let cardBalance = metrics.card {
+            titleLabel.text = title
+            titleLabel.textColor = .secondaryLabel
+            titleLabel.font = AppTheme.font(.caption1, weight: .semibold)
+            primaryValueLabel.text = "¥\(cardBalance.text)"
+            primaryValueLabel.textColor = cardBalance.low ? .systemOrange : .label
+            primaryValueLabel.isHidden = false
+            fallbackDetailLabel.isHidden = true
+
+            if let netBalance = metrics.net {
+                netCaptionLabel.text = "网费"
+                netValueLabel.text = "¥\(netBalance.text)"
+                netValueLabel.textColor = netBalance.low ? .systemOrange : AppTheme.interactiveTint
+                netPill.isHidden = false
+                quickTagLabel.isHidden = true
+            } else {
+                netPill.isHidden = true
+                quickTagLabel.isHidden = false
+            }
+            showsMetrics = true
+            divider.isHidden = false
+            rightStack.isHidden = false
+        } else {
+            showsMetrics = false
+            titleLabel.text = title
+            titleLabel.textColor = .label
+            titleLabel.font = AppTheme.font(.subheadline, weight: .bold)
+            primaryValueLabel.isHidden = true
+            fallbackDetailLabel.text = detail
+            fallbackDetailLabel.isHidden = detail?.isEmpty != false
+            divider.isHidden = true
+            rightStack.isHidden = true
+        }
+
+        selectionStyle = actionable ? .default : .none
+        chevronView.isHidden = !actionable
+        isAccessibilityElement = true
+        accessibilityTraits = actionable ? .button : .staticText
+        accessibilityLabel = title
+        accessibilityValue = detail
+        accessibilityHint = hint
+        updateTheme()
+    }
+
+    private func updateTheme() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let accessible = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        netPill.backgroundColor = AppTheme.interactiveTint.withAlphaComponent(dark ? 0.16 : 0.08)
+        mainStack.axis = accessible ? .vertical : .horizontal
+        mainStack.alignment = accessible ? .leading : .center
+        divider.isHidden = !showsMetrics || accessible
+    }
+
+    private static func parseMetrics(from detail: String?) -> (card: (text: String, low: Bool)?, net: (text: String, low: Bool)?) {
+        guard let detail, !detail.isEmpty else { return (nil, nil) }
+        func extract(prefix: String, threshold: Double) -> (String, Bool)? {
+            guard let range = detail.range(of: prefix) else { return nil }
+            let tail = detail[range.upperBound...]
+            guard let end = tail.range(of: " 元") else { return nil }
+            let raw = String(tail[..<end.lowerBound]).trimmingCharacters(in: .whitespaces)
+            guard let value = Double(raw) else { return nil }
+            return (raw, value < threshold)
+        }
+        return (extract(prefix: "余额 ", threshold: 20), extract(prefix: "网费 ", threshold: 10))
     }
 }

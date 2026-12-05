@@ -94,12 +94,12 @@ final class CampusCardController: CampusListController {
 
     private var rechargeEntry: CampusListRow {
         let holder = UIView()
-        var style = UIButton.Configuration.tinted()
+        var style = AppTheme.actionButton(prominent: false)
         style.title = "校园卡充值"
         style.image = UIImage(systemName: "creditcard.and.123")
         style.imagePadding = 8
         style.cornerStyle = .capsule
-        style.contentInsets = .init(top: 10, leading: 18, bottom: 10, trailing: 18)
+        style.contentInsets = .init(top: 11, leading: 20, bottom: 11, trailing: 20)
         style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
             out.font = AppTheme.font(.subheadline, weight: .semibold)
@@ -113,10 +113,10 @@ final class CampusCardController: CampusListController {
         button.translatesAutoresizingMaskIntoConstraints = false
         holder.addSubview(button)
         NSLayoutConstraint.activate([
-            button.topAnchor.constraint(equalTo: holder.topAnchor, constant: 8),
+            button.topAnchor.constraint(equalTo: holder.topAnchor, constant: 6),
             button.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -2),
             button.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
-            button.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor)
+            button.trailingAnchor.constraint(equalTo: holder.trailingAnchor)
         ])
         return .customView(holder, plainBackground: true)
     }
@@ -309,41 +309,119 @@ final class CampusCardController: CampusListController {
 }
 
 private final class CardBalanceBanner: UIView {
+    private let shadowWrap = UIView()
     private let surface = UIView()
     private let gradient = CAGradientLayer()
+    private let sheen = CAGradientLayer()
+    private let rim = CALayer()
+    private let emblemWatermark = UIImageView()
 
     init(value: String, detail: String) {
         super.init(frame: .zero)
         backgroundColor = .clear
-        surface.layer.cornerRadius = 22
+
+        shadowWrap.backgroundColor = .clear
+        shadowWrap.layer.shadowColor = AppTheme.accentDeepColor.cgColor
+        shadowWrap.layer.shadowOpacity = 0.22
+        shadowWrap.layer.shadowRadius = 14
+        shadowWrap.layer.shadowOffset = CGSize(width: 0, height: 6)
+        shadowWrap.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(shadowWrap)
+
+        surface.layer.cornerRadius = 24
         surface.layer.cornerCurve = .continuous
         surface.clipsToBounds = true
         surface.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(surface)
+        shadowWrap.addSubview(surface)
 
-        gradient.colors = [AppTheme.tintColor.cgColor, AppTheme.accentDeepColor.cgColor]
-        gradient.startPoint = .zero
+        gradient.colors = [
+            UIColor(red: 0x3F / 255.0, green: 0x60 / 255.0, blue: 0xB8 / 255.0, alpha: 1).cgColor,
+            AppTheme.tintColor.cgColor,
+            AppTheme.accentDeepColor.cgColor
+        ]
+        gradient.locations = [0, 0.45, 1]
+        gradient.startPoint = CGPoint(x: 0, y: 0)
         gradient.endPoint = CGPoint(x: 1, y: 1)
         surface.layer.addSublayer(gradient)
 
-        let caption = label("校园卡余额（元）", font: AppTheme.font(.caption1, weight: .medium), opacity: 0.86)
-        let balance = label(value, font: AppTheme.font(size: 40, relativeTo: .largeTitle, weight: .bold, design: .rounded, monospacedDigits: true), opacity: 1)
-        let description = label(detail, font: AppTheme.font(.caption1, weight: .regular), opacity: 0.86)
+        sheen.colors = [
+            UIColor.white.withAlphaComponent(0.16).cgColor,
+            UIColor.white.withAlphaComponent(0.0).cgColor,
+            UIColor.white.withAlphaComponent(0.06).cgColor
+        ]
+        sheen.locations = [0, 0.55, 1]
+        sheen.startPoint = CGPoint(x: 0.1, y: 0)
+        sheen.endPoint = CGPoint(x: 0.9, y: 1)
+        surface.layer.addSublayer(sheen)
 
-        let stack = UIStackView(arrangedSubviews: [caption, balance, description])
+        emblemWatermark.image = UIImage(named: "NEUEmblemDark")?.withRenderingMode(.alwaysTemplate)
+        emblemWatermark.tintColor = .white.withAlphaComponent(0.09)
+        emblemWatermark.contentMode = .scaleAspectFit
+        emblemWatermark.isUserInteractionEnabled = false
+        emblemWatermark.translatesAutoresizingMaskIntoConstraints = false
+        surface.addSubview(emblemWatermark)
+
+        rim.cornerRadius = 24
+        rim.cornerCurve = .continuous
+        rim.borderWidth = 0.7
+        rim.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
+        surface.layer.addSublayer(rim)
+
+        let brand = label("东北大学 · 校园一卡通", font: AppTheme.font(.caption1, weight: .semibold), opacity: 0.88)
+        let wave = UIImageView(image: UIImage(systemName: "wave.3.right",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)))
+        wave.tintColor = .white.withAlphaComponent(0.70)
+        wave.contentMode = .scaleAspectFit
+        let headerRow = UIStackView(arrangedSubviews: [brand, UIView(), wave])
+        headerRow.alignment = .center
+
+        let currency = label("¥", font: AppTheme.font(.title2, weight: .semibold, design: .rounded), opacity: 0.85)
+        let balance = label(value, font: AppTheme.font(size: 40, relativeTo: .largeTitle, weight: .bold, design: .rounded, monospacedDigits: true), opacity: 1)
+        balance.adjustsFontSizeToFitWidth = true
+        balance.minimumScaleFactor = 0.72
+        let balanceRow = UIStackView(arrangedSubviews: [currency, balance, UIView()])
+        balanceRow.alignment = .firstBaseline
+        balanceRow.spacing = 4
+
+        let detailChip = UIView()
+        detailChip.backgroundColor = UIColor.white.withAlphaComponent(0.14)
+        detailChip.layer.cornerRadius = 10
+        detailChip.layer.cornerCurve = .continuous
+        let description = label(detail, font: AppTheme.font(.caption1, weight: .medium), opacity: 0.92)
+        description.translatesAutoresizingMaskIntoConstraints = false
+        detailChip.addSubview(description)
+        NSLayoutConstraint.activate([
+            description.topAnchor.constraint(equalTo: detailChip.topAnchor, constant: 5),
+            description.bottomAnchor.constraint(equalTo: detailChip.bottomAnchor, constant: -5),
+            description.leadingAnchor.constraint(equalTo: detailChip.leadingAnchor, constant: 10),
+            description.trailingAnchor.constraint(equalTo: detailChip.trailingAnchor, constant: -10)
+        ])
+
+        let detailRow = UIStackView(arrangedSubviews: [detailChip, UIView()])
+        detailRow.alignment = .center
+
+        let stack = UIStackView(arrangedSubviews: [headerRow, balanceRow, detailRow])
         stack.axis = .vertical
-        stack.spacing = 8
+        stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
         surface.addSubview(stack)
         NSLayoutConstraint.activate([
-            surface.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            surface.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-            surface.leadingAnchor.constraint(equalTo: leadingAnchor),
-            surface.trailingAnchor.constraint(equalTo: trailingAnchor),
+            shadowWrap.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            shadowWrap.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            shadowWrap.leadingAnchor.constraint(equalTo: leadingAnchor),
+            shadowWrap.trailingAnchor.constraint(equalTo: trailingAnchor),
+            surface.topAnchor.constraint(equalTo: shadowWrap.topAnchor),
+            surface.bottomAnchor.constraint(equalTo: shadowWrap.bottomAnchor),
+            surface.leadingAnchor.constraint(equalTo: shadowWrap.leadingAnchor),
+            surface.trailingAnchor.constraint(equalTo: shadowWrap.trailingAnchor),
+            emblemWatermark.widthAnchor.constraint(equalToConstant: 132),
+            emblemWatermark.heightAnchor.constraint(equalToConstant: 132),
+            emblemWatermark.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: 18),
+            emblemWatermark.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: 24),
             stack.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -20),
-            stack.topAnchor.constraint(equalTo: surface.topAnchor, constant: 20),
-            stack.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -20)
+            stack.topAnchor.constraint(equalTo: surface.topAnchor, constant: 18),
+            stack.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -18)
         ])
         isAccessibilityElement = true
         accessibilityLabel = "校园卡余额 \(value) 元"
@@ -357,6 +435,9 @@ private final class CardBalanceBanner: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         gradient.frame = surface.bounds
+        sheen.frame = surface.bounds
+        rim.frame = surface.bounds
+        shadowWrap.layer.shadowPath = UIBezierPath(roundedRect: shadowWrap.bounds, cornerRadius: 24).cgPath
         CATransaction.commit()
     }
 
@@ -475,13 +556,15 @@ private final class CardStatRowView: UIView {
     required init?(coder: NSCoder) { nil }
 }
 
-private final class CardSpendingChart: UIView {
+private final class CardSpendingChart: UIView, UIGestureRecognizerDelegate {
     private let spends: [CardDaySpend]
+    private var selectedIndex: Int?
+    private let tooltip = UILabel()
 
     init(spends: [CardDaySpend]) {
         self.spends = spends
         super.init(frame: .zero)
-        heightAnchor.constraint(equalToConstant: 150).isActive = true
+        heightAnchor.constraint(equalToConstant: 164).isActive = true
         backgroundColor = .clear
         accessibilityLabel = "本月每日消费"
         let significant = spends.filter { $0.spend > 0 }
@@ -492,6 +575,24 @@ private final class CardSpendingChart: UIView {
             point.accessibilityTraits = .staticText
             return point
         }
+
+        tooltip.font = AppTheme.font(.caption2, weight: .semibold, design: .rounded, monospacedDigits: true)
+        tooltip.textColor = .white
+        tooltip.backgroundColor = AppTheme.tintColor
+        tooltip.textAlignment = .center
+        tooltip.layer.cornerRadius = 9
+        tooltip.layer.cornerCurve = .continuous
+        tooltip.clipsToBounds = true
+        tooltip.isHidden = true
+        tooltip.isUserInteractionEnabled = false
+        addSubview(tooltip)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.delegate = self
+        addGestureRecognizer(tap)
+        addGestureRecognizer(pan)
+
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) {
             (view: CardSpendingChart, _) in view.setNeedsDisplay()
         }
@@ -499,7 +600,67 @@ private final class CardSpendingChart: UIView {
 
     required init?(coder: NSCoder) { nil }
 
-    private var plot: CGRect { bounds.inset(by: .init(top: 12, left: 16, bottom: 26, right: 36)) }
+    private var plot: CGRect { bounds.inset(by: .init(top: 26, left: 16, bottom: 26, right: 36)) }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            let velocity = pan.velocity(in: self)
+            return abs(velocity.x) > abs(velocity.y)
+        }
+        return true
+    }
+
+    @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+        guard !spends.isEmpty else { return }
+        let index = indexForPoint(recognizer.location(in: self))
+        if selectedIndex == index {
+            selectedIndex = nil
+            tooltip.isHidden = true
+            setNeedsDisplay()
+        } else {
+            select(index: index)
+        }
+    }
+
+    @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+        guard !spends.isEmpty else { return }
+        switch recognizer.state {
+        case .began, .changed:
+            select(index: indexForPoint(recognizer.location(in: self)))
+        default:
+            break
+        }
+    }
+
+    private func indexForPoint(_ point: CGPoint) -> Int {
+        let area = plot
+        let column = area.width / CGFloat(max(1, spends.count))
+        let raw = Int(floor((point.x - area.minX) / max(1, column)))
+        return min(max(0, raw), spends.count - 1)
+    }
+
+    private func select(index: Int) {
+        guard spends.indices.contains(index) else { return }
+        if selectedIndex != index {
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
+        selectedIndex = index
+        let item = spends[index]
+        let cal = Calendar.current
+        let m = cal.component(.month, from: item.date)
+        let d = cal.component(.day, from: item.date)
+        tooltip.text = String(format: "  %d月%d日 · ¥%.2f  ", m, d, item.spend)
+        tooltip.sizeToFit()
+        let area = plot
+        let column = area.width / CGFloat(max(1, spends.count))
+        let centerX = area.minX + (CGFloat(index) + 0.5) * column
+        let width = tooltip.bounds.width + 6
+        let height: CGFloat = 20
+        let x = min(max(8, centerX - width / 2), bounds.width - width - 8)
+        tooltip.frame = CGRect(x: x, y: 2, width: width, height: height)
+        tooltip.isHidden = false
+        setNeedsDisplay()
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -556,6 +717,17 @@ private final class CardSpendingChart: UIView {
 
         for (index, item) in spends.enumerated() {
             let x = area.minX + CGFloat(index) * column
+            let isSelected = selectedIndex == index
+            if isSelected {
+                let cursor = UIBezierPath()
+                let cx = x + column * 0.5
+                cursor.move(to: CGPoint(x: cx, y: area.minY - 4))
+                cursor.addLine(to: CGPoint(x: cx, y: area.maxY))
+                cursor.lineWidth = 1
+                cursor.setLineDash([2.5, 2.5], count: 2, phase: 0)
+                AppTheme.interactiveTint.withAlphaComponent(0.65).setStroke()
+                cursor.stroke()
+            }
             if index.isMultiple(of: strideCount) {
                 let vLine = UIBezierPath()
                 vLine.move(to: CGPoint(x: x, y: area.minY))
@@ -576,6 +748,7 @@ private final class CardSpendingChart: UIView {
                 let bar = CGRect(x: x + column * 0.14, y: area.maxY - max(3, height), width: max(3, column * 0.72), height: max(3, height))
                 let barPath = UIBezierPath(roundedRect: bar, cornerRadius: min(3, bar.width / 2))
                 context.saveGState()
+                if selectedIndex != nil && !isSelected { context.setAlpha(0.42) }
                 barPath.addClip()
                 context.drawLinearGradient(gradient, start: CGPoint(x: bar.midX, y: bar.minY),
                                            end: CGPoint(x: bar.midX, y: bar.maxY), options: [])

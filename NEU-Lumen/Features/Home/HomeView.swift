@@ -236,7 +236,7 @@ final class CampusHomeController: CampusListController {
         var rows: [CampusListRow] = []
         switch status {
         case .unread: rows.append(.text("今日课表尚未读取，请刷新后查看", icon: "calendar.badge.questionmark"))
-        case .loading: rows.append(.text("正在读取今日课表…", icon: "arrow.clockwise"))
+        case .loading: rows.append(.custom { CampusSkeletonRow(caption: "正在读取今日课表…", lines: 2) })
         case .failed(let message): rows.append(.text("今日课表读取失败", detail: message, icon: "exclamationmark.triangle", tint: .systemOrange))
         case .partial(let message):
             rows.append(.text("课表未完整同步，以下可能为部分或上次结果", detail: message, icon: "exclamationmark.triangle", tint: .systemOrange))
@@ -377,11 +377,15 @@ final class CampusHomeController: CampusListController {
 
 /// 还原原版 SwiftUI 首页顶部品牌问候卡（26pt 连续圆角、柔和斜向底纹、书法字标与校训留白）。
 private final class CampusHomeHeader: UIView {
+    private let shadowContainer = UIView()
     private let cardSurface = UIView()
+    private let cardGradient = CAGradientLayer()
+    private let borderLayer = CALayer()
     private let landmark = CAShapeLayer()
     private let emblemView = UIImageView()
     private let calligraphyView = UIImageView()
     private let englishLabel = UILabel()
+    private let foundingLabel = UILabel()
     private let headlineLabel = UILabel()
     private let dateLabel = UILabel()
     private let semesterLabel = UILabel()
@@ -396,15 +400,33 @@ private final class CampusHomeHeader: UIView {
         super.init(frame: .zero)
         backgroundColor = .clear
 
+        shadowContainer.backgroundColor = .clear
+        shadowContainer.layer.shadowColor = AppTheme.accentDeepColor.cgColor
+        shadowContainer.layer.shadowOffset = CGSize(width: 0, height: 4)
+        shadowContainer.layer.shadowRadius = 12
+        shadowContainer.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(shadowContainer)
+
+        cardSurface.layer.cornerRadius = 26
+        cardSurface.layer.cornerCurve = .continuous
         cardSurface.clipsToBounds = true
         cardSurface.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(cardSurface)
+        shadowContainer.addSubview(cardSurface)
+
+        cardGradient.startPoint = CGPoint(x: 0, y: 0)
+        cardGradient.endPoint = CGPoint(x: 1, y: 1)
+        cardSurface.layer.addSublayer(cardGradient)
 
         landmark.fillColor = UIColor.clear.cgColor
         landmark.lineCap = .round
         landmark.lineJoin = .round
-        landmark.lineWidth = 1.1
+        landmark.lineWidth = 1.15
         cardSurface.layer.addSublayer(landmark)
+
+        borderLayer.cornerRadius = 26
+        borderLayer.cornerCurve = .continuous
+        borderLayer.borderWidth = 0.65
+        cardSurface.layer.addSublayer(borderLayer)
 
         emblemView.image = UIImage(named: "NEUEmblemDark")?.withRenderingMode(.alwaysTemplate)
         emblemView.contentMode = .scaleAspectFit
@@ -442,7 +464,12 @@ private final class CampusHomeHeader: UIView {
         names.alignment = .leading
         names.spacing = 3
 
-        let brand = UIStackView(arrangedSubviews: [emblemView, names, UIView()])
+        foundingLabel.text = "1923"
+        foundingLabel.font = AppTheme.font(size: 15, relativeTo: .subheadline, weight: .light, design: .serif, monospacedDigits: true)
+        foundingLabel.adjustsFontForContentSizeCategory = true
+        foundingLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let brand = UIStackView(arrangedSubviews: [emblemView, names, UIView(), foundingLabel])
         brand.spacing = 10
         brand.alignment = .center
 
@@ -485,10 +512,14 @@ private final class CampusHomeHeader: UIView {
         cardSurface.addSubview(stack)
 
         NSLayoutConstraint.activate([
-            cardSurface.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            cardSurface.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-            cardSurface.leadingAnchor.constraint(equalTo: leadingAnchor),
-            cardSurface.trailingAnchor.constraint(equalTo: trailingAnchor),
+            shadowContainer.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            shadowContainer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            shadowContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            shadowContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            cardSurface.topAnchor.constraint(equalTo: shadowContainer.topAnchor),
+            cardSurface.bottomAnchor.constraint(equalTo: shadowContainer.bottomAnchor),
+            cardSurface.leadingAnchor.constraint(equalTo: shadowContainer.leadingAnchor),
+            cardSurface.trailingAnchor.constraint(equalTo: shadowContainer.trailingAnchor),
             stack.topAnchor.constraint(equalTo: cardSurface.topAnchor, constant: 20),
             stack.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor, constant: -20),
             stack.leadingAnchor.constraint(equalTo: cardSurface.leadingAnchor, constant: 20),
@@ -515,10 +546,15 @@ private final class CampusHomeHeader: UIView {
     func update(campus: Campus, ink: UIColor, greeting: String, date: String, semester: String) {
         currentCampus = campus
         let dark = traitCollection.userInterfaceStyle == .dark
-        landmark.strokeColor = ink.withAlphaComponent(dark ? 0.18 : 0.14).cgColor
+        let highContrast = traitCollection.accessibilityContrast == .high
+        cardGradient.colors = AppTheme.brandCardColors(for: traitCollection)
+        borderLayer.borderColor = ink.withAlphaComponent(dark ? (highContrast ? 0.36 : 0.24) : (highContrast ? 0.24 : 0.14)).cgColor
+        shadowContainer.layer.shadowOpacity = dark ? 0 : 0.055
+        landmark.strokeColor = ink.withAlphaComponent(dark ? 0.20 : 0.14).cgColor
 
         emblemView.tintColor = ink
         calligraphyView.tintColor = ink
+        foundingLabel.textColor = ink.withAlphaComponent(dark ? 0.36 : 0.38)
         englishLabel.attributedText = NSAttributedString(
             string: "NORTHEASTERN UNIVERSITY",
             attributes: [
@@ -543,6 +579,9 @@ private final class CampusHomeHeader: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let b = cardSurface.bounds
+        cardGradient.frame = b
+        borderLayer.frame = b
+        shadowContainer.layer.shadowPath = UIBezierPath(roundedRect: shadowContainer.bounds, cornerRadius: 26).cgPath
         let art = CGRect(
             x: 0,
             y: 0,
@@ -555,6 +594,34 @@ private final class CampusHomeHeader: UIView {
         )
         landmark.path = CampusLandmarkArt(campus: currentCampus).cgPath(in: art)
         CATransaction.commit()
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        setPressed(true)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        setPressed(false)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesCancelled(touches, with: event)
+        setPressed(false)
+    }
+
+    private func setPressed(_ pressed: Bool) {
+        let scale: CGFloat = pressed ? 0.985 : 1
+        let alpha: CGFloat = pressed ? 0.90 : 1
+        if UIAccessibility.isReduceMotionEnabled {
+            cardSurface.alpha = alpha
+        } else {
+            UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                self.shadowContainer.transform = CGAffineTransform(scaleX: scale, y: scale)
+                self.cardSurface.alpha = alpha
+            }
+        }
     }
 
     override func accessibilityActivate() -> Bool {
@@ -621,22 +688,27 @@ private final class CampusHomeCourseRow: UIControl {
         var titleItems: [UIView] = [titleLabel]
         if isExam {
             let examTag = UILabel()
-            examTag.text = "考试"
+            examTag.text = "  考试  "
             examTag.font = AppTheme.font(.caption2, weight: .semibold)
             examTag.textColor = .systemRed
+            examTag.backgroundColor = UIColor.systemRed.withAlphaComponent(0.12)
+            examTag.layer.cornerRadius = 6
+            examTag.layer.cornerCurve = .continuous
+            examTag.clipsToBounds = true
+            examTag.heightAnchor.constraint(greaterThanOrEqualToConstant: 17).isActive = true
             examTag.setContentCompressionResistancePriority(.required, for: .horizontal)
             titleItems.append(examTag)
         }
         if occurrence.isOngoing {
             let ongoingPill = UILabel()
-            ongoingPill.text = "  进行中  "
+            ongoingPill.text = "  ● 进行中  "
             ongoingPill.font = .systemFont(ofSize: 9.5, weight: .bold)
             ongoingPill.textColor = .white
             ongoingPill.backgroundColor = .systemGreen
             ongoingPill.layer.cornerRadius = 8
             ongoingPill.layer.cornerCurve = .continuous
             ongoingPill.clipsToBounds = true
-            ongoingPill.heightAnchor.constraint(equalToConstant: 16).isActive = true
+            ongoingPill.heightAnchor.constraint(equalToConstant: 17).isActive = true
             ongoingPill.setContentCompressionResistancePriority(.required, for: .horizontal)
             titleItems.append(ongoingPill)
         }
@@ -772,8 +844,28 @@ private final class CampusHomeTodoRow: UIControl {
 }
 
 private final class CampusHomeDigestView: UIView {
+    private let washView = UIView()
+    private let accentBar = UIView()
+    private let accentGradient = CAGradientLayer()
+    private let aiChip = UILabel()
+
     init(title: String, text: String, caption: String) {
         super.init(frame: .zero)
+
+        washView.isUserInteractionEnabled = false
+        washView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(washView)
+
+        accentBar.layer.cornerRadius = 1.5
+        accentBar.layer.cornerCurve = .continuous
+        accentBar.clipsToBounds = true
+        accentBar.translatesAutoresizingMaskIntoConstraints = false
+        accentGradient.colors = [UIColor.systemIndigo.cgColor, AppTheme.tintColor.cgColor]
+        accentGradient.startPoint = CGPoint(x: 0.5, y: 0)
+        accentGradient.endPoint = CGPoint(x: 0.5, y: 1)
+        accentBar.layer.addSublayer(accentGradient)
+        addSubview(accentBar)
+
         let sparkle = UIImageView(image: UIImage(systemName: "sparkles",
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)))
         sparkle.tintColor = AppTheme.interactiveTint
@@ -786,7 +878,17 @@ private final class CampusHomeDigestView: UIView {
         heading.adjustsFontForContentSizeCategory = true
         heading.textColor = AppTheme.interactiveTint
 
-        let headerRow = UIStackView(arrangedSubviews: [sparkle, heading, UIView()])
+        aiChip.text = "  智能速览  "
+        aiChip.font = AppTheme.font(.caption2, weight: .semibold)
+        aiChip.adjustsFontForContentSizeCategory = true
+        aiChip.textColor = AppTheme.interactiveTint
+        aiChip.layer.cornerRadius = 7
+        aiChip.layer.cornerCurve = .continuous
+        aiChip.clipsToBounds = true
+        aiChip.heightAnchor.constraint(greaterThanOrEqualToConstant: 18).isActive = true
+        aiChip.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let headerRow = UIStackView(arrangedSubviews: [sparkle, heading, UIView(), aiChip])
         headerRow.alignment = .center
         headerRow.spacing = 6
 
@@ -810,17 +912,47 @@ private final class CampusHomeDigestView: UIView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
+            washView.topAnchor.constraint(equalTo: topAnchor),
+            washView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            washView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            washView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            accentBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            accentBar.topAnchor.constraint(equalTo: topAnchor, constant: 14),
+            accentBar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+            accentBar.widthAnchor.constraint(equalToConstant: 3),
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 14),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            stack.leadingAnchor.constraint(equalTo: accentBar.trailingAnchor, constant: 11),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16)
         ])
         isAccessibilityElement = true
         accessibilityLabel = title + "：" + text
         accessibilityValue = caption
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: CampusHomeDigestView, _) in
+            view.updateAppearance()
+        }
+        updateAppearance()
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        accentGradient.frame = accentBar.bounds
+        CATransaction.commit()
+    }
+
+    private func updateAppearance() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        washView.backgroundColor = AppTheme.interactiveTint.withAlphaComponent(dark ? 0.11 : 0.05)
+        aiChip.backgroundColor = AppTheme.interactiveTint.withAlphaComponent(dark ? 0.22 : 0.11)
+        accentGradient.colors = [
+            (dark ? UIColor(red: 0.62, green: 0.60, blue: 0.98, alpha: 1) : UIColor.systemIndigo).cgColor,
+            AppTheme.interactiveTint.resolvedColor(with: traitCollection).cgColor
+        ]
+    }
 }
 
 private final class CampusHomeFavoritesGrid: UIStackView {

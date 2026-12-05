@@ -32,7 +32,9 @@ final class CampusLearningController: UIViewController {
     private let scrollActivity: TabBarScrollActivity?
     private let list = CampusListController(serviceCards: true)
     private let sectionPicker = CampusSegmentedControl(titles: ["作业", "成绩"], label: "学习内容")
-    private let platformPicker = CampusSegmentedControl(titles: LearningPlatform.allCases.map(\.title), label: "作业平台")
+    private let platformBar = UIStackView()
+    private let platformScroll = UIScrollView()
+    private var platformButtons: [LearningPlatform: UIButton] = [:]
     private var section = Section.assignments
     private var platform = LearningPlatform.cg
     private var selectedSemesterID: String?
@@ -53,7 +55,7 @@ final class CampusLearningController: UIViewController {
                            scrollActivity: TabBarScrollActivity? = nil) -> UINavigationController {
         let root = CampusLearningController(environment: environment, sceneState: sceneState, scrollActivity: scrollActivity)
         let navigation = UINavigationController(rootViewController: root)
-        navigation.navigationBar.prefersLargeTitles = true
+        navigation.navigationBar.prefersLargeTitles = false
         navigation.navigationBar.tintColor = AppTheme.interactiveTint
         return navigation
     }
@@ -72,6 +74,7 @@ final class CampusLearningController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.title = "学习"
+        navigationItem.largeTitleDisplayMode = .never
         view.backgroundColor = .systemGroupedBackground
         view.tintColor = AppTheme.interactiveTint
         navigationItem.rightBarButtonItems = [refreshButton, webButton]
@@ -81,25 +84,40 @@ final class CampusLearningController: UIViewController {
             guard let self, let section = Section(rawValue: index) else { return }
             self.select(section: section, platform: self.platform)
         }
-        platformPicker.onSelect = { [weak self] index in
-            let platforms = LearningPlatform.allCases
-            guard platforms.indices.contains(index) else { return }
-            self?.select(section: .assignments, platform: platforms[index])
+        sectionPicker.frame = CGRect(x: 0, y: 0, width: 176, height: 32)
+        navigationItem.titleView = sectionPicker
+
+        platformBar.axis = .horizontal
+        platformBar.alignment = .center
+        platformBar.spacing = 8
+        platformBar.translatesAutoresizingMaskIntoConstraints = false
+        for item in LearningPlatform.allCases {
+            let button = UIButton(type: .system)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 34).isActive = true
+            button.addAction(UIAction { [weak self] _ in
+                UISelectionFeedbackGenerator().selectionChanged()
+                self?.select(section: .assignments, platform: item)
+            }, for: .primaryActionTriggered)
+            platformButtons[item] = button
+            platformBar.addArrangedSubview(button)
         }
-        for picker in [sectionPicker, platformPicker] {
-            let minimumHeight = picker.heightAnchor.constraint(greaterThanOrEqualToConstant: 34)
-            minimumHeight.priority = .defaultHigh
-            minimumHeight.isActive = true
-        }
-        let filters = UIStackView(arrangedSubviews: [sectionPicker, platformPicker])
-        filters.axis = .vertical
-        filters.spacing = 8
-        filters.isLayoutMarginsRelativeArrangement = true
-        filters.directionalLayoutMargins = .init(top: 8, leading: 0, bottom: 8, trailing: 0)
+        platformScroll.showsHorizontalScrollIndicator = false
+        platformScroll.alwaysBounceHorizontal = true
+        platformScroll.clipsToBounds = false
+        platformScroll.addSubview(platformBar)
+        NSLayoutConstraint.activate([
+            platformBar.topAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.topAnchor, constant: 6),
+            platformBar.bottomAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.bottomAnchor, constant: -6),
+            platformBar.leadingAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.leadingAnchor),
+            platformBar.trailingAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.trailingAnchor),
+            platformBar.heightAnchor.constraint(equalTo: platformScroll.frameLayoutGuide.heightAnchor, constant: -12),
+            platformScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 46)
+        ])
 
         addChild(list)
         list.tableView.contentInset.bottom = 16
-        let stack = UIStackView(arrangedSubviews: [filters, list.view])
+        let stack = UIStackView(arrangedSubviews: [platformScroll, list.view])
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
@@ -190,10 +208,45 @@ final class CampusLearningController: UIViewController {
         else { await repo.loadGrades(force: true) }
     }
 
+    private func pendingCount(for item: LearningPlatform) -> Int? {
+        if item == .cg {
+            guard let report = repo.cgReport else { return nil }
+            let pending = report.assignments.reduce(0) { $0 + max(0, $1.problemCount - $1.completedCount) }
+            return pending > 0 ? pending : nil
+        }
+        guard repo.assignmentReports[item] != nil, let courses = repo.assignmentSections[item] else { return nil }
+        let pending = courses.reduce(0) { $0 + max(0, $1.items.count - $1.completedCount) }
+        return pending > 0 ? pending : nil
+    }
+
+    private func updatePlatformChips() {
+        for item in LearningPlatform.allCases {
+            guard let button = platformButtons[item] else { continue }
+            let selected = item == platform
+            var style = selected ? UIButton.Configuration.filled() : UIButton.Configuration.tinted()
+            if let pending = pendingCount(for: item) {
+                style.title = "\(item.title) · \(pending)"
+            } else {
+                style.title = item.title
+            }
+            style.cornerStyle = .capsule
+            style.buttonSize = .small
+            style.contentInsets = .init(top: 7, leading: 13, bottom: 7, trailing: 13)
+            style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var out = incoming
+                out.font = AppTheme.font(.subheadline, weight: selected ? .semibold : .medium, monospacedDigits: true)
+                return out
+            }
+            button.configuration = style
+            button.accessibilityLabel = item.title
+            button.accessibilityTraits = selected ? [.button, .selected] : .button
+        }
+    }
+
     private func render() {
         sectionPicker.selectedSegmentIndex = section.rawValue
-        platformPicker.selectedSegmentIndex = LearningPlatform.allCases.firstIndex(of: platform) ?? 0
-        platformPicker.isHidden = section == .grades
+        platformScroll.isHidden = section == .grades
+        updatePlatformChips()
         let sections: [CampusListSection]
         if section == .grades {
             sections = gradeSections
@@ -306,12 +359,32 @@ final class CampusLearningController: UIViewController {
             let details = [course.category, String(format: "%.1f 学分", course.credit)]
                 .filter { !$0.isEmpty }.joined(separator: " · ")
             let scoreColor: UIColor?
+            let badgeIcon: String?
+            let badgeTint: UIColor?
             if let score = course.normalizedScore {
-                scoreColor = score >= 85 ? AppTheme.interactiveTint : (score < 60 ? .systemRed : .label)
+                if score >= 90 {
+                    scoreColor = AppTheme.interactiveTint
+                    badgeIcon = "star.fill"
+                    badgeTint = AppTheme.interactiveTint
+                } else if score >= 80 {
+                    scoreColor = .systemTeal
+                    badgeIcon = "checkmark.circle.fill"
+                    badgeTint = .systemTeal
+                } else if score < 60 {
+                    scoreColor = .systemRed
+                    badgeIcon = "exclamationmark.circle.fill"
+                    badgeTint = .systemRed
+                } else {
+                    scoreColor = .label
+                    badgeIcon = "book.closed"
+                    badgeTint = .secondaryLabel
+                }
             } else {
                 scoreColor = .secondaryLabel
+                badgeIcon = "doc.text"
+                badgeTint = .secondaryLabel
             }
-            return .value(course.name, value: course.scoreText, detail: details, monospaced: true, valueColor: scoreColor)
+            return .value(course.name, value: course.scoreText, detail: details, icon: badgeIcon, monospaced: true, iconTint: badgeTint, valueColor: scoreColor)
         }
         if courses.isEmpty {
             courses.append(.unavailable("本学期暂无成绩", detail: "可以切换到其他学期查看已公布的成绩。", symbol: "doc.text"))
@@ -326,12 +399,24 @@ final class CampusLearningController: UIViewController {
 private final class GradeStatStripView: UIView {
     init(items: [(String, String)]) {
         super.init(frame: .zero)
-        let columns = items.map { labelText, valueText -> UIView in
+        var arranged: [UIView] = []
+        for (index, item) in items.enumerated() {
+            if index > 0 {
+                let sep = UIView()
+                sep.backgroundColor = .separator.withAlphaComponent(0.35)
+                sep.translatesAutoresizingMaskIntoConstraints = false
+                NSLayoutConstraint.activate([
+                    sep.widthAnchor.constraint(equalToConstant: 0.5),
+                    sep.heightAnchor.constraint(equalToConstant: 28)
+                ])
+                arranged.append(sep)
+            }
+            let (labelText, valueText) = item
             let number = UILabel()
             number.text = valueText
             number.font = AppTheme.font(.title2, weight: .bold, design: .rounded, monospacedDigits: true)
             number.adjustsFontForContentSizeCategory = true
-            number.textColor = .label
+            number.textColor = index == 0 ? AppTheme.interactiveTint : .label
             number.textAlignment = .center
 
             let caption = UILabel()
@@ -348,12 +433,16 @@ private final class GradeStatStripView: UIView {
             box.isAccessibilityElement = true
             box.accessibilityLabel = labelText
             box.accessibilityValue = valueText
-            return box
+            arranged.append(box)
         }
-        let row = UIStackView(arrangedSubviews: columns)
-        row.distribution = .fillEqually
+        let row = UIStackView(arrangedSubviews: arranged)
+        row.distribution = .fill
         row.alignment = .center
-        row.spacing = 8
+        row.spacing = 4
+        let boxes = arranged.filter { $0 is UIStackView }
+        for box in boxes.dropFirst() {
+            box.widthAnchor.constraint(equalTo: boxes[0].widthAnchor).isActive = true
+        }
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([

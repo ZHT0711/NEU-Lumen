@@ -19,7 +19,7 @@ struct ServicesView: UIViewControllerRepresentable {
     }
 }
 
-final class ServiceDirectoryController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate {
+final class ServiceDirectoryController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate, UISearchResultsUpdating {
     private enum Command { case favorites, directory, resetCategory, smartSearch, retry }
     private enum Item {
         case service(NativeCampusService), app(PortalApp), action(String, String, Command), info(String)
@@ -35,12 +35,15 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
     private let sceneState: CampusSceneState
     private let scrollActivity: TabBarScrollActivity?
     private let tabBarRequest: (@MainActor (Bool, UUID) -> Void)?
-    private let search = UISearchBar()
+    private let searchController = UISearchController(searchResultsController: nil)
+    private var search: UISearchBar { searchController.searchBar }
     private let scope = UISegmentedControl(items: ["校园服务", "应用目录"])
     private let hotSearch = UIButton(type: .system)
     private let filters = UIButton(type: .system)
+    private let favoritesChip = UIButton(type: .system)
     private let edit = UIButton(type: .system)
-    private lazy var tools = UIStackView(arrangedSubviews: [hotSearch, filters, edit])
+    private lazy var tools = UIStackView(arrangedSubviews: [filters, favoritesChip, hotSearch, edit])
+    private let toolsScroll = UIScrollView()
     private let refresh = UIRefreshControl()
     private var collection: UICollectionView!
     private var sections: [Section] = []
@@ -56,6 +59,8 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
     private var favoritesOnly = false
     private var category: String?
     private var offset: CGFloat = 0
+    private var lastSignature: [Int] = []
+    private var hasRenderedOnce = false
     private var keyword: String { (search.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     private var repository: PortalRepository { environment.repository }
 
@@ -86,10 +91,15 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         view.backgroundColor = .systemGroupedBackground
         view.tintColor = AppTheme.interactiveTint
 
+        searchController.searchResultsUpdater = self
+        searchController.obscuresBackgroundDuringPresentation = false
+        searchController.hidesNavigationBarDuringPresentation = false
         search.placeholder = "搜索服务和应用"
         search.autocorrectionType = .no
-        search.searchBarStyle = .minimal
         search.delegate = self
+        navigationItem.searchController = searchController
+        navigationItem.hidesSearchBarWhenScrolling = true
+        definesPresentationContext = true
 
         scope.selectedSegmentIndex = 0
         scope.accessibilityIdentifier = "services.scope"
@@ -100,9 +110,10 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         }, for: .valueChanged)
 
         let toolSpecs: [(UIButton, String, String)] = [
-            (hotSearch, "热搜", "flame"),
             (filters, "服务分类", "line.3.horizontal.decrease.circle"),
-            (edit, "管理收藏", "star")
+            (favoritesChip, "仅收藏", "star"),
+            (hotSearch, "热搜", "flame"),
+            (edit, "管理收藏", "slider.horizontal.3")
         ]
         for (button, title, symbol) in toolSpecs {
             var style = UIButton.Configuration.tinted()
@@ -112,20 +123,40 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
             style.imagePadding = 5
             style.cornerStyle = .capsule
             style.buttonSize = .small
-            style.titleLineBreakMode = .byTruncatingTail
+            style.contentInsets = .init(top: 7, leading: 12, bottom: 7, trailing: 12)
             button.configuration = style
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 34).isActive = true
         }
         hotSearch.showsMenuAsPrimaryAction = true
         filters.showsMenuAsPrimaryAction = true
+        favoritesChip.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            UISelectionFeedbackGenerator().selectionChanged()
+            self.favoritesOnly.toggle()
+            self.render()
+        }, for: .primaryActionTriggered)
         edit.addAction(UIAction { [weak self] _ in self?.editFavorites() }, for: .primaryActionTriggered)
-        tools.distribution = .fillProportionally
+        tools.alignment = .center
         tools.spacing = 8
+        tools.translatesAutoresizingMaskIntoConstraints = false
+        toolsScroll.showsHorizontalScrollIndicator = false
+        toolsScroll.alwaysBounceHorizontal = true
+        toolsScroll.clipsToBounds = false
+        toolsScroll.addSubview(tools)
+        NSLayoutConstraint.activate([
+            tools.topAnchor.constraint(equalTo: toolsScroll.contentLayoutGuide.topAnchor),
+            tools.bottomAnchor.constraint(equalTo: toolsScroll.contentLayoutGuide.bottomAnchor),
+            tools.leadingAnchor.constraint(equalTo: toolsScroll.contentLayoutGuide.leadingAnchor),
+            tools.trailingAnchor.constraint(equalTo: toolsScroll.contentLayoutGuide.trailingAnchor),
+            tools.heightAnchor.constraint(equalTo: toolsScroll.frameLayoutGuide.heightAnchor),
+            toolsScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 36)
+        ])
 
-        let header = UIStackView(arrangedSubviews: [search, scope, tools])
+        let header = UIStackView(arrangedSubviews: [scope, toolsScroll])
         header.axis = .vertical
         header.spacing = 8
-        header.directionalLayoutMargins = .init(top: 0, leading: 16, bottom: 8, trailing: 16)
+        header.directionalLayoutMargins = .init(top: 6, leading: 16, bottom: 8, trailing: 16)
         header.isLayoutMarginsRelativeArrangement = true
         header.translatesAutoresizingMaskIntoConstraints = false
 
@@ -225,7 +256,7 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         let word = keyword
         let listing = directory || !word.isEmpty
         scope.isHidden = !word.isEmpty
-        tools.isHidden = !listing
+        toolsScroll.isHidden = !listing
         hotSearch.isHidden = !word.isEmpty || hotWords.isEmpty
         updateMenus()
         var display: [Section] = []
@@ -261,9 +292,20 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
             ]))
         }
         sections = display
-        UIView.performWithoutAnimation {
-            collection.collectionViewLayout.invalidateLayout()
-            collection.reloadData()
+        let signature = display.map(\.items.count)
+        let animate = hasRenderedOnce && viewIfLoaded?.window != nil && signature != lastSignature && !UIAccessibility.isReduceMotionEnabled
+        lastSignature = signature
+        hasRenderedOnce = true
+        if animate {
+            UIView.transition(with: collection, duration: 0.18, options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState]) {
+                self.collection.collectionViewLayout.invalidateLayout()
+                self.collection.reloadData()
+            }
+        } else {
+            UIView.performWithoutAnimation {
+                collection.collectionViewLayout.invalidateLayout()
+                collection.reloadData()
+            }
         }
     }
 
@@ -297,6 +339,15 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         }
         filters.configuration?.title = category ?? "服务分类"
         filters.menu = UIMenu(children: [UIMenu(title: "服务分类", options: .singleSelection, children: options), favorite, reset])
+        var favStyle = favoritesOnly ? UIButton.Configuration.filled() : UIButton.Configuration.tinted()
+        favStyle.title = "仅收藏"
+        favStyle.image = UIImage(systemName: favoritesOnly ? "star.fill" : "star",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+        favStyle.imagePadding = 5
+        favStyle.cornerStyle = .capsule
+        favStyle.buttonSize = .small
+        favStyle.contentInsets = .init(top: 7, leading: 12, bottom: 7, trailing: 12)
+        favoritesChip.configuration = favStyle
     }
 
     private func layout(_ index: Int, environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection? {
@@ -427,6 +478,7 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         }
     }
 
+    func updateSearchResults(for searchController: UISearchController) { render() }
     func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) { render() }
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
 
@@ -466,6 +518,7 @@ private final class DirectoryHeader: UICollectionReusableView {
 
 private final class DirectoryCardCell: UICollectionViewCell {
     private let borderLayer = CALayer()
+    private let artGlow = CAGradientLayer()
     private let art = CAShapeLayer()
 
     // Native service layout views
@@ -501,6 +554,12 @@ private final class DirectoryCardCell: UICollectionViewCell {
         borderLayer.cornerCurve = .continuous
         borderLayer.borderWidth = 0.5
         contentView.layer.addSublayer(borderLayer)
+
+        artGlow.type = .radial
+        artGlow.startPoint = CGPoint(x: 0.5, y: 0.5)
+        artGlow.endPoint = CGPoint(x: 1.0, y: 1.0)
+        artGlow.locations = [0, 1]
+        contentView.layer.addSublayer(artGlow)
 
         art.fillColor = nil
         art.lineWidth = 1.15
@@ -692,17 +751,33 @@ private final class DirectoryCardCell: UICollectionViewCell {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let dark = traitCollection.userInterfaceStyle == .dark
-        let tint = AppTheme.interactiveTint.resolvedColor(with: traitCollection)
+        let tint = artwork.map { AppTheme.serviceTint(for: $0, traits: traitCollection) }
+            ?? AppTheme.interactiveTint.resolvedColor(with: traitCollection)
         borderLayer.frame = contentView.bounds
         borderLayer.borderColor = UIColor.separator.withAlphaComponent(dark ? 0.25 : 0.16).cgColor
 
-        serviceIconBox.backgroundColor = tint.withAlphaComponent(dark ? 0.20 : 0.10)
+        serviceIconBox.backgroundColor = tint.withAlphaComponent(dark ? 0.20 : 0.11)
         serviceIconView.tintColor = tint
 
-        art.strokeColor = tint.withAlphaComponent(traitCollection.accessibilityContrast == .high ? 0.07 : (dark ? 0.20 : 0.13)).cgColor
-        art.frame = contentView.bounds
-        let rect = CGRect(x: max(0, contentView.bounds.width - 104), y: max(0, contentView.bounds.height - 76), width: 100, height: 74)
-        art.path = artwork.map { NativeServiceCardArt(service: $0).path(in: rect) }
+        if artwork != nil {
+            artGlow.isHidden = false
+            let glowSize: CGFloat = 128
+            artGlow.frame = CGRect(
+                x: contentView.bounds.width - glowSize * 0.72,
+                y: contentView.bounds.height - glowSize * 0.65,
+                width: glowSize,
+                height: glowSize
+            )
+            let glowAlpha: CGFloat = traitCollection.accessibilityContrast == .high ? 0.04 : (dark ? 0.14 : 0.085)
+            artGlow.colors = [tint.withAlphaComponent(glowAlpha).cgColor, tint.withAlphaComponent(0).cgColor]
+            art.strokeColor = tint.withAlphaComponent(traitCollection.accessibilityContrast == .high ? 0.08 : (dark ? 0.22 : 0.14)).cgColor
+            art.frame = contentView.bounds
+            let rect = CGRect(x: max(0, contentView.bounds.width - 104), y: max(0, contentView.bounds.height - 76), width: 100, height: 74)
+            art.path = artwork.map { NativeServiceCardArt(service: $0).path(in: rect) }
+        } else {
+            artGlow.isHidden = true
+            art.path = nil
+        }
         CATransaction.commit()
     }
 

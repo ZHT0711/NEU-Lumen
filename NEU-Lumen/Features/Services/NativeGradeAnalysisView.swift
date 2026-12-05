@@ -37,7 +37,7 @@ private struct GradeAnalysisTable: UIViewControllerRepresentable {
 
 final class GradeAnalysisController: UITableViewController {
     private enum Row {
-        case terms, chart([GradeAnalysis.Band]), filter, sync, plan, loading
+        case terms, chart([GradeAnalysis.Band]), trend([(String, Double)]), filter, sync, plan, loading
         case fact(String, String), note(String, warning: Bool)
     }
 
@@ -118,10 +118,15 @@ final class GradeAnalysisController: UITableViewController {
                     .fact("加权均分", analysis.weightedAverage.map(average) ?? "未提供可折算成绩")
                 ]))
             result.append(Section(heading: "分数分布", rows: [.chart(analysis.bands)]))
-            let averages: [Row] = semesters.compactMap { semester in
-                GradeAnalysis(courses: semester.courses).weightedAverage.map { .fact(semester.name, average($0)) }
+            let termPoints: [(String, Double)] = semesters.compactMap { semester in
+                GradeAnalysis(courses: semester.courses).weightedAverage.map { (semester.name, $0) }
             }
-            if !averages.isEmpty { result.append(Section(heading: "学期均分", rows: averages)) }
+            if !termPoints.isEmpty {
+                var termRows: [Row] = []
+                if termPoints.count >= 2 { termRows.append(.trend(termPoints.reversed())) }
+                termRows += termPoints.map { .fact($0.0, average($0.1)) }
+                result.append(Section(heading: "学期均分", rows: termRows))
+            }
             let courses = filter.selectedSegmentIndex == 0 ? analysis.failed : analysis.statusRecords
             let records: [Row] = courses.isEmpty
                 ? [.note("当前范围没有此类记录", warning: false)] : courses.map { .fact($0.name, $0.scoreText) }
@@ -154,6 +159,7 @@ final class GradeAnalysisController: UITableViewController {
         let row = sections[indexPath.section].rows[indexPath.row]
         switch row {
         case .chart(let bands): return customCell(GradeDistributionView(bands: bands))
+        case .trend(let points): return customCell(SemesterTrendSparklineView(points: points))
         case .filter: return customCell(filter)
         default: break
         }
@@ -292,10 +298,10 @@ private final class GradeDistributionView: UIView {
         rail.translatesAutoresizingMaskIntoConstraints = false
         track.addSubview(rail)
 
-        let bar = UIView()
-        bar.backgroundColor = band.title.contains("未及格") ? .systemRed.withAlphaComponent(0.85) : AppTheme.interactiveTint
+        let bar = GradeGradientBarView(isWarning: band.title.contains("未及格"))
         bar.layer.cornerRadius = 8
         bar.layer.cornerCurve = .continuous
+        bar.clipsToBounds = true
         bar.translatesAutoresizingMaskIntoConstraints = false
         track.addSubview(bar)
 
@@ -334,5 +340,149 @@ private final class GradeDistributionView: UIView {
         stack.accessibilityLabel = band.title
         stack.accessibilityValue = "\(band.count) 门"
         return stack
+    }
+}
+
+private final class GradeGradientBarView: UIView {
+    private let gradient = CAGradientLayer()
+    private let isWarning: Bool
+
+    init(isWarning: Bool) {
+        self.isWarning = isWarning
+        super.init(frame: .zero)
+        gradient.startPoint = CGPoint(x: 0.5, y: 0)
+        gradient.endPoint = CGPoint(x: 0.5, y: 1)
+        layer.addSublayer(gradient)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: GradeGradientBarView, _) in
+            view.updateColors()
+        }
+        updateColors()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.frame = bounds
+        CATransaction.commit()
+    }
+
+    private func updateColors() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        if isWarning {
+            gradient.colors = [
+                UIColor.systemRed.withAlphaComponent(0.95).cgColor,
+                UIColor.systemRed.withAlphaComponent(0.62).cgColor
+            ]
+        } else {
+            let top = dark ? UIColor(red: 0.65, green: 0.77, blue: 0.99, alpha: 1) : UIColor(red: 0.30, green: 0.48, blue: 0.88, alpha: 1)
+            let bottom = dark ? UIColor(red: 0.40, green: 0.55, blue: 0.89, alpha: 1) : AppTheme.tintColor
+            gradient.colors = [top.cgColor, bottom.cgColor]
+        }
+    }
+}
+
+/// 多学期加权均分折线趋势微图。
+private final class SemesterTrendSparklineView: UIView {
+    private let points: [(name: String, score: Double)]
+
+    init(points: [(String, Double)]) {
+        self.points = points
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        heightAnchor.constraint(equalToConstant: 96).isActive = true
+        isAccessibilityElement = true
+        accessibilityLabel = "学期加权均分趋势"
+        accessibilityValue = points.map { "\($0.name) \(String(format: "%.2f", $0.score))" }.joined(separator: "，")
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: SemesterTrendSparklineView, _) in
+            view.setNeedsDisplay()
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ rect: CGRect) {
+        guard points.count >= 2, let ctx = UIGraphicsGetCurrentContext() else { return }
+        let inset = UIEdgeInsets(top: 22, left: 22, bottom: 20, right: 22)
+        let area = bounds.inset(by: inset)
+        guard area.width > 0, area.height > 0 else { return }
+
+        let scores = points.map(\.score)
+        let rawMin = scores.min() ?? 60
+        let rawMax = scores.max() ?? 100
+        let spread = max(4.0, rawMax - rawMin)
+        let low = max(0, rawMin - spread * 0.25)
+        let high = min(100, rawMax + spread * 0.25)
+        let span = max(1.0, high - low)
+
+        let coords: [CGPoint] = points.enumerated().map { index, item in
+            let x = area.minX + area.width * CGFloat(index) / CGFloat(points.count - 1)
+            let ratio = CGFloat((item.score - low) / span)
+            let y = area.maxY - area.height * ratio
+            return CGPoint(x: x, y: y)
+        }
+
+        let tint = AppTheme.interactiveTint.resolvedColor(with: traitCollection)
+        let dark = traitCollection.userInterfaceStyle == .dark
+
+        // Soft baseline guides
+        for step in [0.0, 1.0] {
+            let y = area.maxY - area.height * CGFloat(step)
+            let guide = UIBezierPath()
+            guide.move(to: CGPoint(x: area.minX, y: y))
+            guide.addLine(to: CGPoint(x: area.maxX, y: y))
+            guide.lineWidth = 0.5
+            guide.setLineDash([2.5, 3], count: 2, phase: 0)
+            UIColor.separator.withAlphaComponent(0.45).setStroke()
+            guide.stroke()
+        }
+
+        // Gradient area fill under trend line
+        let linePath = UIBezierPath()
+        linePath.move(to: coords[0])
+        for pt in coords.dropFirst() { linePath.addLine(to: pt) }
+
+        let fillPath = UIBezierPath(cgPath: linePath.cgPath)
+        fillPath.addLine(to: CGPoint(x: coords.last!.x, y: area.maxY))
+        fillPath.addLine(to: CGPoint(x: coords.first!.x, y: area.maxY))
+        fillPath.close()
+
+        if let gradient = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(),
+            colors: [tint.withAlphaComponent(dark ? 0.28 : 0.16).cgColor, tint.withAlphaComponent(0).cgColor] as CFArray,
+            locations: [0, 1]
+        ) {
+            ctx.saveGState()
+            fillPath.addClip()
+            ctx.drawLinearGradient(gradient, start: CGPoint(x: area.midX, y: area.minY),
+                                   end: CGPoint(x: area.midX, y: area.maxY), options: [])
+            ctx.restoreGState()
+        }
+
+        tint.setStroke()
+        linePath.lineWidth = 2.2
+        linePath.lineJoinStyle = .round
+        linePath.lineCapStyle = .round
+        linePath.stroke()
+
+        let valueAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold),
+            .foregroundColor: tint
+        ]
+        for (index, pt) in coords.enumerated() {
+            let dot = UIBezierPath(ovalIn: CGRect(x: pt.x - 3.5, y: pt.y - 3.5, width: 7, height: 7))
+            UIColor.secondarySystemGroupedBackground.setFill()
+            dot.fill()
+            tint.setStroke()
+            dot.lineWidth = 2
+            dot.stroke()
+
+            let label = String(format: "%.1f", points[index].score) as NSString
+            let size = label.size(withAttributes: valueAttrs)
+            let lx = min(max(4, pt.x - size.width / 2), bounds.width - size.width - 4)
+            label.draw(at: CGPoint(x: lx, y: max(2, pt.y - size.height - 6)), withAttributes: valueAttrs)
+        }
     }
 }

@@ -42,7 +42,7 @@ final class CampusProfileController: CampusListController {
             let user = environment.session.user
             let details = [user?.sid, user?.identityDetails, user?.email].compactMap { $0 }.filter { !$0.isEmpty }
             let identity = ProfileIdentityView(name: user?.displayName ?? "未登录", details: details,
-                collegeEmblem: user?.department.contains("未来技术") == true)
+                collegeEmblem: user?.department.contains("未来技术") == true, campus: environment.repository.campus)
             return (profileSections, identity, environment.session.refreshingProfile)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observe() }
@@ -95,19 +95,19 @@ final class CampusProfileController: CampusListController {
 
         var campus: [CampusListRow] = []
         if environment.repository.intelligence.available {
-            campus.append(pageRow("Apple 智能", icon: "sparkles", page: .intelligence))
+            campus.append(pageRow("Apple 智能", icon: "sparkles", iconTint: .systemIndigo, page: .intelligence))
         }
         campus += [
-            pageRow("提醒与通知", icon: "bell.badge", page: .reminders),
-            pageRow("锁屏与灵动岛", icon: "circle.dotted.and.circle", page: .liveActivity),
-            pageRow("小组件", icon: "rectangle.grid.1x2", page: .widgets)
+            pageRow("提醒与通知", icon: "bell.badge", iconTint: .systemOrange, page: .reminders),
+            pageRow("锁屏与灵动岛", icon: "circle.dotted.and.circle", iconTint: .systemPurple, page: .liveActivity),
+            pageRow("小组件", icon: "rectangle.grid.1x2", iconTint: .systemTeal, page: .widgets)
         ]
         let settings: [CampusListRow] = [
-            pageRow("校园外观", icon: "paintpalette", page: .appearance),
-            pageRow("账号与登录", icon: "person.crop.circle.badge.checkmark", page: .account),
-            pageRow("WebDAV 备份", icon: "externaldrive.badge.icloud", page: .backup),
-            pageRow("走进东大", icon: "building.columns", page: .explore),
-            pageRow("关于 NEU-Lumen", icon: "info.circle", page: .about)
+            pageRow("校园外观", icon: "paintpalette", iconTint: .systemCyan, page: .appearance),
+            pageRow("账号与登录", icon: "person.crop.circle.badge.checkmark", iconTint: AppTheme.interactiveTint, page: .account),
+            pageRow("WebDAV 备份", icon: "externaldrive.badge.icloud", iconTint: .systemBlue, page: .backup),
+            pageRow("走进东大", icon: "building.columns", iconTint: .systemMint, page: .explore),
+            pageRow("关于 NEU-Lumen", icon: "info.circle", iconTint: .secondaryLabel, page: .about)
         ]
         let status = account.isEmpty ? [] : [CampusListSection(rows: account)]
         return status + [
@@ -116,8 +116,8 @@ final class CampusProfileController: CampusListController {
         ]
     }
 
-    private func pageRow(_ title: String, icon: String, page: ProfilePage) -> CampusListRow {
-        .text(title, icon: icon, action: { [weak self] in self?.open(page) })
+    private func pageRow(_ title: String, icon: String, iconTint: UIColor? = nil, page: ProfilePage) -> CampusListRow {
+        .text(title, icon: icon, iconTint: iconTint, action: { [weak self] in self?.open(page) })
     }
 
 }
@@ -259,28 +259,85 @@ private var profileVersion: String {
     return "\(name) (\(build))"
 }
 
-private final class ProfileIdentityView: UIStackView {
-    init(name: String, details: [String], collegeEmblem: Bool) {
+private final class ProfileIdentityView: UIView {
+    private let landmark = CAShapeLayer()
+    private let borderLayer = CALayer()
+    private let emblemHalo = UIView()
+    private let campus: Campus
+
+    init(name: String, details: [String], collegeEmblem: Bool, campus: Campus = .nanhu) {
+        self.campus = campus
         super.init(frame: .zero)
-        alignment = .center
-        spacing = 14
-        isLayoutMarginsRelativeArrangement = true
-        directionalLayoutMargins = .init(top: 14, leading: 16, bottom: 14, trailing: 16)
+        clipsToBounds = true
+
+        landmark.fillColor = UIColor.clear.cgColor
+        landmark.lineWidth = 1.0
+        landmark.lineCap = .round
+        landmark.lineJoin = .round
+        layer.addSublayer(landmark)
+
+        borderLayer.cornerRadius = AppTheme.sectionCardRadius
+        borderLayer.cornerCurve = .continuous
+        borderLayer.borderWidth = 0.5
+        layer.addSublayer(borderLayer)
+
+        emblemHalo.layer.cornerRadius = 16
+        emblemHalo.layer.cornerCurve = .continuous
+        emblemHalo.translatesAutoresizingMaskIntoConstraints = false
         let emblem = UIImageView(image: UIImage(named: collegeEmblem ? "FutureTechnologyEmblem" : "NEUEmblemDark"))
         emblem.accessibilityLabel = collegeEmblem ? "未来技术学院院徽" : "东北大学校徽"
         emblem.isAccessibilityElement = true
         emblem.contentMode = .scaleAspectFit
-        emblem.widthAnchor.constraint(equalToConstant: 54).isActive = true
-        emblem.heightAnchor.constraint(equalToConstant: 54).isActive = true
+        emblem.translatesAutoresizingMaskIntoConstraints = false
+        emblemHalo.addSubview(emblem)
+        NSLayoutConstraint.activate([
+            emblemHalo.widthAnchor.constraint(equalToConstant: 62),
+            emblemHalo.heightAnchor.constraint(equalToConstant: 62),
+            emblem.centerXAnchor.constraint(equalTo: emblemHalo.centerXAnchor),
+            emblem.centerYAnchor.constraint(equalTo: emblemHalo.centerYAnchor),
+            emblem.widthAnchor.constraint(equalToConstant: 48),
+            emblem.heightAnchor.constraint(equalToConstant: 48)
+        ])
+
         let labels = UIStackView(arrangedSubviews: [Self.label(name, font: AppTheme.font(.title3, weight: .bold), color: .label)] +
             details.map { Self.label($0, font: AppTheme.font(.footnote, weight: .regular, monospacedDigits: true), color: .secondaryLabel) })
         labels.axis = .vertical
         labels.spacing = 4
-        addArrangedSubview(emblem)
-        addArrangedSubview(labels)
+
+        let row = UIStackView(arrangedSubviews: [emblemHalo, labels])
+        row.alignment = .center
+        row.spacing = 14
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16)
+        ])
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: ProfileIdentityView, _) in
+            view.setNeedsLayout()
+        }
     }
 
-    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let ink = AppTheme.interactiveTint.resolvedColor(with: traitCollection)
+        emblemHalo.backgroundColor = ink.withAlphaComponent(dark ? 0.16 : 0.08)
+        borderLayer.frame = bounds
+        borderLayer.borderColor = UIColor.separator.withAlphaComponent(dark ? 0.24 : 0.14).cgColor
+        landmark.strokeColor = ink.withAlphaComponent(dark ? 0.15 : 0.10).cgColor
+        let art = CGRect(x: 0, y: 0, width: min(170, bounds.width * 0.52), height: bounds.height * 0.90)
+        landmark.frame = art.offsetBy(dx: bounds.width - art.width + 12, dy: bounds.height - art.height + 6)
+        landmark.path = CampusLandmarkArt(campus: campus).cgPath(in: art)
+        CATransaction.commit()
+    }
 
     static func brand() -> UIView {
         let logo = UIImageView(image: UIImage(named: "NEULogo"))

@@ -21,6 +21,9 @@ struct NEULumenLiveActivity: Widget {
                     Spacer(minLength: 0)
                     ActivityValue(state: context.state, isStale: isStale)
                 }
+                if !isStale {
+                    ActivityLockScreenProgress(state: context.state)
+                }
             }
             .padding(16)
             .activityBackgroundTint(activityAccent(context.state.accent).opacity(0.12))
@@ -175,6 +178,31 @@ private struct ActivityValue: View {
                 .foregroundStyle(activityAccent(state.accent))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+        }
+    }
+}
+
+private struct ActivityLockScreenProgress: View {
+    let state: NEULumenActivityAttributes.ContentState
+
+    var body: some View {
+        let tint = activityAccent(state.accent)
+        if let start = state.startDate, let end = state.endDate, start < end {
+            ProgressView(timerInterval: start...end, countsDown: false) {
+                EmptyView()
+            } currentValueLabel: {
+                EmptyView()
+            }
+            .progressViewStyle(.linear)
+            .tint(tint)
+            .scaleEffect(x: 1, y: 0.75, anchor: .center)
+            .accessibilityLabel("当前进度")
+        } else if let progress = state.progress {
+            ProgressView(value: min(1, max(0, progress)))
+                .progressViewStyle(.linear)
+                .tint(tint)
+                .scaleEffect(x: 1, y: 0.75, anchor: .center)
+                .accessibilityLabel("当前进度")
         }
     }
 }

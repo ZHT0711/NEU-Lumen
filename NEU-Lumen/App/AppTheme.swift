@@ -95,24 +95,91 @@ enum AppTheme {
         return UIFontMetrics(forTextStyle: style).scaledFont(for: base)
     }
 
-    /// 课程块色板（浅色底，深浅色模式均可读）。
-    static let coursePalette: [Color] = [
-        Color(red: 0x35 / 255, green: 0x53 / 255, blue: 0xA2 / 255),
-        Color(red: 0x0E / 255, green: 0x7C / 255, blue: 0x7A / 255),
-        Color(red: 0xB4 / 255, green: 0x59 / 255, blue: 0x16 / 255),
-        Color(red: 0x7A / 255, green: 0x3E / 255, blue: 0x9D / 255),
-        Color(red: 0x1D / 255, green: 0x6F / 255, blue: 0xB2 / 255),
-        Color(red: 0xB0 / 255, green: 0x2E / 255, blue: 0x5C / 255),
-        Color(red: 0x4E / 255, green: 0x6E / 255, blue: 0x28 / 255),
+    /// 课程块基础色板（UIKit / SwiftUI 共用，配合浅底深字与侧边色条保持深浅色高可读性）。
+    static let courseUIColors: [UIColor] = [
+        UIColor(red: 0x35 / 255.0, green: 0x53 / 255.0, blue: 0xA2 / 255.0, alpha: 1),
+        UIColor(red: 0x0E / 255.0, green: 0x7C / 255.0, blue: 0x7A / 255.0, alpha: 1),
+        UIColor(red: 0xB4 / 255.0, green: 0x59 / 255.0, blue: 0x16 / 255.0, alpha: 1),
+        UIColor(red: 0x7A / 255.0, green: 0x3E / 255.0, blue: 0x9D / 255.0, alpha: 1),
+        UIColor(red: 0x1D / 255.0, green: 0x6F / 255.0, blue: 0xB2 / 255.0, alpha: 1),
+        UIColor(red: 0xB0 / 255.0, green: 0x2E / 255.0, blue: 0x5C / 255.0, alpha: 1),
+        UIColor(red: 0x4E / 255.0, green: 0x6E / 255.0, blue: 0x28 / 255.0, alpha: 1),
     ]
 
-    /// 课程名稳定哈希 → 色板索引（FNV-1a）。
-    static func courseColor(for name: String) -> Color {
+    static let coursePalette: [Color] = courseUIColors.map { Color(uiColor: $0) }
+
+    /// 课程名稳定哈希 → UIKit 色板颜色（FNV-1a）。
+    static func courseUIColor(for name: String) -> UIColor {
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in name.utf8 {
             hash = (hash ^ UInt64(byte)) &* 0x100000001b3
         }
-        return coursePalette[Int(hash % UInt64(coursePalette.count))]
+        return courseUIColors[Int(hash % UInt64(courseUIColors.count))]
+    }
+
+    /// 课程名稳定哈希 → 色板索引（FNV-1a）。
+    static func courseColor(for name: String) -> Color {
+        Color(uiColor: courseUIColor(for: name))
+    }
+
+    /// 课程块柔和底色（浅色低透纸感洗底，深色柔光半透底，兼容高对比度）。
+    static func courseSurface(for base: UIColor, traits: UITraitCollection) -> UIColor {
+        let dark = traits.userInterfaceStyle == .dark
+        let highContrast = traits.accessibilityContrast == .high
+        let resolved = base.resolvedColor(with: traits)
+        let alpha: CGFloat = dark ? (highContrast ? 0.34 : 0.24) : (highContrast ? 0.20 : 0.13)
+        return resolved.withAlphaComponent(alpha)
+    }
+
+    /// 课程块高可读文字色（浅色沉稳加深，深色柔和提亮）。
+    static func courseInk(for base: UIColor, traits: UITraitCollection) -> UIColor {
+        let resolved = base.resolvedColor(with: traits)
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard resolved.getHue(&h, saturation: &s, brightness: &b, alpha: &a) else {
+            return traits.userInterfaceStyle == .dark ? .white : resolved
+        }
+        if traits.userInterfaceStyle == .dark {
+            return UIColor(hue: h, saturation: max(0.18, s * 0.45), brightness: min(0.98, max(0.88, b + 0.35)), alpha: 1)
+        }
+        return UIColor(hue: h, saturation: min(1, s * 1.08), brightness: max(0.24, b * 0.68), alpha: 1)
+    }
+
+    /// 首页品牌头卡斜向柔和底纹色板。
+    static func brandCardColors(for traits: UITraitCollection) -> [CGColor] {
+        if traits.userInterfaceStyle == .dark {
+            return [
+                UIColor(red: 0.11, green: 0.15, blue: 0.25, alpha: 1).cgColor,
+                UIColor(red: 0.08, green: 0.10, blue: 0.17, alpha: 1).cgColor
+            ]
+        }
+        return [
+            UIColor.white.cgColor,
+            UIColor(red: 0.93, green: 0.955, blue: 0.995, alpha: 1).cgColor
+        ]
+    }
+
+    /// 原生服务卡片的克制分组点缀色（以东大蓝为主轴，按场景轻度区分冷暖）。
+    static func serviceTint(for service: NativeCampusService, traits: UITraitCollection) -> UIColor {
+        let dark = traits.userInterfaceStyle == .dark
+        switch service {
+        case .academic, .analysis:
+            return interactiveTint.resolvedColor(with: traits)
+        case .payment:
+            return dark ? UIColor(red: 0.94, green: 0.72, blue: 0.36, alpha: 1)
+                        : UIColor(red: 0.76, green: 0.48, blue: 0.08, alpha: 1)
+        case .affairs, .agenda:
+            return dark ? UIColor(red: 0.52, green: 0.73, blue: 0.96, alpha: 1)
+                        : UIColor(red: 0.15, green: 0.45, blue: 0.76, alpha: 1)
+        case .mail, .news:
+            return dark ? UIColor(red: 0.66, green: 0.62, blue: 0.96, alpha: 1)
+                        : UIColor(red: 0.37, green: 0.34, blue: 0.72, alpha: 1)
+        case .map, .library:
+            return dark ? UIColor(red: 0.42, green: 0.80, blue: 0.76, alpha: 1)
+                        : UIColor(red: 0.08, green: 0.50, blue: 0.49, alpha: 1)
+        case .vpn, .telephone, .downloads:
+            return dark ? UIColor(red: 0.58, green: 0.72, blue: 0.88, alpha: 1)
+                        : UIColor(red: 0.23, green: 0.40, blue: 0.62, alpha: 1)
+        }
     }
 
     static func greeting(_ date: Date = Date()) -> String {

@@ -135,6 +135,14 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         startWeekLoad()
     }
 
+    private func jumpToWeek(_ target: Int) {
+        UISelectionFeedbackGenerator().selectionChanged()
+        weekOffset = target - currentWeekNumber
+        observedSunday = weekStartSunday
+        render()
+        startWeekLoad()
+    }
+
     private func startWeekLoad(force: Bool = false) {
         weekTask?.cancel()
         weekTask = Task { [weak self] in await self?.loadWeek(force: force) }
@@ -247,7 +255,8 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
             notes: notes,
             previous: { [weak self] in self?.shiftWeek(-1) },
             next: { [weak self] in self?.shiftWeek(1) },
-            today: { [weak self] in self?.shiftWeek(nil) }
+            today: { [weak self] in self?.shiftWeek(nil) },
+            selectWeek: { [weak self] in self?.jumpToWeek($0) }
         )
 
         var sections: [CampusListSection] = [
@@ -313,18 +322,40 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
 
 private final class TimetableWeekHeaderView: UIView {
     init(week: Int, current: Int, notes: [(String, UIColor)],
-         previous: @escaping () -> Void, next: @escaping () -> Void, today: @escaping () -> Void) {
+         previous: @escaping () -> Void, next: @escaping () -> Void, today: @escaping () -> Void,
+         selectWeek: @escaping (Int) -> Void) {
         super.init(frame: .zero)
         backgroundColor = .clear
 
         let left = navButton("上一周", symbol: "chevron.left", run: previous)
         left.isEnabled = week > 1
 
-        let title = UILabel()
-        title.text = "第 \(week) 周"
-        title.font = AppTheme.font(.headline, weight: .bold)
-        title.adjustsFontForContentSizeCategory = true
-        title.textAlignment = .center
+        var titleConfig = UIButton.Configuration.plain()
+        titleConfig.title = "第 \(week) 周"
+        titleConfig.image = UIImage(systemName: "chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .bold))
+        titleConfig.imagePlacement = .trailing
+        titleConfig.imagePadding = 4
+        titleConfig.baseForegroundColor = .label
+        titleConfig.contentInsets = .init(top: 2, leading: 8, bottom: 2, trailing: 6)
+        titleConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = AppTheme.font(.headline, weight: .bold)
+            return out
+        }
+        let titleButton = UIButton(configuration: titleConfig)
+        titleButton.showsMenuAsPrimaryAction = true
+        titleButton.accessibilityLabel = "第 \(week) 周，快速切换周次"
+        let upperWeek = max(Semester.totalWeeks, max(week, current))
+        let weekActions = (1...max(1, upperWeek)).map { target in
+            var suffix = ""
+            if target == current { suffix += " · 本周" }
+            if Semester.isExamWeek(target) { suffix += " · 考试周" }
+            return UIAction(title: "第 \(target) 周\(suffix)", state: target == week ? .on : .off) { _ in
+                selectWeek(target)
+            }
+        }
+        titleButton.menu = UIMenu(title: "跳转教学周", options: .singleSelection, children: weekActions)
 
         let centerItems: [UIView]
         if week == current {
@@ -337,15 +368,15 @@ private final class TimetableWeekHeaderView: UIView {
             badge.layer.cornerCurve = .continuous
             badge.clipsToBounds = true
             badge.heightAnchor.constraint(equalToConstant: 16).isActive = true
-            centerItems = [title, badge]
+            centerItems = [titleButton, badge]
         } else {
-            centerItems = [title]
+            centerItems = [titleButton]
         }
 
         let centerStack = UIStackView(arrangedSubviews: centerItems)
         centerStack.axis = .vertical
         centerStack.alignment = .center
-        centerStack.spacing = 3
+        centerStack.spacing = 2
 
         let right = navButton("下一周", symbol: "chevron.right", run: next)
         var trailingControls: [UIView] = [right]
@@ -422,7 +453,9 @@ private final class TimetableGridView: UIView {
     private static let periodHeight: CGFloat = 53
     private static let headingHeight: CGFloat = 44
     private let clockLabels: [UILabel]
-    private let days: [(head: UILabel, bands: [UIView], blocks: [(TimetablePlacement, UIButton)])]
+    private let days: [(date: Date, head: UILabel, bands: [UIView], blocks: [(TimetablePlacement, TimetableBlockButton)])]
+    private let nowLine = UIView()
+    private let nowDot = UIView()
 
     init(snapshot: ScheduleWeekSnapshot, open: @escaping (CourseOccurrence) -> Void) {
         let calendar = Calendar.current
@@ -481,13 +514,13 @@ private final class TimetableGridView: UIView {
             }
             let bands = (0..<5).map { _ in
                 let view = UIView()
-                view.backgroundColor = today ? AppTheme.tintColor.withAlphaComponent(0.06) : .tertiarySystemFill
+                view.backgroundColor = today ? AppTheme.tintColor.withAlphaComponent(0.055) : .tertiarySystemFill
                 view.layer.cornerRadius = 8
                 view.layer.cornerCurve = .continuous
                 return view
             }
-            let blocks = day.placements.map { ($0, Self.block($0, open: open)) }
-            return (head, bands, blocks)
+            let blocks = day.placements.map { ($0, TimetableBlockButton(placement: $0, open: open)) }
+            return (date, head, bands, blocks)
         }
         super.init(frame: .zero)
         clockLabels.forEach(addSubview)
@@ -496,6 +529,14 @@ private final class TimetableGridView: UIView {
             day.bands.forEach(addSubview)
             day.blocks.forEach { addSubview($0.1) }
         }
+        nowLine.backgroundColor = AppTheme.interactiveTint
+        nowLine.layer.cornerRadius = 0.75
+        nowLine.isUserInteractionEnabled = false
+        nowDot.backgroundColor = AppTheme.interactiveTint
+        nowDot.layer.cornerRadius = 3
+        nowDot.isUserInteractionEnabled = false
+        addSubview(nowLine)
+        addSubview(nowDot)
         heightAnchor.constraint(equalToConstant: Self.headingHeight + 10 * Self.periodHeight + 18).isActive = true
     }
 
@@ -511,7 +552,10 @@ private final class TimetableGridView: UIView {
         for (pair, label) in clockLabels.enumerated() {
             label.frame = CGRect(x: 4, y: top + CGFloat(pair) * row, width: left - 6, height: row)
         }
+        var todayColumn: Int?
+        let calendar = Calendar.current
         for (column, day) in days.enumerated() {
+            if calendar.isDateInToday(day.date) { todayColumn = column }
             let x = left + CGFloat(column) * width
             day.head.frame = CGRect(x: x, y: 6, width: max(1, width - 3.5), height: Self.headingHeight - 4)
             for (pair, band) in day.bands.enumerated() {
@@ -527,51 +571,104 @@ private final class TimetableGridView: UIView {
                 )
             }
         }
+        if let column = todayColumn, let progress = Self.currentPeriodOffset(at: Date()) {
+            let x = left + CGFloat(column) * width
+            let y = top + progress * Self.periodHeight
+            nowDot.isHidden = false
+            nowLine.isHidden = false
+            nowDot.frame = CGRect(x: x - 2.5, y: y - 3, width: 6, height: 6)
+            nowLine.frame = CGRect(x: x + 1, y: y - 0.75, width: max(1, width - 4.5), height: 1.5)
+        } else {
+            nowDot.isHidden = true
+            nowLine.isHidden = true
+        }
     }
 
-    private static func block(_ placement: TimetablePlacement, open: @escaping (CourseOccurrence) -> Void) -> UIButton {
+    private static func currentPeriodOffset(at date: Date) -> CGFloat? {
+        let components = Calendar.current.dateComponents([.hour, .minute], from: date)
+        guard let hour = components.hour, let minute = components.minute else { return nil }
+        let now = hour * 60 + minute
+        guard let first = Semester.periodStarts.first, let last = Semester.periodEnds.last,
+              now >= first - 15 && now <= last + 15 else { return nil }
+        if now <= first { return 0 }
+        if now >= last { return CGFloat(Semester.periodStarts.count) }
+        for index in Semester.periodStarts.indices {
+            let start = Semester.periodStarts[index]
+            let end = Semester.periodEnds[index]
+            if now <= end {
+                let span = max(1, end - start)
+                return CGFloat(index) + CGFloat(max(0, now - start)) / CGFloat(span)
+            }
+            if index + 1 < Semester.periodStarts.count, now < Semester.periodStarts[index + 1] {
+                return CGFloat(index + 1)
+            }
+        }
+        return nil
+    }
+}
+
+private final class TimetableBlockButton: UIButton {
+    private let accentColor: UIColor
+    private let isExam: Bool
+    private let accentBar = UIView()
+    private let borderLayer = CALayer()
+    private let nameLabel = UILabel()
+    private let roomLabel = UILabel()
+    private let periodLabel = UILabel()
+
+    init(placement: TimetablePlacement, open: @escaping (CourseOccurrence) -> Void) {
         let occurrence = placement.occurrence
         let exam = occurrence.slot.kind == "exam"
-        let button = UIButton(type: .system)
-        button.backgroundColor = exam ? .systemRed : UIColor(AppTheme.courseColor(for: occurrence.slot.name))
-        button.layer.cornerRadius = 8.5
-        button.layer.cornerCurve = .continuous
-        button.clipsToBounds = true
+        self.isExam = exam
+        self.accentColor = exam ? .systemRed : AppTheme.courseUIColor(for: occurrence.slot.name)
+        super.init(frame: .zero)
 
-        let name = UILabel()
-        name.text = occurrence.slot.name
-        name.font = .systemFont(ofSize: 10.5, weight: .bold)
-        name.textColor = .white
-        name.numberOfLines = placement.periodCount > 2 ? 5 : 3
+        layer.cornerRadius = 8.5
+        layer.cornerCurve = .continuous
+        clipsToBounds = true
 
-        let room = UILabel()
-        room.text = occurrence.slot.hasUnpublishedExamEnd
+        borderLayer.cornerRadius = 8.5
+        borderLayer.cornerCurve = .continuous
+        borderLayer.borderWidth = 0.6
+        layer.addSublayer(borderLayer)
+
+        accentBar.isUserInteractionEnabled = false
+        accentBar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(accentBar)
+
+        nameLabel.text = occurrence.slot.name
+        nameLabel.font = .systemFont(ofSize: 10.5, weight: .bold)
+        nameLabel.numberOfLines = placement.periodCount > 2 ? 5 : 3
+
+        roomLabel.text = occurrence.slot.hasUnpublishedExamEnd
             ? Semester.hm(occurrence.slot.startMinutes) + " 开考"
             : occurrence.slot.room
-        room.font = .systemFont(ofSize: 9, weight: .medium)
-        room.textColor = .white.withAlphaComponent(0.90)
-        room.numberOfLines = 2
-        room.isHidden = room.text?.isEmpty == true
+        roomLabel.font = .systemFont(ofSize: 9, weight: .medium)
+        roomLabel.numberOfLines = 2
+        roomLabel.isHidden = roomLabel.text?.isEmpty == true
 
-        let period = UILabel()
-        period.text = exam ? "考试 · " + occurrence.slot.timeText : "第\(placement.firstPeriod)–\(placement.lastPeriod)节"
-        period.font = .systemFont(ofSize: 8.5, weight: .regular)
-        period.textColor = .white.withAlphaComponent(0.84)
-        period.numberOfLines = 2
-        period.isHidden = placement.periodCount < 2
+        periodLabel.text = exam ? "考试 · " + occurrence.slot.timeText : "第\(placement.firstPeriod)–\(placement.lastPeriod)节"
+        periodLabel.font = .systemFont(ofSize: 8.5, weight: .regular)
+        periodLabel.numberOfLines = 2
+        periodLabel.isHidden = placement.periodCount < 2
 
-        let stack = UIStackView(arrangedSubviews: [name, room, period])
+        let stack = UIStackView(arrangedSubviews: [nameLabel, roomLabel, periodLabel])
         stack.axis = .vertical
-        stack.spacing = 3
+        stack.spacing = 2.5
         stack.isUserInteractionEnabled = false
         stack.translatesAutoresizingMaskIntoConstraints = false
-        button.addSubview(stack)
+        addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: button.topAnchor, constant: 6),
-            stack.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 5),
-            stack.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -5),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -5)
+            accentBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            accentBar.topAnchor.constraint(equalTo: topAnchor),
+            accentBar.bottomAnchor.constraint(equalTo: bottomAnchor),
+            accentBar.widthAnchor.constraint(equalToConstant: 3),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 5.5),
+            stack.leadingAnchor.constraint(equalTo: accentBar.trailingAnchor, constant: 4.5),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -4.5)
         ])
+
         let day = occurrence.date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).year().month().day().weekday(.wide))
         let time: String
         if occurrence.slot.hasUnpublishedExamEnd {
@@ -583,12 +680,53 @@ private final class TimetableGridView: UIView {
         } else {
             time = Semester.hm(occurrence.slot.startMinutes) + " 至 " + Semester.hm(occurrence.slot.endMinutes)
         }
-        button.accessibilityLabel = "\(day)，\(exam ? "考试：" : "")\(occurrence.slot.name)，\(time)，\(occurrence.slot.room)"
-        button.accessibilityHint = "打开安排详情"
-        button.addAction(UIAction { _ in
+        accessibilityLabel = "\(day)，\(exam ? "考试：" : "")\(occurrence.slot.name)，\(time)，\(occurrence.slot.room)"
+        accessibilityHint = "打开安排详情"
+        addAction(UIAction { _ in
             UISelectionFeedbackGenerator().selectionChanged()
             open(occurrence)
         }, for: .primaryActionTriggered)
-        return button
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (button: TimetableBlockButton, _) in
+            button.updateAppearance()
+        }
+        updateAppearance()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        borderLayer.frame = bounds
+        CATransaction.commit()
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            let alpha: CGFloat = isHighlighted ? 0.78 : 1
+            let scale: CGFloat = isHighlighted ? 0.97 : 1
+            if UIAccessibility.isReduceMotionEnabled {
+                self.alpha = alpha
+            } else {
+                UIView.animate(withDuration: 0.13, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                    self.alpha = alpha
+                    self.transform = CGAffineTransform(scaleX: scale, y: scale)
+                }
+            }
+        }
+    }
+
+    private func updateAppearance() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let resolvedAccent = accentColor.resolvedColor(with: traitCollection)
+        let ink = AppTheme.courseInk(for: accentColor, traits: traitCollection)
+        backgroundColor = AppTheme.courseSurface(for: accentColor, traits: traitCollection)
+        accentBar.backgroundColor = isExam ? UIColor.systemRed : resolvedAccent
+        borderLayer.borderColor = resolvedAccent.withAlphaComponent(dark ? 0.36 : 0.22).cgColor
+        nameLabel.textColor = ink
+        roomLabel.textColor = ink.withAlphaComponent(0.84)
+        periodLabel.textColor = ink.withAlphaComponent(0.70)
     }
 }
