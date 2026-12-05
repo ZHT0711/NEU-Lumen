@@ -322,9 +322,9 @@ private final class CardBalanceBanner: UIView {
 
         shadowWrap.backgroundColor = .clear
         shadowWrap.layer.shadowColor = AppTheme.accentDeepColor.cgColor
-        shadowWrap.layer.shadowOpacity = 0.22
-        shadowWrap.layer.shadowRadius = 14
-        shadowWrap.layer.shadowOffset = CGSize(width: 0, height: 6)
+        shadowWrap.layer.shadowOpacity = 0.08
+        shadowWrap.layer.shadowRadius = 6
+        shadowWrap.layer.shadowOffset = CGSize(width: 0, height: 2)
         shadowWrap.translatesAutoresizingMaskIntoConstraints = false
         addSubview(shadowWrap)
 
@@ -367,7 +367,7 @@ private final class CardBalanceBanner: UIView {
         rim.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
         surface.layer.addSublayer(rim)
 
-        let brand = label("东北大学 · 校园一卡通", font: AppTheme.font(.caption1, weight: .semibold), opacity: 0.88)
+        let brand = label("东北大学 · 校园卡余额", font: AppTheme.font(.caption1, weight: .semibold), opacity: 0.88)
         let wave = UIImageView(image: UIImage(systemName: "wave.3.right",
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)))
         wave.tintColor = .white.withAlphaComponent(0.70)

@@ -430,8 +430,8 @@ private final class TimetableWeekHeaderView: UIView {
         NSLayoutConstraint.activate([
             outer.topAnchor.constraint(equalTo: topAnchor, constant: 2),
             outer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
-            outer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            outer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6)
+            outer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            outer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
         ])
     }
 

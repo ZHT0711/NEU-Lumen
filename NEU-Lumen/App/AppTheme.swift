@@ -122,13 +122,25 @@ enum AppTheme {
         Color(uiColor: courseUIColor(for: name))
     }
 
-    /// 课程块柔和底色（浅色低透纸感洗底，深色柔光半透底，兼容高对比度）。
+    /// 课程块柔和底色（与卡片底色实色混合，避免跨大节课程块透出底层网格缝隙，兼容深浅色与高对比度）。
     static func courseSurface(for base: UIColor, traits: UITraitCollection) -> UIColor {
         let dark = traits.userInterfaceStyle == .dark
         let highContrast = traits.accessibilityContrast == .high
         let resolved = base.resolvedColor(with: traits)
-        let alpha: CGFloat = dark ? (highContrast ? 0.34 : 0.24) : (highContrast ? 0.20 : 0.13)
-        return resolved.withAlphaComponent(alpha)
+        let canvas = UIColor.secondarySystemGroupedBackground.resolvedColor(with: traits)
+        let weight: CGFloat = dark ? (highContrast ? 0.36 : 0.25) : (highContrast ? 0.20 : 0.13)
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        guard resolved.getRed(&r1, green: &g1, blue: &b1, alpha: &a1),
+              canvas.getRed(&r2, green: &g2, blue: &b2, alpha: &a2) else {
+            return resolved.withAlphaComponent(weight)
+        }
+        return UIColor(
+            red: r1 * weight + r2 * (1 - weight),
+            green: g1 * weight + g2 * (1 - weight),
+            blue: b1 * weight + b2 * (1 - weight),
+            alpha: 1
+        )
     }
 
     /// 课程块高可读文字色（浅色沉稳加深，深色柔和提亮）。

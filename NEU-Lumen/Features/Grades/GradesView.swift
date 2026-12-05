@@ -84,8 +84,9 @@ final class CampusLearningController: UIViewController {
             guard let self, let section = Section(rawValue: index) else { return }
             self.select(section: section, platform: self.platform)
         }
-        sectionPicker.frame = CGRect(x: 0, y: 0, width: 176, height: 32)
-        navigationItem.titleView = sectionPicker
+        let pickerHeight = sectionPicker.heightAnchor.constraint(greaterThanOrEqualToConstant: 32)
+        pickerHeight.priority = .defaultHigh
+        pickerHeight.isActive = true
 
         platformBar.axis = .horizontal
         platformBar.alignment = .center
@@ -107,17 +108,23 @@ final class CampusLearningController: UIViewController {
         platformScroll.clipsToBounds = false
         platformScroll.addSubview(platformBar)
         NSLayoutConstraint.activate([
-            platformBar.topAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.topAnchor, constant: 6),
-            platformBar.bottomAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.bottomAnchor, constant: -6),
+            platformBar.topAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.topAnchor, constant: 4),
+            platformBar.bottomAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.bottomAnchor, constant: -4),
             platformBar.leadingAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.leadingAnchor),
             platformBar.trailingAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.trailingAnchor),
-            platformBar.heightAnchor.constraint(equalTo: platformScroll.frameLayoutGuide.heightAnchor, constant: -12),
-            platformScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 46)
+            platformBar.heightAnchor.constraint(equalTo: platformScroll.frameLayoutGuide.heightAnchor, constant: -8),
+            platformScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 42)
         ])
+
+        let filters = UIStackView(arrangedSubviews: [sectionPicker, platformScroll])
+        filters.axis = .vertical
+        filters.spacing = 6
+        filters.isLayoutMarginsRelativeArrangement = true
+        filters.directionalLayoutMargins = .init(top: 6, leading: 0, bottom: 4, trailing: 0)
 
         addChild(list)
         list.tableView.contentInset.bottom = 16
-        let stack = UIStackView(arrangedSubviews: [platformScroll, list.view])
+        let stack = UIStackView(arrangedSubviews: [filters, list.view])
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
