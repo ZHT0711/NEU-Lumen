@@ -127,6 +127,7 @@ private final class ProfileSettingsController: CampusListController {
 
     private let environment: AppEnvironment
     private let page: Page
+    private var heartbeatExperience: CampusHapticExperienceView?
     private var quickServiceCount: Int {
         get { UserDefaults.standard.object(forKey: "lumen.home.quickServiceCount") as? Int ?? 4 }
         set { UserDefaults.standard.set(newValue, forKey: "lumen.home.quickServiceCount") }
@@ -143,7 +144,16 @@ private final class ProfileSettingsController: CampusListController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = page.rawValue
-        if page == .about { setHeader(ProfileIdentityView.brand()) }
+        if page == .about {
+            let heartbeat = CampusHapticExperienceView(.heartbeat)
+            heartbeatExperience = heartbeat
+            let header = UIStackView(arrangedSubviews: [ProfileIdentityView.brand(), heartbeat])
+            header.axis = .vertical
+            header.spacing = 12
+            header.isLayoutMarginsRelativeArrangement = true
+            header.directionalLayoutMargins = .init(top: 0, leading: 20, bottom: 12, trailing: 20)
+            setHeader(header)
+        }
         navigationItem.largeTitleDisplayMode = .never
         observe()
     }
@@ -151,6 +161,11 @@ private final class ProfileSettingsController: CampusListController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         render(sections)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        heartbeatExperience?.stop()
+        super.viewWillDisappear(animated)
     }
 
     private var sections: [CampusListSection] {
