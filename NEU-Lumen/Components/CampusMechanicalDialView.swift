@@ -287,7 +287,7 @@ private final class CampusDialControl: UIControl, UIGestureRecognizerDelegate {
             && trackingAngle(at: point) != nil
     }
 
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === rotationGesture else { return true }
         return canInteract && rotationGesture.numberOfTouches == 1
             && trackingAngle(at: rotationGesture.location(in: self)) != nil

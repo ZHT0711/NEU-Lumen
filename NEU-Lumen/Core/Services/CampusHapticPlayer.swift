@@ -39,7 +39,7 @@ final class CampusHapticPlayer {
             guard session == identity, !Task.isCancelled else {
                 // A late start completion must stop only its old engine, never a newer tap.
                 if session == identity { stop() }
-                else { engine.stop(completionHandler: nil) }
+                else { try? await engine.stop() }
                 return .cancelled
             }
             if let startError { throw startError }

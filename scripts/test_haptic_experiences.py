@@ -79,6 +79,8 @@ class HapticExperienceContracts(unittest.TestCase):
         self.assertLess(play.index('guard !Task.isCancelled'), play.index('stop()'))
         self.assertIn('await withCheckedContinuation', play)
         self.assertIn('guard session == identity, !Task.isCancelled', play)
+        self.assertIn('else { try? await engine.stop() }', play)
+        self.assertNotIn('engine.stop(completionHandler: nil)', play)
         self.assertNotIn('try engine.start()', play)
         self.assertIn('startup?.cancel()', self.view)
         self.assertIn('Task.sleep(for: .seconds(2))', self.view)

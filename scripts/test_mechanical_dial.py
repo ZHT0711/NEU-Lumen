@@ -429,6 +429,7 @@ class SourceContracts(unittest.TestCase):
         receive = method(control, "gestureRecognizer")
         self.assertIn("=== rotationGesture", receive)
         self.assertRegex(receive, r"guard\s+!model\.isDragging\s+else\s*\{[^}]*stop\(\)[^}]*return false")
+        self.assertIn("override func gestureRecognizerShouldBegin(", control)
         begin = method(control, "gestureRecognizerShouldBegin")
         for token in ("=== rotationGesture", "canInteract", "trackingAngle("):
             self.assertIn(token, begin)
