@@ -133,7 +133,7 @@ jobs:
             Tests/ServiceCatalog/main.swift \
             -o "${RUNNER_TEMP}/service-catalog-tests"
           "${RUNNER_TEMP}/service-catalog-tests"
-          # Three suites have dedicated --require-swift steps below.
+          # Five suites have explicit --require-swift invocations (two just below).
           # LiveActivity/main.swift already includes the standalone geometry checks.
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             node Tests/AcademicBridge/check.mjs
@@ -144,7 +144,7 @@ jobs:
             suites=()
             for path in scripts/test_*.py; do
               case "$path" in
-                scripts/test_academic_queries.py|scripts/test_browser_downloads.py|scripts/test_campus_reminders.py) continue ;;
+                scripts/test_academic_queries.py|scripts/test_browser_downloads.py|scripts/test_campus_reminders.py|scripts/test_haptic_experiences.py|scripts/test_mechanical_dial.py) continue ;;
               esac
               suites+=("${path##*/}")
             done
@@ -154,6 +154,9 @@ jobs:
                     test_payment_ux.py test_schedule_performance.py)
           fi
           (cd scripts && python3 -m unittest "${suites[@]}")
+          # Both fast Nightly and formal builds must compile and run the real new models.
+          python3 scripts/test_haptic_experiences.py --require-swift -v
+          python3 scripts/test_mechanical_dial.py --require-swift -v
 
       - name: Test holidays, favorites and card form parser
         shell: bash

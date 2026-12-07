@@ -2,6 +2,9 @@ import UIKit
 
 /// Explicit start/stop, finite duration, no sound, and no vibration just for opening a page.
 final class CampusHapticExperienceView: UIView {
+    /// Lets a nearby interactive experience stop before this finite pattern starts.
+    var onPlaybackRequested: (() -> Void)?
+
     private let experience: CampusHapticExperience
     private let haptics = CampusHapticPlayer()
     private let actionButton = UIButton(type: .system)
@@ -11,6 +14,7 @@ final class CampusHapticExperienceView: UIView {
     private var startup: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
     private var capabilityNote: String?
+    private var playbackRevision: UInt = 0
 
     init(_ experience: CampusHapticExperience) {
         self.experience = experience
@@ -89,6 +93,12 @@ final class CampusHapticExperienceView: UIView {
         if sessionID != nil { stop(); return }
         guard window?.windowScene?.activationState == .foregroundActive,
               UIApplication.shared.applicationState == .active else { return }
+        let revision = playbackRevision
+        onPlaybackRequested?()
+        // The callback may navigate, detach, or explicitly stop us. Do not revive that request.
+        guard revision == playbackRevision,
+              window?.windowScene?.activationState == .foregroundActive,
+              UIApplication.shared.applicationState == .active else { return }
         let identity = UUID()
         sessionID = identity
         capabilityNote = nil
@@ -142,6 +152,7 @@ final class CampusHapticExperienceView: UIView {
     }
 
     private func stopPlayback(completed: Bool, interrupted: Bool = false) {
+        playbackRevision &+= 1
         guard sessionID != nil else { return }
         sessionID = nil
         startup?.cancel()

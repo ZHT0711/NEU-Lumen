@@ -1,8 +1,10 @@
 """Source contracts here are NOT iOS compilation, hardware or perceived-feel validation."""
 from pathlib import Path
+import argparse
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -91,6 +93,31 @@ class HapticExperienceContracts(unittest.TestCase):
             self.assertIn(token, self.ocean)
         self.assertIn('case .about: aboutPage', self.profile)
 
+    def test_mutual_exclusion_cannot_revive_a_cancelled_request(self):
+        toggle = self.view.split('private func toggle()', 1)[1].split('private func beginPreview', 1)[0]
+        before_callback = toggle.index('let revision = playbackRevision')
+        callback = toggle.index('onPlaybackRequested?()')
+        after_callback = toggle.index('guard revision == playbackRevision')
+        session = toggle.index('let identity = UUID()')
+        self.assertLess(before_callback, callback)
+        self.assertLess(callback, after_callback)
+        self.assertLess(after_callback, session)
+        stop = self.view.split('private func stopPlayback(', 1)[1].split('private func updateButton()', 1)[0]
+        self.assertLess(stop.index('playbackRevision &+= 1'), stop.index('guard sessionID != nil'))
+        self.assertIn('dial.onInteractionBegan = { [weak heartbeat] in heartbeat?.stop() }', self.profile)
+        self.assertIn('heartbeat.onPlaybackRequested = { [weak dial] in dial?.stop() }', self.profile)
+
+    def test_future_ci_requires_real_native_haptic_suites_in_every_mode(self):
+        workflow = (ROOT / '.github/workflows/build-unsigned.yml').read_text()
+        catalog = workflow.split('- name: Test categories, timetable, grades and cookies', 1)[1].split('\n      - name:', 1)[0]
+        after_modes = catalog.index('(cd scripts && python3 -m unittest "${suites[@]}")')
+        for suite in ('test_haptic_experiences.py', 'test_mechanical_dial.py'):
+            command = f'python3 scripts/{suite} --require-swift -v'
+            self.assertGreater(catalog.index(command), after_modes)
+        # Merely wiring future tests must not enable a new push-triggered feature build.
+        trigger = workflow.split('\npermissions:', 1)[0]
+        self.assertNotIn('feature/haptic-experiences', trigger)
+
     @unittest.skipUnless(shutil.which('swiftc'), 'requires swiftc; source contracts are not a native-pass claim')
     def test_native_foundation_timeline(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -102,4 +129,10 @@ class HapticExperienceContracts(unittest.TestCase):
             self.assertIn('PASS:', result.stdout)
 
 if __name__ == '__main__':
-    unittest.main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--require-swift', action='store_true',
+                        help='fail rather than silently skip the native Foundation timeline')
+    args, remaining = parser.parse_known_args()
+    if args.require_swift and not shutil.which('swiftc'):
+        parser.exit(2, 'ERROR: --require-swift needs swiftc; native haptic tests were NOT run\n')
+    unittest.main(argv=[sys.argv[0], *remaining])
