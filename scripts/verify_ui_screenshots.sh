@@ -72,4 +72,17 @@ if [[ "$PROFILE" == full ]]; then
   done
 fi
 
+: > "$OUTPUT/haptics-content-checks.txt"
+for CAPTURE in haptics-about-light haptics-about-dark haptics-ocean-light haptics-dial-light haptics-dial-ax-light; do
+  case "$CAPTURE" in
+    haptics-about-*) HAPTIC_KIND=haptics-about ;;
+    haptics-ocean-*) HAPTIC_KIND=haptics-ocean ;;
+    haptics-dial-*) HAPTIC_KIND=haptics-dial ;;
+  esac
+  "$OCR" "$OUTPUT/$CAPTURE.png" "screen:$HAPTIC_KIND" 2>&1 \
+    | tee -a "$OUTPUT/haptics-content-checks.txt" | tee -a "$LOG"
+  # This filename-bound PASS is emitted only after the real Vision pipeline succeeds.
+  printf 'PASS: haptics capture %s.png\n' "$CAPTURE" \
+    | tee -a "$OUTPUT/haptics-content-checks.txt" | tee -a "$LOG"
+done
 python3 "$ROOT/scripts/package_ui_preview.py" "$OUTPUT"

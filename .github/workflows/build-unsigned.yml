@@ -151,7 +151,8 @@ jobs:
           else
             suites=(test_campus_coordinates.py test_campus_intelligence.py test_ecode_refresh.py
                     test_native_campus_tools.py test_native_mail.py test_native_services.py
-                    test_payment_ux.py test_schedule_performance.py)
+                    test_payment_ux.py test_schedule_performance.py
+                    test_ui_preview.py test_haptics_ui_fixture.py)
           fi
           (cd scripts && python3 -m unittest "${suites[@]}")
           # Both fast Nightly and formal builds must compile and run the real new models.
