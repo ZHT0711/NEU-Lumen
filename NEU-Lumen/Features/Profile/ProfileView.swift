@@ -127,6 +127,8 @@ private final class ProfileSettingsController: CampusListController {
 
     private let environment: AppEnvironment
     private let page: Page
+    private var heartbeatExperience: CampusHapticExperienceView?
+    private var mechanicalDial: CampusMechanicalDialView?
     private var quickServiceCount: Int {
         get { UserDefaults.standard.object(forKey: "lumen.home.quickServiceCount") as? Int ?? 4 }
         set { UserDefaults.standard.set(newValue, forKey: "lumen.home.quickServiceCount") }
@@ -143,7 +145,22 @@ private final class ProfileSettingsController: CampusListController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = page.rawValue
-        if page == .about { setHeader(ProfileIdentityView.brand()) }
+        if page == .about {
+            let heartbeat = CampusHapticExperienceView(.heartbeat)
+            let dial = CampusMechanicalDialView()
+            heartbeatExperience = heartbeat
+            mechanicalDial = dial
+            dial.onInteractionBegan = { [weak heartbeat] in heartbeat?.stop() }
+            heartbeat.onPlaybackRequested = { [weak dial] in dial?.stop() }
+            let header = UIStackView(arrangedSubviews: [ProfileIdentityView.brand(), heartbeat, dial])
+            header.axis = .vertical
+            header.spacing = 12
+            header.isLayoutMarginsRelativeArrangement = true
+            header.directionalLayoutMargins = .init(top: 0, leading: 20, bottom: 12, trailing: 20)
+            setHeader(header)
+            // Drags starting on the knob rotate it; other touches still scroll the page.
+            tableView.panGestureRecognizer.require(toFail: dial.rotationGesture)
+        }
         navigationItem.largeTitleDisplayMode = .never
         observe()
     }
@@ -151,6 +168,12 @@ private final class ProfileSettingsController: CampusListController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         render(sections)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        heartbeatExperience?.stop()
+        mechanicalDial?.stop()
+        super.viewWillDisappear(animated)
     }
 
     private var sections: [CampusListSection] {

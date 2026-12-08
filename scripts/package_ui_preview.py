@@ -57,6 +57,51 @@ NIGHTLY_CHECKS = ('campus-entrances-screenshot.txt', 'service-title-academic-cen
                   'service-title-native-analysis.txt', 'map-datum-screenshot.txt',
                   'services-panel-light-checks.txt', 'services-panel-dark-checks.txt', 'affairs-card-margins.txt')
 
+HAPTIC_SCREENSHOTS = ('haptics-about-light.png', 'haptics-about-dark.png', 'haptics-ocean-light.png',
+                      'haptics-dial-light.png', 'haptics-dial-ax-light.png')
+HAPTIC_CHECKS = ('haptics-checks.txt', 'haptics-content-checks.txt')
+HAPTIC_EVIDENCE = 'haptics-evidence.json'
+# Schema v1 emitted by Tests/Haptics/HapticsUIKitValidation.swift. Keep this
+# self-contained: pinned artifact verifiers also load this script in isolation.
+HAPTIC_CASE_NAMES = (
+    'manual_start_no_autoplay',
+    'actual_corehaptics_pattern_construction',
+    'heartbeat_start_and_capability_visual',
+    'heartbeat_explicit_stop_no_revive',
+    'dial_capability_visual_only',
+    'switch_off_cancels_active_drag_without_revive',
+    'voiceover_methods_and_plus_minus_switch_off',
+    'about_mutual_exclusion',
+    'recognizer_stop_does_not_revive',
+    'multitouch_cancels_without_revive',
+    'explicit_stop_inside_callback_not_revived',
+    'application_resign_active_stops',
+    'application_background_stops',
+    'scene_deactivate_stops',
+    'scene_background_stops',
+    'heartbeat_finite_timeline',
+    'real_dial_geometry_local_hit_testing',
+    'actual_navigation_stops_about_and_ocean_is_manual',
+    'ocean_unsupported_visual_fallback',
+    'ocean_finite_timeline',
+    'ocean_scene_stop',
+    'ocean_navigation_stop_and_standalone_240pt',
+    'real_container_ax_trait',
+)
+HAPTIC_INTERACTION = 'programmatic UIKit control/accessibility/recognizer; no OS touch injection'
+HAPTIC_SOURCE = 'actual UIKit controllers and production controls in disposable simulator copy'
+HAPTIC_DETAIL = (f'{len(HAPTIC_CASE_NAMES)} actual UIKit haptics cases; '
+                 'simulator visual fallback; no physical haptic claim')
+# Each actual OCR success is followed by its capture identity, emitted only
+# after the pipefail-protected OCR pipeline succeeds in verify_ui_screenshots.sh.
+HAPTIC_OCR_PASSES = tuple(line for capture, kind in zip(HAPTIC_SCREENSHOTS, (
+    'haptics-about', 'haptics-about', 'haptics-ocean', 'haptics-dial', 'haptics-dial'))
+    for line in ('PASS: rendered screenshot content ' + kind, 'PASS: haptics capture ' + capture))
+SCREENSHOTS += HAPTIC_SCREENSHOTS
+CHECKS += HAPTIC_CHECKS
+NIGHTLY_SCREENSHOTS += HAPTIC_SCREENSHOTS
+NIGHTLY_CHECKS += HAPTIC_CHECKS
+
 
 def capture_profile(environment):
     profile = environment.get('UI_PREVIEW_PROFILE', 'full')
@@ -136,6 +181,11 @@ def check_info(directory, checks=CHECKS):
                         for kind in ('nextCourse', 'custom', 'electricBalance')]
             if [line for line in lines if line.startswith('PASS:')] != expected:
                 raise ValueError('Incomplete actual system expanded Island evidence')
+        if name == 'haptics-content-checks.txt':
+            passes = [line for line in lines if line.lstrip().startswith('PASS:')]
+            if (passes != list(HAPTIC_OCR_PASSES)
+                    or any(line.lstrip().startswith('FAIL:') or 'Fatal error:' in line for line in lines)):
+                raise ValueError('Incomplete or failed five-capture haptic OCR evidence')
         if name == ACADEMIC_WEB_CHECK:
             cases = [line[len('CASE: '):] for line in lines if line.startswith('CASE: ')]
             identities = [json.loads(line[len('IDENTITY: '):]) for line in lines if line.startswith('IDENTITY: ')]
@@ -162,6 +212,50 @@ def check_info(directory, checks=CHECKS):
                     raise ValueError('Invalid or overflowing actual hosting measurement')
         evidence.append({'file': name, 'sha256': hashlib.sha256(raw).hexdigest(), 'status': 'PASS'})
     return evidence
+
+
+def haptic_info(directory):
+    def unique_object(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError(f'Duplicate simulator haptic JSON field: {key}')
+            value[key] = item
+        return value
+
+    def invalid_constant(value):
+        raise ValueError(f'Invalid simulator haptic JSON constant: {value}')
+
+    raw = (directory / HAPTIC_EVIDENCE).read_bytes()
+    evidence = json.loads(raw, object_pairs_hook=unique_object, parse_constant=invalid_constant)
+    if not isinstance(evidence, dict):
+        raise ValueError('Simulator haptic evidence must be an object')
+    if (type(evidence.get('schema_version')) is not int or evidence['schema_version'] != 1
+            or evidence.get('platform') != 'iOS simulator' or evidence.get('result') != 'PASS'
+            or evidence.get('source') != HAPTIC_SOURCE
+            or type(evidence.get('supports_haptics')) is not bool
+            or any(evidence.get(field) is not False for field in (
+                'physical_haptics_verified', 'os_touch_automation', 'voiceover_gesture_automation'))):
+        raise ValueError('Incomplete simulator haptic evidence or misleading capability/automation claim')
+    cases = evidence.get('cases')
+    if (not isinstance(cases, list) or len(cases) != len(HAPTIC_CASE_NAMES)
+            or any(not isinstance(case, dict) for case in cases)):
+        raise ValueError('Incomplete required simulator haptic case set')
+    names = [case.get('name') for case in cases]
+    if (any(not isinstance(name, str) for name in names)
+            or len(set(names)) != len(names) or set(names) != set(HAPTIC_CASE_NAMES)):
+        raise ValueError('Missing, unexpected or duplicate required haptic cases')
+    for case in cases:
+        if (case.get('passed') is not True
+                or not isinstance(case.get('observations'), dict) or not case['observations']
+                or case.get('interaction') != HAPTIC_INTERACTION):
+            raise ValueError(f'Failed or incomplete haptic case observations/interaction: {case["name"]}')
+    marker = (directory / 'haptics-checks.txt').read_text(encoding='utf-8')
+    if evidence.get('detail') != HAPTIC_DETAIL or marker.splitlines() != ['PASS: ' + HAPTIC_DETAIL]:
+        raise ValueError('Haptic marker/detail case count or result does not match JSON evidence')
+    return {'screenshots': list(HAPTIC_SCREENSHOTS), 'evidence_file': HAPTIC_EVIDENCE,
+            'evidence_sha256': hashlib.sha256(raw).hexdigest(), 'observations': evidence,
+            'notice': 'Actual simulator UIKit and control/lifecycle invocation checks; not physical haptic or OS touch-delivery verification'}
 
 
 def package(directory, environment=None):
@@ -201,6 +295,7 @@ def package(directory, environment=None):
             'campus_journey': 'actual cross-building form and 57 bundled approximate Pathly entrance alignments; automatic defaults, per-gate switching, override persistence and reset exercised in an isolated defaults suite; no live MapKit directions or on-site access validation',
             'intelligence': 'actual summary views with an explicitly synthetic injected generator on Home only; does not exercise Apple Intelligence inference or a real account; unavailable model UI is hidden on other fixture pages',
         },
+        'haptics_preview': haptic_info(directory),
         'screenshots': images,
     }
     if profile == 'nightly':
@@ -228,6 +323,8 @@ def release_assets(directory):
     if (manifest.get('required_checks') != check_info(directory, required_checks)
             or manifest.get('live_activity_layout') != (LAYOUT_COVERAGE if profile == 'full' else None)):
         raise ValueError('UI validation evidence changed or is incomplete')
+    if manifest.get('haptics_preview') != haptic_info(directory):
+        raise ValueError('Simulator haptic observations changed after packaging')
     for item in manifest['screenshots']:
         if png_info(directory / item['file']) != item:
             raise ValueError(f'Screenshot checksum mismatch: {item["file"]}')

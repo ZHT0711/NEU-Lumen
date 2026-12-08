@@ -2,6 +2,7 @@ import UIKit
 
 final class AquaCoreEasterEggController: UIViewController {
     private let gradient = CAGradientLayer()
+    private let waveExperience = CampusHapticExperienceView(.ocean)
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -38,6 +39,8 @@ final class AquaCoreEasterEggController: UIViewController {
         style.baseBackgroundColor = .white
         style.baseForegroundColor = UIColor(red: 0.03, green: 0.27, blue: 0.45, alpha: 1)
         let link = UIButton(configuration: style)
+        link.titleLabel?.numberOfLines = 0
+        link.titleLabel?.textAlignment = .center
         link.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         link.addAction(UIAction { _ in
             if let url = URL(string: "https://github.com/NEU-AquaCore") { UIApplication.shared.open(url) }
@@ -46,7 +49,7 @@ final class AquaCoreEasterEggController: UIViewController {
         let scroll = UIScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
-        let elements = UIStackView(arrangedSubviews: [avatar, heading, detail, link])
+        let elements = UIStackView(arrangedSubviews: [avatar, heading, detail, waveExperience, link])
         elements.axis = .vertical
         elements.alignment = .center
         elements.spacing = 18
@@ -62,8 +65,17 @@ final class AquaCoreEasterEggController: UIViewController {
             elements.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
             elements.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 24),
             elements.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
-            elements.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48)
+            elements.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
+            heading.widthAnchor.constraint(equalTo: elements.widthAnchor),
+            detail.widthAnchor.constraint(equalTo: elements.widthAnchor),
+            link.widthAnchor.constraint(lessThanOrEqualTo: elements.widthAnchor),
+            waveExperience.widthAnchor.constraint(equalTo: elements.widthAnchor)
         ])
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        waveExperience.stop()
+        super.viewWillDisappear(animated)
     }
 
     override func viewDidLayoutSubviews() {

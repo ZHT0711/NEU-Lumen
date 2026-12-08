@@ -105,6 +105,7 @@ launch_screenshot_page() {
   xcrun simctl terminate "$SIM_ID" edu.neu.lumen >/dev/null 2>&1 || true
   rm -f "$CONTAINER/Documents/screen-ready.txt"
   case "$SCREEN" in
+    haptics-checks) rm -f "$CONTAINER/Documents/haptics-checks.txt" "$CONTAINER/Documents/haptics-evidence.json" ;;
     services-art) rm -f "$CONTAINER/Documents/services-panel-state.txt" ;;
     native-affairs) rm -f "$CONTAINER/Documents/affairs-page-state.txt" ;;
   esac
@@ -120,6 +121,20 @@ capture_dark_affairs_page() {
 }
 xcrun simctl status_bar "$SIM_ID" override --time "9:41" --batteryState charged --batteryLevel 100
 xcrun simctl ui "$SIM_ID" appearance light
+# These actual production UIKit pages and lifecycle checks run before either profile.
+launch_screenshot_page haptics-checks
+wait_ui_marker haptics-checks.txt 90
+cp "$CONTAINER/Documents/haptics-evidence.json" "$OUTPUT/haptics-evidence.json"
+for HAPTIC_SCREEN in haptics-about haptics-ocean haptics-dial; do
+  launch_screenshot_page "$HAPTIC_SCREEN"
+  xcrun simctl io "$SIM_ID" screenshot "$OUTPUT/$HAPTIC_SCREEN-light.png"
+done
+xcrun simctl ui "$SIM_ID" appearance dark
+launch_screenshot_page haptics-about
+xcrun simctl io "$SIM_ID" screenshot "$OUTPUT/haptics-about-dark.png"
+xcrun simctl ui "$SIM_ID" appearance light
+launch_screenshot_page haptics-dial --haptics-ax
+xcrun simctl io "$SIM_ID" screenshot "$OUTPUT/haptics-dial-ax-light.png"
 if [[ "${UI_PREVIEW_PROFILE:-full}" == nightly ]]; then
   # Nightly captures the current app and changed native services, without the
   # full browser/persistence/ActivityKit matrix used by formal releases.

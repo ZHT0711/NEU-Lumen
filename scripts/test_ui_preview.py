@@ -38,6 +38,20 @@ def academic_marker():
                       'NEGATIVE-CONTROL: unsafe-page-world-spoof-accepted'])
 
 
+def synthetic_haptic_evidence():
+    # Test-only synthetic packaging input, NOT evidence of a UIKit/simulator run.
+    return {
+        'schema_version': 1, 'platform': 'iOS simulator', 'result': 'PASS',
+        'source': preview.HAPTIC_SOURCE, 'supports_haptics': False,
+        'physical_haptics_verified': False, 'os_touch_automation': False,
+        'voiceover_gesture_automation': False, 'detail': preview.HAPTIC_DETAIL,
+        'synthetic': True,
+        'cases': [{'name': name, 'passed': True, 'interaction': preview.HAPTIC_INTERACTION,
+                   'observations': {'synthetic': True, 'note': 'unit-test input; not runtime observations'}}
+                  for name in preview.HAPTIC_CASE_NAMES],
+    }
+
+
 class UIPreviewTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -54,6 +68,11 @@ class UIPreviewTests(unittest.TestCase):
         (self.path / 'system-island-checks.txt').write_text('\n'.join(
             f'PASS: actual system expanded {kind}; title and metric visible above Settings; simulator synthetic data'
             for kind in ('nextCourse', 'custom', 'electricBalance')))
+        # Exact-format markers are synthetic too; only the native runner may
+        # produce real acceptance evidence. Never copy these inputs into assets.
+        (self.path / preview.HAPTIC_EVIDENCE).write_text(json.dumps(synthetic_haptic_evidence()))
+        (self.path / 'haptics-checks.txt').write_text('PASS: ' + preview.HAPTIC_DETAIL)
+        (self.path / 'haptics-content-checks.txt').write_text('\n'.join(preview.HAPTIC_OCR_PASSES))
         (self.path / 'simulator-device.json').write_text(json.dumps({'name': 'iPhone', 'runtime': 'iOS-test'}))
 
     def test_package_provenance_and_allowlist(self):
@@ -79,12 +98,12 @@ class UIPreviewTests(unittest.TestCase):
         for name in set(preview.CHECKS) - set(preview.NIGHTLY_CHECKS):
             (self.path / name).unlink()
         manifest = preview.package(self.path, environment)
-        self.assertEqual(len(manifest['screenshots']), 10)
-        self.assertEqual(len(manifest['required_checks']), 7)
+        self.assertEqual(len(manifest['screenshots']), 15)
+        self.assertEqual(len(manifest['required_checks']), 9)
         self.assertIsNone(manifest['live_activity_layout'])
         self.assertIsNone(manifest['system_island_preview'])
         with patch.dict(os.environ, environment):
-            self.assertEqual(len(preview.release_assets(self.path)), 12)
+            self.assertEqual(len(preview.release_assets(self.path)), 17)
         with patch.dict(os.environ, dict(self.env, UI_PREVIEW_PROFILE='full')):
             with self.assertRaisesRegex(ValueError, 'profile'):
                 preview.release_assets(self.path)
@@ -109,7 +128,11 @@ class UIPreviewTests(unittest.TestCase):
         captured_match = re.search(r'for SCREEN in ([^;]+); do', nightly)
         assert captured_match is not None, 'nightly screenshot loop is missing'
         captured = captured_match.group(1).split()
-        self.assertEqual({name + '-light.png' for name in captured} | {'services-art-dark.png'}, set(preview.NIGHTLY_SCREENSHOTS))
+        self.assertEqual({name + '-light.png' for name in captured} | {'services-art-dark.png'} | set(preview.HAPTIC_SCREENSHOTS), set(preview.NIGHTLY_SCREENSHOTS))
+        common = runner.split('if [[ "${UI_PREVIEW_PROFILE:-full}" == nightly ]]', 1)[0]
+        self.assertIn('launch_screenshot_page haptics-checks', common)
+        self.assertIn('wait_ui_marker haptics-checks.txt', common)
+        self.assertIn('launch_screenshot_page haptics-dial --haptics-ax', common)
         verifier = (root / 'scripts/verify_ui_screenshots.sh').read_text()
         nightly_verifier = verifier.split('  nightly)', 1)[1].split('    ;;', 1)[0]
         self.assertIn('SCREENS=(card services native-map campus-journey)', nightly_verifier)
@@ -130,6 +153,343 @@ class UIPreviewTests(unittest.TestCase):
         workflow = (root / '.github/workflows/build-unsigned.yml').read_text()
         self.assertIn("startsWith(github.ref, 'refs/tags/v') && 'full' || 'nightly'", workflow)
         self.assertEqual(workflow.count("UI_PREVIEW_PROFILE: ${{ startsWith(github.ref, 'refs/tags/v') && 'full' || 'nightly' }}"), 4)
+
+    def test_haptic_observations_fail_closed_and_bind_to_manifest(self):
+        path = self.path / preview.HAPTIC_EVIDENCE
+        original = path.read_text()
+        evidence = json.loads(original)
+        invalid = [dict(evidence, physical_haptics_verified=True),
+                   dict(evidence, cases=[]),
+                   dict(evidence, cases=[{'name': 'duplicate', 'passed': True}] * 8),
+                   dict(evidence, cases=[{'name': f'case-{i}', 'passed': False} for i in range(8)])]
+        for value in invalid:
+            path.write_text(json.dumps(value))
+            with self.assertRaises(ValueError):
+                preview.package(self.path, self.env)
+        path.write_text(original)
+        manifest = preview.package(self.path, self.env)
+        self.assertFalse(manifest['haptics_preview']['observations']['physical_haptics_verified'])
+        # Same logical results with different bytes must still fail the immutable hash contract.
+        path.write_text(original + '\n')
+        with patch.dict(os.environ, self.env), self.assertRaisesRegex(ValueError, 'haptic observations changed'):
+            preview.release_assets(self.path)
+        path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            preview.package(self.path, self.env)
+
+    def test_haptic_contract_matches_actual_uikit_and_ocr_producers(self):
+        root = Path(__file__).resolve().parents[1]
+        source = (root / 'Tests/Haptics/HapticsUIKitValidation.swift').read_text()
+        before, after = source.split('let notifications:', 1)
+        direct_before = re.findall(r'try record\("([^"]+)"', before)
+        notifications = re.findall(r'\("((?:application|scene)_[^"]+)",', after)
+        direct_after = re.findall(r'try record\("([^"]+)"', after)
+        actual = (*direct_before, *(name + '_stops' for name in notifications), *direct_after)
+        self.assertEqual(len(actual), 23)
+        self.assertEqual(actual, preview.HAPTIC_CASE_NAMES)
+        self.assertEqual(len(set(actual)), 23)
+        self.assertIn('"interaction": "' + preview.HAPTIC_INTERACTION + '"', source)
+        self.assertIn('"source": "' + preview.HAPTIC_SOURCE + '"', source)
+        self.assertIn('\\(cases.count) actual UIKit haptics cases; simulator visual fallback; no physical haptic claim', source)
+        verifier = (root / 'scripts/verify_ui_screenshots.sh').read_text()
+        captures = re.search(r'for CAPTURE in ([^;]+); do', verifier).group(1).split()
+        self.assertEqual(tuple(name + '.png' for name in captures), preview.HAPTIC_SCREENSHOTS)
+        kinds = tuple(re.sub(r'-(?:ax-)?(?:light|dark)$', '', name) for name in captures)
+        expected_passes = tuple(line for capture, kind in zip(captures, kinds)
+                                for line in ('PASS: rendered screenshot content ' + kind,
+                                             'PASS: haptics capture ' + capture + '.png'))
+        self.assertEqual(expected_passes, preview.HAPTIC_OCR_PASSES)
+        self.assertIn('PASS: haptics capture', verifier)
+        self.assertIn('set -euo pipefail', verifier)
+        checker = (root / 'scripts/check_system_island.swift').read_text()
+        self.assertIn('print("PASS: rendered screenshot content " + screen)', checker)
+        for kind in set(kinds):
+            self.assertIn('"' + kind + '": [', checker)
+
+    def test_complete_synthetic_haptic_input_accepts_both_bool_capabilities(self):
+        for supports in (False, True):
+            with self.subTest(supports=supports):
+                value = synthetic_haptic_evidence()
+                value['supports_haptics'] = supports
+                # Evidence is a case set, not a dependency on JSON array ordering.
+                value['cases'].reverse()
+                (self.path / preview.HAPTIC_EVIDENCE).write_text(json.dumps(value))
+                info = preview.haptic_info(self.path)
+                self.assertEqual(info['observations'], value)
+                self.assertIs(info['observations']['synthetic'], True)
+                self.assertIs(info['observations']['physical_haptics_verified'], False)
+                self.assertEqual(len(info['observations']['cases']), 23)
+
+    def test_haptic_every_required_case_deletion_is_rejected(self):
+        for index, name in enumerate(preview.HAPTIC_CASE_NAMES):
+            with self.subTest(case=name):
+                value = synthetic_haptic_evidence()
+                del value['cases'][index]
+                (self.path / preview.HAPTIC_EVIDENCE).write_text(json.dumps(value))
+                with self.assertRaises(ValueError):
+                    preview.haptic_info(self.path)
+
+    def test_haptic_every_required_case_rename_is_rejected(self):
+        for index, name in enumerate(preview.HAPTIC_CASE_NAMES):
+            with self.subTest(case=name):
+                value = synthetic_haptic_evidence()
+                value['cases'][index]['name'] = 'synthetic-unrelated-replacement'
+                (self.path / preview.HAPTIC_EVIDENCE).write_text(json.dumps(value))
+                with self.assertRaises(ValueError):
+                    preview.haptic_info(self.path)
+
+    def test_haptic_every_required_case_duplicate_is_rejected(self):
+        for index, name in enumerate(preview.HAPTIC_CASE_NAMES):
+            with self.subTest(case=name):
+                value = synthetic_haptic_evidence()
+                value['cases'][index]['name'] = preview.HAPTIC_CASE_NAMES[(index + 1) % 23]
+                (self.path / preview.HAPTIC_EVIDENCE).write_text(json.dumps(value))
+                with self.assertRaises(ValueError):
+                    preview.haptic_info(self.path)
+
+    def test_haptic_each_case_field_is_required(self):
+        for index, name in enumerate(preview.HAPTIC_CASE_NAMES):
+            for field in ('name', 'passed', 'observations', 'interaction'):
+                with self.subTest(case=name, field=field):
+                    value = synthetic_haptic_evidence()
+                    del value['cases'][index][field]
+                    (self.path / preview.HAPTIC_EVIDENCE).write_text(json.dumps(value))
+                    with self.assertRaises(ValueError):
+                        preview.haptic_info(self.path)
+
+    def test_haptic_each_case_field_rejects_wrong_types_and_claims(self):
+        invalid = {
+            'name': (None, 0, [], {}, '', 'synthetic-unrelated'),
+            'passed': (False, 0, 1, None, 'true'),
+            'observations': ({}, None, [], '', False, 1),
+            'interaction': (None, '', 'OS touch injection', False, 1, []),
+        }
+        for index, name in enumerate(preview.HAPTIC_CASE_NAMES):
+            for field, values in invalid.items():
+                for item in values:
+                    with self.subTest(case=name, field=field, invalid=item):
+                        value = synthetic_haptic_evidence()
+                        value['cases'][index][field] = item
+                        (self.path / preview.HAPTIC_EVIDENCE).write_text(json.dumps(value))
+                        with self.assertRaises(ValueError):
+                            preview.haptic_info(self.path)
+
+    def test_haptic_all_top_level_contract_fields_are_required(self):
+        for field in ('schema_version', 'platform', 'result', 'source', 'supports_haptics',
+                      'physical_haptics_verified', 'os_touch_automation', 'voiceover_gesture_automation',
+                      'cases', 'detail'):
+            with self.subTest(field=field):
+                value = synthetic_haptic_evidence()
+                del value[field]
+                (self.path / preview.HAPTIC_EVIDENCE).write_text(json.dumps(value))
+                with self.assertRaises(ValueError):
+                    preview.haptic_info(self.path)
+
+    def test_haptic_top_level_types_and_scope_fail_closed(self):
+        false_only_invalid = (None, 0, 1, True, 'false', [], {})
+        invalid = {
+            'schema_version': (True, False, 1.0, '1', 0, 2, None, [], {}),
+            'platform': ('iOS device', 'iOS Simulator', None, False, 1, [], {}),
+            'source': (None, 'synthetic replacement source', '', False, 1, [], {}),
+            'supports_haptics': (None, 0, 1, 'false', 'true', [], {}),
+            'result': (None, 'FAIL', 'pass', 'PASS ', True, 1, [], {}),
+            'physical_haptics_verified': false_only_invalid,
+            'os_touch_automation': false_only_invalid,
+            'voiceover_gesture_automation': false_only_invalid,
+            'detail': (None, '', '8 actual UIKit haptics cases', 1, True, [], {}),
+            'cases': (None, {}, 'cases', [], True, [{}] * 23),
+        }
+        for field, values in invalid.items():
+            for item in values:
+                with self.subTest(field=field, invalid=item):
+                    value = synthetic_haptic_evidence()
+                    value[field] = item
+                    (self.path / preview.HAPTIC_EVIDENCE).write_text(json.dumps(value))
+                    with self.assertRaises(ValueError):
+                        preview.haptic_info(self.path)
+
+    def test_haptic_nonobject_and_extra_case_evidence_is_rejected(self):
+        values = [None, [], True, 0, 1, 'synthetic non-object']
+        for count in (8, 22, 24):
+            value = synthetic_haptic_evidence()
+            value['cases'] = [dict(value['cases'][0], name=f'synthetic-unrelated-{i}')
+                              for i in range(count)]
+            values.append(value)
+        extra = synthetic_haptic_evidence()
+        extra['cases'].append(dict(extra['cases'][0], name='synthetic-extra-case'))
+        values.append(extra)
+        nonobject_case = synthetic_haptic_evidence()
+        nonobject_case['cases'][0] = None
+        values.append(nonobject_case)
+        for index, value in enumerate(values):
+            with self.subTest(input=index):
+                (self.path / preview.HAPTIC_EVIDENCE).write_text(json.dumps(value))
+                with self.assertRaises(ValueError):
+                    preview.haptic_info(self.path)
+
+    def test_haptic_json_rejects_ambiguous_and_nonstandard_values(self):
+        valid = json.dumps(synthetic_haptic_evidence())
+        invalid = [
+            valid.replace('"result": "PASS"', '"result": "FAIL", "result": "PASS"'),
+            valid.replace('"supports_haptics": false', '"supports_haptics": 0, "supports_haptics": false'),
+            valid.replace('"passed": true', '"passed": false, "passed": true', 1),
+            valid.replace('"observations": {', '"observations": {}, "observations": {', 1),
+            valid.replace('"synthetic": true', '"synthetic": false, "synthetic": true', 1),
+            valid.replace('"synthetic": true', '"synthetic": NaN', 1),
+            valid.replace('"synthetic": true', '"synthetic": Infinity', 1),
+            valid.replace('"synthetic": true', '"synthetic": -Infinity', 1),
+            '{', valid + '{}',
+        ]
+        for index, text in enumerate(invalid):
+            with self.subTest(input=index):
+                (self.path / preview.HAPTIC_EVIDENCE).write_text(text)
+                with self.assertRaises(ValueError):
+                    preview.haptic_info(self.path)
+
+    def test_haptic_marker_and_json_count_and_result_must_agree(self):
+        path = self.path / 'haptics-checks.txt'
+        valid = 'PASS: ' + preview.HAPTIC_DETAIL
+        invalid = ('', 'pending', 'PASS: generic synthetic marker',
+                   valid.replace('23 ', '8 ', 1), valid.replace('23 ', '24 ', 1),
+                   valid.replace('PASS:', 'FAIL:', 1), valid + '\n' + valid,
+                   valid + '\nFAIL: synthetic failure', 'diagnostic\n' + valid,
+                   valid.replace('no physical haptic claim', 'physical haptics verified'))
+        for text in invalid:
+            with self.subTest(marker=text):
+                path.write_text(text)
+                with self.assertRaises(ValueError):
+                    preview.haptic_info(self.path)
+        # Matching marker/JSON claims still cannot substitute a different count.
+        for count in (8, 22, 24):
+            with self.subTest(synchronized_wrong_count=count):
+                value = synthetic_haptic_evidence()
+                value['detail'] = preview.HAPTIC_DETAIL.replace('23 ', f'{count} ', 1)
+                (self.path / preview.HAPTIC_EVIDENCE).write_text(json.dumps(value))
+                path.write_text('PASS: ' + value['detail'])
+                with self.assertRaises(ValueError):
+                    preview.haptic_info(self.path)
+        (self.path / preview.HAPTIC_EVIDENCE).write_text(json.dumps(synthetic_haptic_evidence()))
+        path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            preview.haptic_info(self.path)
+
+    def test_haptic_ocr_requires_all_five_capture_pairs_in_exact_order(self):
+        path = self.path / 'haptics-content-checks.txt'
+        valid = list(preview.HAPTIC_OCR_PASSES)
+        self.assertEqual(len(valid), 10)
+        invalid = [[], ['PASS: synthetic generic OCR'], valid[:1], valid[::2], valid[1::2],
+                   list(reversed(valid)), valid + ['PASS: unrelated synthetic check'],
+                   valid + ['FAIL: synthetic OCR failure'], valid + ['  FAIL: synthetic OCR failure'],
+                   valid + ['main/check.swift: Fatal error: synthetic OCR failure'],
+                   valid + ['  PASS: unexpected synthetic result']]
+        for index in range(len(valid)):
+            invalid.extend((valid[:index] + valid[index + 1:],
+                            valid[:index] + ['PASS: synthetic incorrect screen'] + valid[index + 1:],
+                            valid[:index] + [valid[index]] + valid[index:]))
+        for index in range(0, len(valid), 2):
+            value = valid.copy()
+            value[index:index + 2] = reversed(value[index:index + 2])
+            invalid.append(value)
+        swapped_about = valid.copy()
+        swapped_about[1], swapped_about[3] = swapped_about[3], swapped_about[1]
+        invalid.append(swapped_about)
+        substituted_ax = valid.copy()
+        substituted_ax[-1] = substituted_ax[-3]
+        invalid.append(substituted_ax)
+        self.assertEqual(len(invalid), 48)
+        for index, lines in enumerate(invalid):
+            with self.subTest(input=index):
+                path.write_text('\n'.join(lines))
+                with self.assertRaises(ValueError):
+                    preview.check_info(self.path, ('haptics-content-checks.txt',))
+
+    def test_haptic_ocr_allows_nonresult_host_diagnostics(self):
+        path = self.path / 'haptics-content-checks.txt'
+        # Actual host Vision may emit this driver diagnostic on macOS runners.
+        text = '\nIOServiceMatchingfailed for: AppleM2ScalerParavirtDriver\n'.join(preview.HAPTIC_OCR_PASSES)
+        path.write_text(text + '\n')
+        self.assertEqual(preview.check_info(self.path, ('haptics-content-checks.txt',))[0]['status'], 'PASS')
+
+    def test_haptic_schema_ocr_and_markers_gate_both_profiles_and_release(self):
+        evidence = self.path / preview.HAPTIC_EVIDENCE
+        marker = self.path / 'haptics-checks.txt'
+        ocr = self.path / 'haptics-content-checks.txt'
+        originals = {path: path.read_bytes() for path in (evidence, marker, ocr)}
+        missing_case = synthetic_haptic_evidence()
+        missing_case['cases'].pop()
+        mutations = ((evidence, json.dumps(missing_case)),
+                     (marker, 'PASS: ' + preview.HAPTIC_DETAIL.replace('23 ', '8 ', 1)),
+                     (ocr, '\n'.join(preview.HAPTIC_OCR_PASSES[:-1])))
+        for profile in ('full', 'nightly'):
+            env = dict(self.env, UI_PREVIEW_PROFILE=profile)
+            manifest = preview.package(self.path, env)
+            self.assertEqual(manifest['validation_profile'], profile)
+            with patch.dict(os.environ, env):
+                preview.release_assets(self.path)
+            for path, text in mutations:
+                with self.subTest(profile=profile, file=path.name):
+                    path.write_text(text)
+                    with self.assertRaises(ValueError):
+                        preview.package(self.path, env)
+                    with patch.dict(os.environ, env), self.assertRaises(ValueError):
+                        preview.release_assets(self.path)
+                    path.write_bytes(originals[path])
+            # Even logically unchanged bytes must match the immutable run hashes.
+            for path in originals:
+                with self.subTest(profile=profile, changed_bytes=path.name):
+                    path.write_bytes(originals[path] + b'\n')
+                    with patch.dict(os.environ, env), self.assertRaises(ValueError):
+                        preview.release_assets(self.path)
+                    path.write_bytes(originals[path])
+            for path in originals:
+                with self.subTest(profile=profile, missing=path.name):
+                    path.unlink()
+                    with self.assertRaises(FileNotFoundError):
+                        preview.package(self.path, env)
+                    path.write_bytes(originals[path])
+
+    @unittest.skipUnless(os.name == 'posix', 'Requires the CI bash runtime')
+    def test_haptic_capture_marker_follows_successful_ocr_pipeline_only(self):
+        # Synthetic shell integration only; no screenshot or Vision execution.
+        root = Path(__file__).resolve().parents[1]
+        source = (root / 'scripts/verify_ui_screenshots.sh').read_text()
+        block = ': > "$OUTPUT/haptics-content-checks.txt"' + source.split(
+            ': > "$OUTPUT/haptics-content-checks.txt"', 1)[1].split(
+            'python3 "$ROOT/scripts/package_ui_preview.py"', 1)[0]
+        fake_ocr = self.path / 'synthetic-ocr'
+        fake_ocr.write_text('#!/bin/bash\nset -eu\n'
+                            'if [[ "$1" == *"${SYNTHETIC_FAIL_CAPTURE}.png" ]]; then\n'
+                            '  printf "FAIL: synthetic forced OCR failure\\n"; exit 1\nfi\n'
+                            'printf "PASS: rendered screenshot content %s\\n" "${2#screen:}"\n')
+        fake_ocr.chmod(0o755)
+        env = dict(os.environ, OUTPUT=str(self.path), LOG=str(self.path / 'synthetic-ocr.log'),
+                   OCR=str(fake_ocr), SYNTHETIC_FAIL_CAPTURE='none')
+        result = subprocess.run(['bash', '-c', 'set -euo pipefail\n' + block],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.path / 'haptics-content-checks.txt').read_text().splitlines(),
+                         list(preview.HAPTIC_OCR_PASSES))
+        for index, capture in enumerate(preview.HAPTIC_SCREENSHOTS):
+            with self.subTest(failing_capture=capture):
+                env['SYNTHETIC_FAIL_CAPTURE'] = capture.removesuffix('.png')
+                result = subprocess.run(['bash', '-c', 'set -euo pipefail\n' + block],
+                                        env=env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0, 'OCR pipeline failure must stop before its capture PASS')
+                self.assertEqual((self.path / 'haptics-content-checks.txt').read_text().splitlines(),
+                                 [*preview.HAPTIC_OCR_PASSES[:index * 2], 'FAIL: synthetic forced OCR failure'])
+                with self.assertRaises(ValueError):
+                    preview.check_info(self.path, ('haptics-content-checks.txt',))
+
+    def test_pinned_haptic_packager_is_self_contained(self):
+        source = Path(preview.__file__).read_bytes()
+        isolated = self.path / 'isolated-pinned-verifier'
+        isolated.mkdir()
+        script = isolated / 'package_ui_preview.py'
+        script.write_bytes(source)
+        result = subprocess.run([sys.executable, '-I', str(script), '--help'],
+                                cwd=isolated, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Package only screenshots', result.stdout)
 
     def test_missing_and_invalid_screenshot_block_package(self):
         image = self.path / preview.SCREENSHOTS[0]
@@ -255,7 +615,7 @@ class UIPreviewTests(unittest.TestCase):
                 thread.join(timeout=5)
 
     def test_download_checks_and_twentieth_screenshot_are_required(self):
-        self.assertEqual(len(preview.SCREENSHOTS), 59)
+        self.assertEqual(len(preview.SCREENSHOTS), 64)
         self.assertIn('downloads-light.png', preview.SCREENSHOTS)
         for name in ['download-checks.txt', 'download-restore.txt', 'download-screenshot.txt',
                      'learning-save.txt', 'learning-restore.txt']:
@@ -329,10 +689,10 @@ wait_ui_marker() { cp "$CONTAINER/Documents/$1" "$OUTPUT/$1"; }
         self.assertTrue(screens.issubset({name.removesuffix('-light.png') for name in preview.SCREENSHOTS}))
 
     def test_exact_new_snapshots_and_required_checks(self):
-        self.assertEqual(len(preview.SCREENSHOTS), 59)
-        self.assertEqual(len(preview.CHECKS), 32)
-        self.assertEqual(len(set(preview.SCREENSHOTS)), 59)
-        self.assertEqual(len(set(preview.CHECKS)), 32)
+        self.assertEqual(len(preview.SCREENSHOTS), 64)
+        self.assertEqual(len(preview.CHECKS), 34)
+        self.assertEqual(len(set(preview.SCREENSHOTS)), 64)
+        self.assertEqual(len(set(preview.CHECKS)), 34)
         for screen in ['native-ecode', 'native-electricity', 'native-bills', 'services-directory']:
             self.assertIn(screen + '-light.png', preview.SCREENSHOTS)
         self.assertIn('ecode-screenshot.txt', preview.CHECKS)

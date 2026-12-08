@@ -1,9 +1,10 @@
-"""Create a disposable simulator fixture; fixture code never enters the IPA."""
+"""Create a disposable Debug-simulator fixture; other build modes fail at compile time."""
 from pathlib import Path
 import shutil
 import sys
 
 from ui_layout_fixture import inject as inject_measured_ui
+from haptics_ui_fixture import inject as inject_haptics_ui
 
 root = Path(__file__).resolve().parents[1]
 destination = Path(sys.argv[1]).resolve()
@@ -15,6 +16,7 @@ for name in ["NEU-Lumen", "NEU-LumenLiveActivity", "NEU-Lumen.xcodeproj"]:
     shutil.copytree(root / name, destination / name, dirs_exist_ok=True)
 shutil.copyfile(root / "LICENSE", destination / "LICENSE")
 inject_measured_ui(root, destination)
+inject_haptics_ui(root, destination)
 demo_source = destination / "NEU-Lumen/Core/Services/DemoData.swift"
 demo_source.write_text(demo_source.read_text(encoding="utf-8").replace(
     'department: "计算机科学与工程学院"', 'department: "未来技术学院"'
@@ -293,6 +295,7 @@ extension SessionStore {
 }
 ''')
 (destination / "NEU-Lumen/App/NEULumenApp.swift").write_text(r'''
+#if DEBUG && targetEnvironment(simulator)
 import SwiftUI
 import UIKit
 import WebKit
@@ -392,6 +395,7 @@ private struct NativeServiceRouteFixture: UIViewControllerRepresentable {
     }
 }
 
+@MainActor
 struct UIValidationRoot: View {
     @Environment(AppEnvironment.self) private var environment
     @State private var ready = false
@@ -403,6 +407,8 @@ struct UIValidationRoot: View {
         Group {
             if ready {
                 switch screen {
+                case "haptics-about", "haptics-ocean", "haptics-dial", "haptics-checks":
+                    HapticValidationPage(screen: screen)
                 case "schedule": ScheduleView()
                 case "services", "services-directory": ServicesView()
                 case "services-art": NativeServiceNavigationFixture(service: .map, caption: "本次构建服务切换面板 · 各服务校园线稿")
@@ -464,6 +470,15 @@ struct UIValidationRoot: View {
                     do {
                         if screen == "home" { try await verifyCampusImageCache() }
                         try await Task.sleep(for: .milliseconds(750))
+                        if screen == "haptics-checks" {
+                            try await runHapticsUIKitChecks()
+                        } else if screen.hasPrefix("haptics-") {
+                            try verifyHapticsMounted(screen: screen)
+                            if ProcessInfo.processInfo.arguments.contains("--haptics-preview") {
+                                try await Task.sleep(for: .milliseconds(350))
+                                try verifyHapticsPreviewRunning(screen: screen)
+                            }
+                        }
                         if screen == "home" { try verifyUIKitTabs() }
                         if screen == "schedule" {
                             let week = Semester.weekStart(forDay: Date())
@@ -842,6 +857,9 @@ func runBrowserChecks(_ browser: PortalBrowser, client: PortalClient) async {
         try? ("FAIL: " + error.localizedDescription).write(to: output, atomically: true, encoding: .utf8)
     }
 }
+#else
+#error("Disposable haptics validation requires DEBUG and an iOS simulator")
+#endif
 ''', encoding="utf-8")
 # Real WebKit download checks live outside the Release source tree.
 shutil.copyfile(root / "Tests/BrowserDownloads/WebKitValidation.swift",

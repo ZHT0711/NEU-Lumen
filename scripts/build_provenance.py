@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 NAME = 'build-provenance.json'
@@ -75,6 +76,20 @@ def validate(root=Path('release-assets'), require_ui=True):
     return root / NAME
 
 
+def expected_source_sha(env):
+    """Resolve the commit represented by the workflow run, including PR merge refs."""
+    if env.get('GITHUB_EVENT_NAME') != 'pull_request':
+        return env['GITHUB_SHA']
+    event_path = env.get('GITHUB_EVENT_PATH')
+    if not event_path:
+        raise ValueError('Missing pull request event payload')
+    payload = json.loads(Path(event_path).read_text(encoding='utf-8'))
+    sha = payload.get('pull_request', {}).get('head', {}).get('sha')
+    if not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha):
+        raise ValueError('Invalid pull request head commit in event payload')
+    return sha
+
+
 def download(kind, destination=None):
     """Check immutable upload ID, then download its unique name; no newest/name fallback."""
     env = os.environ
@@ -87,8 +102,11 @@ def download(kind, destination=None):
                             check=True, capture_output=True, text=True)
     remote = json.loads(result.stdout)
     run = remote.get('workflow_run', {})
+    expected_sha = expected_source_sha(env)
+    expected_branch = env.get('GITHUB_HEAD_REF') if env.get('GITHUB_EVENT_NAME') == 'pull_request' else None
     if (str(remote.get('id')) != identity or remote.get('name') != name or remote.get('expired') is not False
-            or str(run.get('id')) != env['GITHUB_RUN_ID'] or run.get('head_sha') != env['GITHUB_SHA']):
+            or str(run.get('id')) != env['GITHUB_RUN_ID'] or run.get('head_sha') != expected_sha
+            or (expected_branch is not None and run.get('head_branch') != expected_branch)):
         raise ValueError('GitHub artifact identity/run/commit mismatch or expired artifact')
     destination = Path(destination or ('release-assets/ui-preview' if kind == 'ui' else 'release-assets'))
     subprocess.run(['gh', 'run', 'download', env['GITHUB_RUN_ID'], '--name', name, '--dir', str(destination)], check=True)
