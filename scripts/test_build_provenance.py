@@ -72,6 +72,41 @@ class BuildProvenanceTests(unittest.TestCase):
                     provenance.download('ipa')
                 self.assertEqual(run.call_count, 1)
 
+    def test_download_matches_pull_request_head_not_synthetic_merge_sha(self):
+        event_path = self.root / 'pull_request_event.json'
+        head_sha = 'c' * 40
+        event_path.write_text(json.dumps({'pull_request': {'head': {'sha': head_sha}}}))
+        env = dict(self.env, GITHUB_EVENT_NAME='pull_request', GITHUB_EVENT_PATH=str(event_path),
+                   GITHUB_HEAD_REF='feature/haptics')
+        meta = {'id': 789, 'name': env['IPA_ARTIFACT_NAME'], 'expired': False,
+                'workflow_run': {'id': 123, 'head_sha': head_sha, 'head_branch': 'feature/haptics'}}
+        with patch.dict(os.environ, env), \
+             patch.object(provenance.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(meta))) as run:
+            provenance.download('ipa', self.root)
+            self.assertEqual(run.call_count, 2)
+        for bad in [dict(meta, workflow_run={'id': 123, 'head_sha': self.env['GITHUB_SHA'], 'head_branch': 'feature/haptics'}),
+                    dict(meta, workflow_run={'id': 123, 'head_sha': head_sha, 'head_branch': 'other'})]:
+            with patch.dict(os.environ, env), \
+                 patch.object(provenance.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(bad))) as run:
+                with self.assertRaises(ValueError):
+                    provenance.download('ipa', self.root)
+                self.assertEqual(run.call_count, 1)
+
+    def test_pull_request_download_rejects_missing_or_invalid_event_head(self):
+        event_path = self.root / 'invalid_event.json'
+        env = dict(self.env, GITHUB_EVENT_NAME='pull_request', GITHUB_EVENT_PATH=str(event_path),
+                   GITHUB_HEAD_REF='feature/haptics')
+        meta = {'id': 789, 'name': env['IPA_ARTIFACT_NAME'], 'expired': False,
+                'workflow_run': {'id': 123, 'head_sha': self.env['GITHUB_SHA'], 'head_branch': 'feature/haptics'}}
+        for body in ('{}', json.dumps({'pull_request': {'head': {'sha': 'not-a-sha'}}})):
+            with self.subTest(body=body):
+                event_path.write_text(body)
+                with patch.dict(os.environ, env), \
+                     patch.object(provenance.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(meta))) as run:
+                    with self.assertRaises(ValueError):
+                        provenance.download('ipa', self.root)
+                    self.assertEqual(run.call_count, 1)
+
     def test_native_entries_and_explicit_log_count_gate_publication(self):
         text = (Path(__file__).resolve().parents[1] / '.github/workflows/build-unsigned.yml').read_text()
         blocks = re.split(r'(?m)^      - name: ', text)[1:]
