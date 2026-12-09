@@ -36,7 +36,10 @@ class ReleasePrivacyContracts(unittest.TestCase):
         self.assertNotIn("close()", io_failure)
         self.assertIn("present(alert", io_failure)
         for source in ["Features/Schedule/ScheduleView.swift", "Features/Services/NativeAgendaView.swift"]:
-            self.assertIn("repo.plannerEventWriter()", (APP / source).read_text())
+            view = (APP / source).read_text()
+            add = view.split("private func addEvent()", 1)[1].split("private func ", 1)[0]
+            self.assertLess(add.index("guard let writeEvent = repo.plannerEventWriter()"), add.index("AddEventController"))
+            self.assertIn('title: "账号尚未就绪"', add)
 
     def test_native_prompts_name_only_initiating_top_level_web_origin(self):
         web = (APP / "Features/Web/PortalWebView.swift").read_text()
@@ -53,6 +56,16 @@ class ReleasePrivacyContracts(unittest.TestCase):
         self.assertIn('dialogTitle(for: navigationAction.sourceFrame)', handoff)
         self.assertIn('UIAlertAction(title: "取消"', handoff)
         self.assertLess(handoff.index('UIAlertAction(title: "打开"'), handoff.index('UIApplication.shared.open(url)'))
+
+    def test_simulator_publication_fixture_uses_its_synthetic_planner_owner(self):
+        fixture = (ROOT / "scripts/prepare_ui_validation.py").read_text()
+        seed = fixture.split("func seedUIValidation()", 1)[1].split("func verifyLiveActivityPublication()", 1)[0]
+        self.assertLess(seed.index("loadedForSID = session.user"), seed.index("planner.activate(account: loadedForSID)"))
+        check = fixture.split("func verifyLiveActivityPublication()", 1)[1]
+        self.assertLess(check.index("try require(planner.add(event)"), check.index("Future manual event depends on"))
+        launch = fixture.split('contains("--live-activity-data-checks")', 1)[1].split("return", 1)[0]
+        self.assertLess(launch.index("environment.repository.seedUIValidation()"),
+                        launch.index("environment.repository.verifyLiveActivityPublication()"))
 
     def test_native_planner_account_lifecycle(self):
         compiler = shutil.which('swiftc')

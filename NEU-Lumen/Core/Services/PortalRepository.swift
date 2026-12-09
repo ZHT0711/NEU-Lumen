@@ -213,10 +213,10 @@ final class PortalRepository {
             && context.matches(account: currentAccountKey, epoch: session.requestEpoch, generation: accountGeneration)
     }
     /// Bind a presented editor to the account and session that opened it, not the one active at Save.
-    func plannerEventWriter() -> (PlannerEvent) -> PlannerEventStore.SaveResult {
-        let context = requestContext
+    func plannerEventWriter() -> ((PlannerEvent) -> PlannerEventStore.SaveResult)? {
+        guard let context = requestContext else { return nil }
         return { [weak self] event in
-            guard let self, let context, self.isCurrent(context) else { return .sessionChanged }
+            guard let self, self.isCurrent(context) else { return .sessionChanged }
             guard self.planner.isActive(for: context.account) else { return .storageUnavailable }
             return self.planner.add(event) ? .saved : .storageUnavailable
         }

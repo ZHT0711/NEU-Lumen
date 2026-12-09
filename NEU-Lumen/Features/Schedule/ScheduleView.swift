@@ -192,7 +192,13 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
     }
 
     private func addEvent() {
-        let editor = AddEventController(date: Date(), onAdd: repo.plannerEventWriter())
+        guard let writeEvent = repo.plannerEventWriter() else {
+            let alert = UIAlertController(title: "账号尚未就绪", message: "请稍后再添加日程。", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .cancel))
+            present(alert, animated: true)
+            return
+        }
+        let editor = AddEventController(date: Date(), onAdd: writeEvent)
         showSheet(UINavigationController(rootViewController: editor), onDismiss: nil)
     }
 
