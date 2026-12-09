@@ -106,10 +106,23 @@ if kind.hasPrefix("screen:") {
     print("PASS: rendered screenshot content " + screen)
 } else {
 let letters = text.uppercased().filter(\.isLetter)
-guard letters.contains("NEUTEST") else { fatalError("System expanded title missing; OCR: " + text) }
+// 65 means a valid screenshot lacks the required content. Decode/Vision failures
+// still fail the whole job; only this explicit mismatch can advance to another frame.
+func missingIslandContent(_ message: String) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(65)
+}
+if kind == "island-background" {
+    guard !letters.contains("NEUTEST"), text.localizedCaseInsensitiveContains("Settings") || text.contains("设置") else {
+        missingIslandContent("Expected Settings without an expanded fixture activity; OCR: " + text)
+    }
+    print("PASS: Settings background before the system island update")
+    exit(0)
+}
+guard letters.contains("NEUTEST") else { missingIslandContent("System expanded title missing; OCR: " + text) }
 let expected = kind == "nextCourse" ? "距上课" : kind == "custom" ? "距截止" : "剩余电量"
 guard text.replacingOccurrences(of: " ", with: "").contains(expected) else {
-    fatalError("System expanded metric missing or clipped: " + expected + "; OCR: " + text)
+    missingIslandContent("System expanded metric missing or clipped: " + expected + "; OCR: " + text)
 }
 print("PASS: actual system expanded \(kind); title and metric visible above Settings; simulator synthetic data")
 }

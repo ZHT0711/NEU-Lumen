@@ -22,29 +22,31 @@ class BuildProvenanceTests(unittest.TestCase):
                               (self.root / 'ui-preview' / provenance.MANIFEST, b'{}'),
                               (self.root / 'toolchain-provenance.txt', b'Xcode tested runner')]:
             path.write_bytes(content)
-        self.env = {'GITHUB_REPOSITORY': 'o/r', 'GITHUB_SHA': 'b' * 40, 'GITHUB_RUN_ID': '123',
+        # Each case models its own workflow event, independent of the runner's PR or capture.
+        self.env = {'GITHUB_EVENT_NAME': 'push', 'GITHUB_REPOSITORY': 'o/r',
+                    'GITHUB_SHA': 'b' * 40, 'GITHUB_RUN_ID': '123',
                     'GITHUB_RUN_NUMBER': '61', 'GITHUB_RUN_ATTEMPT': '1', 'BUILD_ATTEMPT': '1',
                     'IPA_ARTIFACT_ID': '789', 'IPA_ARTIFACT_NAME': 'NEU-Lumen-iOS-unsigned-61-attempt-1'}
 
     def test_build_rerun_names_are_distinct_and_release_only_retry_uses_original(self):
         self.assertNotEqual(provenance.artifact_name('ipa', '61', '1'), provenance.artifact_name('ipa', '61', '2'))
-        with patch.dict(os.environ, self.env):
+        with patch.dict(os.environ, self.env, clear=True):
             provenance.record(self.root)
-        with patch.dict(os.environ, dict(self.env, GITHUB_RUN_ATTEMPT='7')):
+        with patch.dict(os.environ, dict(self.env, GITHUB_RUN_ATTEMPT='7'), clear=True):
             self.assertEqual(provenance.validate(self.root), self.root / provenance.NAME)
-        with patch.dict(os.environ, dict(self.env, BUILD_ATTEMPT='2')):
+        with patch.dict(os.environ, dict(self.env, BUILD_ATTEMPT='2'), clear=True):
             with self.assertRaises(ValueError):
                 provenance.validate(self.root)
 
     def test_cross_attempt_pairing_and_tampered_bytes_fail(self):
         for field in ('commit', 'run_id', 'build_attempt'):
-            with self.subTest(field=field), patch.dict(os.environ, self.env):
+            with self.subTest(field=field), patch.dict(os.environ, self.env, clear=True):
                 data = provenance.record(self.root)
                 data[field] = 'different'
                 (self.root / provenance.NAME).write_text(json.dumps(data))
                 with self.assertRaises(ValueError):
                     provenance.validate(self.root)
-        with patch.dict(os.environ, self.env):
+        with patch.dict(os.environ, self.env, clear=True):
             provenance.record(self.root)
             (self.root / 'ui-preview' / provenance.NAME).write_text('{}')
             with self.assertRaises(ValueError):
@@ -57,7 +59,7 @@ class BuildProvenanceTests(unittest.TestCase):
     def test_download_checks_successful_artifact_id_run_and_name(self):
         meta = {'id': 789, 'name': self.env['IPA_ARTIFACT_NAME'], 'expired': False,
                 'workflow_run': {'id': 123, 'head_sha': self.env['GITHUB_SHA']}}
-        with patch.dict(os.environ, dict(self.env, GITHUB_RUN_ATTEMPT='8')), \
+        with patch.dict(os.environ, dict(self.env, GITHUB_RUN_ATTEMPT='8'), clear=True), \
              patch.object(provenance.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(meta))) as run:
             provenance.download('ipa', self.root)
             self.assertIn('/actions/artifacts/789', run.call_args_list[0].args[0][-1])
@@ -66,7 +68,7 @@ class BuildProvenanceTests(unittest.TestCase):
         for bad in [dict(meta, id=1), dict(meta, expired=True), dict(meta, name='wrong'),
                     dict(meta, workflow_run={'id': 124, 'head_sha': self.env['GITHUB_SHA']}),
                     dict(meta, workflow_run={'id': 123, 'head_sha': 'a' * 40})]:
-            with patch.dict(os.environ, self.env), \
+            with patch.dict(os.environ, self.env, clear=True), \
                  patch.object(provenance.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(bad))) as run:
                 with self.assertRaises(ValueError):
                     provenance.download('ipa')
@@ -80,13 +82,13 @@ class BuildProvenanceTests(unittest.TestCase):
                    GITHUB_HEAD_REF='feature/haptics')
         meta = {'id': 789, 'name': env['IPA_ARTIFACT_NAME'], 'expired': False,
                 'workflow_run': {'id': 123, 'head_sha': head_sha, 'head_branch': 'feature/haptics'}}
-        with patch.dict(os.environ, env), \
+        with patch.dict(os.environ, env, clear=True), \
              patch.object(provenance.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(meta))) as run:
             provenance.download('ipa', self.root)
             self.assertEqual(run.call_count, 2)
         for bad in [dict(meta, workflow_run={'id': 123, 'head_sha': self.env['GITHUB_SHA'], 'head_branch': 'feature/haptics'}),
                     dict(meta, workflow_run={'id': 123, 'head_sha': head_sha, 'head_branch': 'other'})]:
-            with patch.dict(os.environ, env), \
+            with patch.dict(os.environ, env, clear=True), \
                  patch.object(provenance.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(bad))) as run:
                 with self.assertRaises(ValueError):
                     provenance.download('ipa', self.root)
@@ -101,7 +103,7 @@ class BuildProvenanceTests(unittest.TestCase):
         for body in ('{}', json.dumps({'pull_request': {'head': {'sha': 'not-a-sha'}}})):
             with self.subTest(body=body):
                 event_path.write_text(body)
-                with patch.dict(os.environ, env), \
+                with patch.dict(os.environ, env, clear=True), \
                      patch.object(provenance.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(meta))) as run:
                     with self.assertRaises(ValueError):
                         provenance.download('ipa', self.root)
@@ -140,7 +142,7 @@ class BuildProvenanceTests(unittest.TestCase):
                    CAPTURE_ARTIFACT_ID='456', CAPTURE_ARTIFACT_NAME='NEU-Lumen-capture-61-attempt-1')
         meta = {'id': 456, 'name': env['CAPTURE_ARTIFACT_NAME'], 'expired': False,
                 'workflow_run': {'id': 123, 'head_sha': env['GITHUB_SHA']}}
-        with patch.dict(os.environ, env), \
+        with patch.dict(os.environ, env, clear=True), \
              patch.object(provenance.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(meta))) as run:
             provenance.download('capture', self.root)
             self.assertIn('/actions/artifacts/456', run.call_args_list[0].args[0][-1])

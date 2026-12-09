@@ -42,11 +42,28 @@ func prepareSystemIsland(kind: String, manager: DynamicIslandActivityManager) as
                 guard UIApplication.shared.applicationState == .background else {
                     throw NetworkError(message: "System island fixture was not backgrounded")
                 }
+                // Sending the update is not evidence of a rendered island. Wait until
+                // the host has switched to Settings and completed a baseline capture.
+                let backgroundReady = documents.appendingPathComponent("system-island-background-\(kind).txt")
+                try "BACKGROUND: \(kind)".write(to: backgroundReady, atomically: true, encoding: .utf8)
+                let arm = documents.appendingPathComponent("system-island-arm-\(kind).txt")
+                for _ in 0..<250 {
+                    if FileManager.default.fileExists(atPath: arm.path) { break }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                guard FileManager.default.fileExists(atPath: arm.path),
+                      UIApplication.shared.applicationState == .background else {
+                    throw NetworkError(message: "System capture did not arm with the app backgrounded")
+                }
                 guard activity.activityState == .active else { throw NetworkError(message: "System fixture selected an inactive activity") }
                 var updated = finalState; updated.updatedAt = Date()
                 await activity.update(ActivityContent(state: updated, staleDate: updated.freshnessDeadline, relevanceScore: 50),
                     alertConfiguration: AlertConfiguration(title: "NEU TEST", body: "模拟器系统展开验证", sound: .default))
-                try "PASS: real ActivityKit background alert sent; synthetic data".write(to: sent, atomically: true, encoding: .utf8)
+                let evidence = "PASS: real ActivityKit background alert sent; synthetic data"
+                    + "; activity=\(activity.id); active=\(activity.activityState == .active)"
+                    + "; content_title_matches=\(activity.content.state.title == updated.title)"
+                    + "; authorized=\(ActivityAuthorizationInfo().areActivitiesEnabled)"
+                try evidence.write(to: sent, atomically: true, encoding: .utf8)
                 try await Task.sleep(for: .seconds(5))
             } catch { try? ("FAIL: " + error.localizedDescription).write(to: sent, atomically: true, encoding: .utf8) }
         }
