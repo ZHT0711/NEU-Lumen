@@ -19,9 +19,9 @@ permissions:
 
 concurrency:
   group: build-ios-unsigned-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
-  # Do not interrupt a release transaction when a newer main push arrives.
-  # Stale successful builds are filtered before rolling publication.
-  cancel-in-progress: false
+  # PR checks do not publish and can be replaced by a newer commit.
+  # Keep main, scheduled, manual and tag release transactions uninterrupted.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   select_run:

@@ -641,7 +641,8 @@ class UIPreviewTests(unittest.TestCase):
         self.assertEqual(workflow.count('cron: "17 19 * * *"'), 1)
         self.assertEqual(workflow.count('--dir release-assets/ui-preview'), 3)
         self.assertIn('run: python3 scripts/publish_nightly.py', workflow)
-        self.assertIn('cancel-in-progress: false', workflow)
+        concurrency = workflow.split("concurrency:", 1)[1].split("jobs:", 1)[0]
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", concurrency)
         prepare = (root / 'scripts/prepare_ui_validation.py').read_text()
         self.assertIn('contains("--screen=grades") ? "成绩" : "作业"', prepare)
         self.assertNotIn('bash scripts/validate_ui.sh\n          fi', workflow)
