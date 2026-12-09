@@ -21,8 +21,6 @@ struct NativePaymentView: UIViewControllerRepresentable {
     }
 }
 
-extension PortalRepository: NativePaymentReading {}
-
 final class NativePaymentController: CampusListController, UITextFieldDelegate, UISearchBarDelegate {
     private typealias Section = NativePaymentSection
 

@@ -1,5 +1,6 @@
 """Native payment cache behavior; never contacts a school or creates an order."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -25,6 +26,12 @@ class PaymentUXTests(unittest.TestCase):
             self.assertNotRegex(result.stdout + result.stderr, r'(?im)\bwarning:')
             result = subprocess.run([str(executable)], capture_output=True, text=True, encoding='utf-8')
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_checked_payment_reader_conformance_is_declared_with_its_owner(self):
+        # NativePaymentReading inherits Sendable; the checked conformance belongs in the owner's file.
+        repository = (ROOT / 'NEU-Lumen/Core/Services/PortalRepository.swift').read_text(encoding='utf-8')
+        owner = re.search(r'\b(?:class|extension)\s+PortalRepository\s*:[^{]*\bNativePaymentReading\b', repository)
+        self.assertIsNotNone(owner, 'Declare NativePaymentReading in PortalRepository.swift, not in the UI')
 
     def test_real_controller_limits_reads_to_the_visible_session_and_segment(self):
         view = (ROOT / 'NEU-Lumen/Features/Services/NativeCampusPages.swift').read_text().split('@MainActor @Observable', 1)[0]

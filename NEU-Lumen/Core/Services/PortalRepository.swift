@@ -10,7 +10,7 @@ import WidgetKit
 /// - 会话过期自动静默重登并重试一次。
 @MainActor
 @Observable
-final class PortalRepository {
+final class PortalRepository: NativePaymentReading {
     let planner = PlannerEventStore()
     let favorites = ServiceFavorites()
     let holidays = HolidayStore()
