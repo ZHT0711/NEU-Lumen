@@ -1,4 +1,5 @@
 import re
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -68,6 +69,19 @@ class UIPreviewTests(unittest.TestCase):
         (self.path / 'system-island-checks.txt').write_text('\n'.join(
             f'PASS: actual system expanded {kind}; title and metric visible above Settings; simulator synthetic data'
             for kind in ('nextCourse', 'custom', 'electricBalance')))
+        # Isolated packager input only, not output of a real recorder or decoder.
+        for kind in ('nextCourse', 'custom', 'electricBalance'):
+            folder = self.path / 'island-frames' / kind
+            folder.mkdir(parents=True)
+            (folder / 'display.mp4').write_bytes(b'test-only video')
+            (folder / 'baseline.png').write_bytes(png())
+            sha = lambda data: hashlib.sha256(data).hexdigest()
+            capture = {'kind': kind, 'simulator': 'test', 'first_frame_utc': 'test',
+                       'video_sha256': sha(b'test-only video'), 'baseline_sha256': sha(png()),
+                       'armed_s': 1, 'acknowledged_s': 2, 'end_s': 10}
+            (folder / 'capture.json').write_text(json.dumps(capture))
+            (folder / 'selection.json').write_text(json.dumps(dict(capture, index=1, timeValue=1,
+                                                                  timeScale=2, frame_sha256=sha(png()))))
         # Exact-format markers are synthetic too; only the native runner may
         # produce real acceptance evidence. Never copy these inputs into assets.
         (self.path / preview.HAPTIC_EVIDENCE).write_text(json.dumps(synthetic_haptic_evidence()))
@@ -90,6 +104,19 @@ class UIPreviewTests(unittest.TestCase):
             assets = preview.release_assets(self.path)
         self.assertEqual(len(assets), len(preview.SCREENSHOTS) + 2)
         self.assertNotIn(self.path / 'server.log', assets)
+
+    def test_formal_manifest_rejects_replaced_source_recording_or_selection(self):
+        manifest = preview.package(self.path, self.env)
+        record = manifest['system_island_preview']['recordings']['nextCourse']
+        self.assertEqual(record['timeValue'], 1)
+        folder = self.path / 'island-frames/nextCourse'
+        for name in ('display.mp4', 'baseline.png', 'selection.json'):
+            path = folder / name
+            original = path.read_bytes()
+            path.write_bytes(b'{}' if name.endswith('.json') else b'changed')
+            with patch.dict(os.environ, self.env), self.assertRaises(ValueError):
+                preview.release_assets(self.path)
+            path.write_bytes(original)
 
     def test_nightly_profile_is_small_and_cannot_replace_formal_evidence(self):
         environment = dict(self.env, UI_PREVIEW_PROFILE='nightly')

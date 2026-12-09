@@ -29,7 +29,7 @@ esac
 WORK="$(mktemp -d "${RUNNER_TEMP}/NEU-Lumen-ocr.XXXXXX")"
 OCR="$WORK/system-island-check"
 cleanup() {
-  rm -f "$OCR"
+  rm -f "$OCR" "$WORK/island-video"
   rmdir "$WORK"
 }
 trap cleanup EXIT
@@ -65,9 +65,11 @@ for SCREEN in "${SCREENS[@]}"; do
     | tee -a "$OUTPUT/screen-content-checks.txt" | tee -a "$LOG"
 done
 if [[ "$PROFILE" == full ]]; then
+  swiftc -swift-version 5 -warnings-as-errors -parse-as-library -target "$(uname -m)-apple-macos13.0" \
+    "$ROOT/scripts/island_video.swift" -o "$WORK/island-video" 2>&1 | tee -a "$LOG"
   : > "$OUTPUT/system-island-checks.txt"
   for KIND in nextCourse custom electricBalance; do
-    python3 "$ROOT/scripts/island_frames.py" select "$OUTPUT" "$KIND" "$OCR"
+    python3 "$ROOT/scripts/island_frames.py" select "$OUTPUT" "$KIND" "$OCR" "$WORK/island-video"
     # Recheck the canonical unaltered PNG independently before packaging.
     "$OCR" "$OUTPUT/system-island-$KIND.png" "$KIND" 2>&1 \
       | tee -a "$OUTPUT/system-island-checks.txt" | tee -a "$LOG"

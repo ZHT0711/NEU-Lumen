@@ -326,8 +326,8 @@ for KIND in nextCourse custom electricBalance; do
   done
   grep -q "^READY:" "$CONTAINER/Documents/system-island-ready.txt"
   xcrun simctl launch "$SIM_ID" com.apple.Preferences
-  # Confirm the display can be sampled before telling the background fixture to alert.
-  # macOS 27 captures frames; macOS 26's independent Vision job checks their pixels.
+  # Record the real composed display before arming the background alert.
+  # The independent macOS 26 job decodes full frames and verifies them with Vision.
   python3 "$ROOT/scripts/island_frames.py" capture "$OUTPUT" "$KIND" "$SIM_ID" "$ARM"
   cat "$CONTAINER/Documents/system-island-sent.txt"
   grep -q "^PASS:" "$CONTAINER/Documents/system-island-sent.txt"

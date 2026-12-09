@@ -274,14 +274,16 @@ def package(directory, environment=None):
         'commit': env['GITHUB_SHA'], 'run_id': run, 'run_number': env['GITHUB_RUN_NUMBER'],
         'run_url': f'https://github.com/{repo}/actions/runs/{run}',
         'generated_at': datetime.now(timezone.utc).isoformat(),
-        'capture_source': 'xcrun simctl io screenshot',
+        'capture_source': ('xcrun simctl io screenshot; system islands: uncropped simctl io recordVideo frames'
+                           if profile == 'full' else 'xcrun simctl io screenshot'),
         'device_type': 'iPhone simulator', 'device': device,
         'data_source': 'UI validation fixtures; not a real campus account',
         'build_configuration': 'Debug simulator build from the same commit as the Release IPA',
         'required_checks': checks,
         'live_activity_layout': LAYOUT_COVERAGE if profile == 'full' else None,
         'system_island_preview': {'screenshots': list(SYSTEM_ISLAND_SCREENSHOTS),
-            'source': 'SpringBoard ActivityKit expanded alert above Settings; OCR-confirmed title and metric; synthetic simulator data'},
+            'source': 'SpringBoard ActivityKit expanded alert above Settings; whole native display frame independently decoded from simctl recordVideo; OCR-confirmed title and metric; synthetic simulator data',
+            'recordings': island_recordings(directory) if profile == 'full' else {}},
         'live_activity_preview': {
             'screenshots': list(LIVE_SCREENSHOTS),
             'component': 'actual shared LiveActivityExpandedContent(state:isStale:)',
@@ -309,6 +311,27 @@ def package(directory, environment=None):
     return manifest
 
 
+def island_recordings(directory):
+    """Bind the selected entire frame, original video, pre-alert control and timing to the manifest."""
+    recordings = {}
+    for name in SYSTEM_ISLAND_SCREENSHOTS:
+        kind = name[len('system-island-'):-4]
+        folder = directory / 'island-frames' / kind
+        capture = json.loads((folder / 'capture.json').read_text())
+        proof = json.loads((folder / 'selection.json').read_text())
+        if (set(proof) != set(capture) | {'index', 'timeValue', 'timeScale', 'frame_sha256'} or
+                any(proof[key] != value for key, value in capture.items()) or capture['kind'] != kind or
+                not 0 < capture['armed_s'] <= capture['acknowledged_s'] < capture['end_s'] or
+                not 0 < proof['index'] < 30 or proof['timeScale'] <= 0 or proof['timeValue'] < 0):
+            raise ValueError('Invalid system island recording provenance: ' + kind)
+        for path, field in ((folder / 'display.mp4', 'video_sha256'), (folder / 'baseline.png', 'baseline_sha256'),
+                            (directory / name, 'frame_sha256')):
+            if hashlib.sha256(path.read_bytes()).hexdigest() != proof[field]:
+                raise ValueError('System island recording checksum mismatch: ' + field)
+        recordings[kind] = proof
+    return recordings
+
+
 def release_assets(directory):
     directory = Path(directory)
     manifest = json.loads((directory / MANIFEST).read_text(encoding='utf-8'))
@@ -323,6 +346,8 @@ def release_assets(directory):
     if (manifest.get('required_checks') != check_info(directory, required_checks)
             or manifest.get('live_activity_layout') != (LAYOUT_COVERAGE if profile == 'full' else None)):
         raise ValueError('UI validation evidence changed or is incomplete')
+    if profile == 'full' and manifest['system_island_preview']['recordings'] != island_recordings(directory):
+        raise ValueError('Simulator island recording changed after packaging')
     if manifest.get('haptics_preview') != haptic_info(directory):
         raise ValueError('Simulator haptic observations changed after packaging')
     for item in manifest['screenshots']:
