@@ -47,23 +47,17 @@ if ! xcrun simctl bootstatus "$SIM_ID" -b; then
   echo "Simulator failed to become ready" >&2
   exit 1
 fi
-# Simulator securityd reads the Mach-O simulated-entitlements section. Keep
-# the app unsigned and embed that identity at link time, as simulator builds do.
-cat > "$PREVIEW/simulator.entitlements" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>application-identifier</key><string>edu.neu.lumen</string>
-<key>keychain-access-groups</key><array><string>edu.neu.lumen</string></array>
-</dict></plist>
-PLIST
+# securityd/WidgetKit must see each binary's own simulated application identity.
+# This is a disposable unsigned simulator fixture, not the device archive.
+python3 "$ROOT/scripts/island_sim_identity.py" prepare "$PREVIEW"
 xcodebuild build -project "$PREVIEW/NEU-Lumen.xcodeproj" -scheme NEU-Lumen \
   -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' "ARCHS=$(uname -m)" \
   -derivedDataPath "$PREVIEW/DerivedData" CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO \
-  "OTHER_LDFLAGS=\$(inherited) -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker $PREVIEW/simulator.entitlements" \
+  "OTHER_LDFLAGS=\$(inherited) -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker \$(SRCROOT)/sim-entitlements/\$(PRODUCT_BUNDLE_IDENTIFIER).plist" \
   2>&1 | tee "$OUTPUT/simulator-build.log"
 APP_PATH="$PREVIEW/DerivedData/Build/Products/Debug-iphonesimulator/NEU-Lumen.app"
 python3 "$ROOT/scripts/check_live_activity_bundle.py" "$APP_PATH"
+python3 "$ROOT/scripts/island_sim_identity.py" verify "$APP_PATH"
 xcrun simctl install "$SIM_ID" "$APP_PATH"
 CONTAINER="$(xcrun simctl get_app_container "$SIM_ID" edu.neu.lumen data)"
 # Per-run markers are sourced from the SAME exact packaging allowlist.
@@ -106,12 +100,15 @@ launch_screenshot_page() {
   rm -f "$CONTAINER/Documents/screen-ready.txt"
   case "$SCREEN" in
     haptics-checks) rm -f "$CONTAINER/Documents/haptics-checks.txt" "$CONTAINER/Documents/haptics-evidence.json" ;;
+    campus-journey) rm -f "$CONTAINER/Documents/campus-entrances-screenshot.txt" ;;
     services-art) rm -f "$CONTAINER/Documents/services-panel-state.txt" ;;
     native-affairs) rm -f "$CONTAINER/Documents/affairs-page-state.txt" ;;
   esac
   xcrun simctl launch --terminate-running-process "$SIM_ID" edu.neu.lumen "--screen=$SCREEN" "$@"
   wait_ui_marker screen-ready.txt 60
   grep -Fxq "PASS: screenshot page mounted $SCREEN" "$OUTPUT/screen-ready.txt"
+  # The mount marker alone does not verify the journey store. Both profiles need its native result.
+  if [[ "$SCREEN" == campus-journey ]]; then wait_ui_marker campus-entrances-screenshot.txt 60; fi
 }
 capture_dark_affairs_page() {
   launch_screenshot_page native-affairs
@@ -142,7 +139,6 @@ if [[ "${UI_PREVIEW_PROFILE:-full}" == nightly ]]; then
     launch_screenshot_page "$SCREEN"
     case "$SCREEN" in
       academic-center) wait_ui_marker academic-center-screenshot.txt 60 ;;
-      campus-journey) wait_ui_marker campus-entrances-screenshot.txt 60 ;;
       native-map) wait_ui_marker map-datum-screenshot.txt 60 ;;
       services-art)
         wait_ui_marker services-panel-state.txt 60
@@ -319,9 +315,12 @@ grep -q "^PASS:" "$OUTPUT/live-activity-checks.txt"
 xcrun simctl launch "$SIM_ID" com.apple.Preferences
 sleep 3
 xcrun simctl io "$SIM_ID" screenshot "$OUTPUT/native-live-activity.png"
+# Switch off the cosmetic 09:41 override for these real SpringBoard captures.
+xcrun simctl status_bar "$SIM_ID" clear
 # Capture the actual SpringBoard-expanded island, not the app-hosted preview.
 for KIND in nextCourse custom electricBalance; do
-  rm -f "$CONTAINER/Documents/system-island-ready.txt" "$CONTAINER/Documents/system-island-sent.txt"
+  ARM="$CONTAINER/Documents/system-island-arm-$KIND.txt"
+  rm -f "$ARM" "$CONTAINER/Documents/system-island-background-$KIND.txt" "$CONTAINER/Documents/system-island-ready.txt" "$CONTAINER/Documents/system-island-sent.txt"
   xcrun simctl launch --terminate-running-process "$SIM_ID" edu.neu.lumen "--system-island=$KIND"
   for _ in $(seq 1 120); do
     if [[ -f "$CONTAINER/Documents/system-island-ready.txt" ]]; then break; fi
@@ -329,13 +328,10 @@ for KIND in nextCourse custom electricBalance; do
   done
   grep -q "^READY:" "$CONTAINER/Documents/system-island-ready.txt"
   xcrun simctl launch "$SIM_ID" com.apple.Preferences
-  for _ in $(seq 1 120); do
-    if [[ -f "$CONTAINER/Documents/system-island-sent.txt" ]]; then break; fi
-    sleep 0.1
-  done
+  # Record the real composed display before arming the background alert.
+  # The independent macOS 26 job decodes full frames and verifies them with Vision.
+  python3 "$ROOT/scripts/island_frames.py" capture "$OUTPUT" "$KIND" "$SIM_ID" "$ARM"
   cat "$CONTAINER/Documents/system-island-sent.txt"
   grep -q "^PASS:" "$CONTAINER/Documents/system-island-sent.txt"
-  sleep 2
-  xcrun simctl io "$SIM_ID" screenshot "$OUTPUT/system-island-$KIND.png"
   xcrun simctl terminate "$SIM_ID" edu.neu.lumen || true
 done

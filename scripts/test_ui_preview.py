@@ -1,4 +1,5 @@
 import re
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -68,6 +69,19 @@ class UIPreviewTests(unittest.TestCase):
         (self.path / 'system-island-checks.txt').write_text('\n'.join(
             f'PASS: actual system expanded {kind}; title and metric visible above Settings; simulator synthetic data'
             for kind in ('nextCourse', 'custom', 'electricBalance')))
+        # Isolated packager input only, not output of a real recorder or decoder.
+        for kind in ('nextCourse', 'custom', 'electricBalance'):
+            folder = self.path / 'island-frames' / kind
+            folder.mkdir(parents=True)
+            (folder / 'display.mp4').write_bytes(b'test-only video')
+            (folder / 'baseline.png').write_bytes(png())
+            sha = lambda data: hashlib.sha256(data).hexdigest()
+            capture = {'kind': kind, 'simulator': 'test', 'first_frame_utc': 'test',
+                       'video_sha256': sha(b'test-only video'), 'baseline_sha256': sha(png()),
+                       'armed_s': 1, 'acknowledged_s': 2, 'end_s': 10}
+            (folder / 'capture.json').write_text(json.dumps(capture))
+            (folder / 'selection.json').write_text(json.dumps(dict(capture, index=1, timeValue=1,
+                                                                  timeScale=2, frame_sha256=sha(png()))))
         # Exact-format markers are synthetic too; only the native runner may
         # produce real acceptance evidence. Never copy these inputs into assets.
         (self.path / preview.HAPTIC_EVIDENCE).write_text(json.dumps(synthetic_haptic_evidence()))
@@ -90,6 +104,19 @@ class UIPreviewTests(unittest.TestCase):
             assets = preview.release_assets(self.path)
         self.assertEqual(len(assets), len(preview.SCREENSHOTS) + 2)
         self.assertNotIn(self.path / 'server.log', assets)
+
+    def test_formal_manifest_rejects_replaced_source_recording_or_selection(self):
+        manifest = preview.package(self.path, self.env)
+        record = manifest['system_island_preview']['recordings']['nextCourse']
+        self.assertEqual(record['timeValue'], 1)
+        folder = self.path / 'island-frames/nextCourse'
+        for name in ('display.mp4', 'baseline.png', 'selection.json'):
+            path = folder / name
+            original = path.read_bytes()
+            path.write_bytes(b'{}' if name.endswith('.json') else b'changed')
+            with patch.dict(os.environ, self.env), self.assertRaises(ValueError):
+                preview.release_assets(self.path)
+            path.write_bytes(original)
 
     def test_nightly_profile_is_small_and_cannot_replace_formal_evidence(self):
         environment = dict(self.env, UI_PREVIEW_PROFILE='nightly')
@@ -151,8 +178,13 @@ class UIPreviewTests(unittest.TestCase):
         self.assertIn('title.midX < 0.55', ocr)
         self.assertIn('batch.maxY + 0.005 < title.minY', ocr)
         workflow = (root / '.github/workflows/build-unsigned.yml').read_text()
-        self.assertIn("startsWith(github.ref, 'refs/tags/v') && 'full' || 'nightly'", workflow)
-        self.assertEqual(workflow.count("UI_PREVIEW_PROFILE: ${{ startsWith(github.ref, 'refs/tags/v') && 'full' || 'nightly' }}"), 4)
+        self.assertEqual(workflow.count('UI_PREVIEW_PROFILE:'), 1)
+        self.assertIn("startsWith(github.head_ref, 'validation/full-')", workflow)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", workflow)
+        self.assertIn('if [[ "$UI_PREVIEW_PROFILE" == full ]]', workflow)
+        self.assertIn("if: startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success'", workflow)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && needs.build.result == 'success'", workflow)
+        self.assertIn("if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))", workflow)
 
     def test_haptic_observations_fail_closed_and_bind_to_manifest(self):
         path = self.path / preview.HAPTIC_EVIDENCE
@@ -646,6 +678,47 @@ class UIPreviewTests(unittest.TestCase):
         prepare = (root / 'scripts/prepare_ui_validation.py').read_text()
         self.assertIn('contains("--screen=grades") ? "成绩" : "作业"', prepare)
         self.assertNotIn('bash scripts/validate_ui.sh\n          fi', workflow)
+    @unittest.skipUnless(os.name == 'posix', 'Requires the CI bash runtime')
+    def test_journey_launch_delivers_current_native_evidence_to_the_packager(self):
+        source = (Path(__file__).resolve().parents[1] / 'scripts/validate_ui.sh').read_text()
+        wait = source.split('wait_ui_marker() {', 1)[1].split('\n}', 1)[0]
+        launch = source.split('launch_screenshot_page() {', 1)[1].split('\n}', 1)[0]
+        marker = 'campus-entrances-screenshot.txt'
+        # Exercise the same two Bash functions that the full and nightly loops use.
+        # Only simctl and sleep are stubbed; marker validation/copy and packager are real.
+        script = r"""
+set -euo pipefail
+CONTAINER=$1; OUTPUT=$2; MODE=$3; SIM_ID=test
+sleep() { :; }
+xcrun() {
+  case "$2" in
+    terminate) echo 'PASS: old writer' > "$CONTAINER/Documents/campus-entrances-screenshot.txt" ;;
+    launch)
+      echo 'PASS: screenshot page mounted campus-journey' > "$CONTAINER/Documents/screen-ready.txt"
+      case "$MODE" in
+        fresh) echo 'PASS: current test-only journey check' > "$CONTAINER/Documents/campus-entrances-screenshot.txt" ;;
+        fail) echo 'FAIL: current journey rejected' > "$CONTAINER/Documents/campus-entrances-screenshot.txt" ;;
+      esac ;;
+  esac
+}
+""" + 'wait_ui_marker() {' + wait + '\n}\nlaunch_screenshot_page() {' + launch + '\n}\nlaunch_screenshot_page campus-journey'
+        for mode in ('fresh', 'missing', 'fail'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'Documents').mkdir()
+                output = root / 'artifact'
+                output.mkdir()
+                run = subprocess.run(['bash', '-c', script, 'test-journey', str(root), str(output), mode],
+                                     capture_output=True, text=True, timeout=10)
+                if mode == 'fresh':
+                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                    self.assertEqual((output / marker).read_bytes(), b'PASS: current test-only journey check\n')
+                    self.assertTrue(preview.check_info(output, (marker,)))
+                else:
+                    self.assertNotEqual(run.returncode, 0, 'Mounted page or old writer must not pass')
+                    with self.assertRaises((FileNotFoundError, ValueError)):
+                        preview.check_info(output, (marker,))
+
     @unittest.skipUnless(os.name == 'posix', 'Requires the CI bash runtime')
     def test_screenshot_launch_stops_old_marker_writer(self):
         source = (Path(__file__).resolve().parents[1] / 'scripts/validate_ui.sh').read_text()
