@@ -679,6 +679,47 @@ class UIPreviewTests(unittest.TestCase):
         self.assertIn('contains("--screen=grades") ? "成绩" : "作业"', prepare)
         self.assertNotIn('bash scripts/validate_ui.sh\n          fi', workflow)
     @unittest.skipUnless(os.name == 'posix', 'Requires the CI bash runtime')
+    def test_journey_launch_delivers_current_native_evidence_to_the_packager(self):
+        source = (Path(__file__).resolve().parents[1] / 'scripts/validate_ui.sh').read_text()
+        wait = source.split('wait_ui_marker() {', 1)[1].split('\n}', 1)[0]
+        launch = source.split('launch_screenshot_page() {', 1)[1].split('\n}', 1)[0]
+        marker = 'campus-entrances-screenshot.txt'
+        # Exercise the same two Bash functions that the full and nightly loops use.
+        # Only simctl and sleep are stubbed; marker validation/copy and packager are real.
+        script = r"""
+set -euo pipefail
+CONTAINER=$1; OUTPUT=$2; MODE=$3; SIM_ID=test
+sleep() { :; }
+xcrun() {
+  case "$2" in
+    terminate) echo 'PASS: old writer' > "$CONTAINER/Documents/campus-entrances-screenshot.txt" ;;
+    launch)
+      echo 'PASS: screenshot page mounted campus-journey' > "$CONTAINER/Documents/screen-ready.txt"
+      case "$MODE" in
+        fresh) echo 'PASS: current test-only journey check' > "$CONTAINER/Documents/campus-entrances-screenshot.txt" ;;
+        fail) echo 'FAIL: current journey rejected' > "$CONTAINER/Documents/campus-entrances-screenshot.txt" ;;
+      esac ;;
+  esac
+}
+""" + 'wait_ui_marker() {' + wait + '\n}\nlaunch_screenshot_page() {' + launch + '\n}\nlaunch_screenshot_page campus-journey'
+        for mode in ('fresh', 'missing', 'fail'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'Documents').mkdir()
+                output = root / 'artifact'
+                output.mkdir()
+                run = subprocess.run(['bash', '-c', script, 'test-journey', str(root), str(output), mode],
+                                     capture_output=True, text=True, timeout=10)
+                if mode == 'fresh':
+                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                    self.assertEqual((output / marker).read_bytes(), b'PASS: current test-only journey check\n')
+                    self.assertTrue(preview.check_info(output, (marker,)))
+                else:
+                    self.assertNotEqual(run.returncode, 0, 'Mounted page or old writer must not pass')
+                    with self.assertRaises((FileNotFoundError, ValueError)):
+                        preview.check_info(output, (marker,))
+
+    @unittest.skipUnless(os.name == 'posix', 'Requires the CI bash runtime')
     def test_screenshot_launch_stops_old_marker_writer(self):
         source = (Path(__file__).resolve().parents[1] / 'scripts/validate_ui.sh').read_text()
         function = 'launch_screenshot_page() {' + source.split('launch_screenshot_page() {', 1)[1].split('\nxcrun simctl status_bar', 1)[0]

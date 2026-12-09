@@ -100,12 +100,15 @@ launch_screenshot_page() {
   rm -f "$CONTAINER/Documents/screen-ready.txt"
   case "$SCREEN" in
     haptics-checks) rm -f "$CONTAINER/Documents/haptics-checks.txt" "$CONTAINER/Documents/haptics-evidence.json" ;;
+    campus-journey) rm -f "$CONTAINER/Documents/campus-entrances-screenshot.txt" ;;
     services-art) rm -f "$CONTAINER/Documents/services-panel-state.txt" ;;
     native-affairs) rm -f "$CONTAINER/Documents/affairs-page-state.txt" ;;
   esac
   xcrun simctl launch --terminate-running-process "$SIM_ID" edu.neu.lumen "--screen=$SCREEN" "$@"
   wait_ui_marker screen-ready.txt 60
   grep -Fxq "PASS: screenshot page mounted $SCREEN" "$OUTPUT/screen-ready.txt"
+  # The mount marker alone does not verify the journey store. Both profiles need its native result.
+  if [[ "$SCREEN" == campus-journey ]]; then wait_ui_marker campus-entrances-screenshot.txt 60; fi
 }
 capture_dark_affairs_page() {
   launch_screenshot_page native-affairs
@@ -136,7 +139,6 @@ if [[ "${UI_PREVIEW_PROFILE:-full}" == nightly ]]; then
     launch_screenshot_page "$SCREEN"
     case "$SCREEN" in
       academic-center) wait_ui_marker academic-center-screenshot.txt 60 ;;
-      campus-journey) wait_ui_marker campus-entrances-screenshot.txt 60 ;;
       native-map) wait_ui_marker map-datum-screenshot.txt 60 ;;
       services-art)
         wait_ui_marker services-panel-state.txt 60
