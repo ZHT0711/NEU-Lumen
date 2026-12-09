@@ -21,8 +21,10 @@ struct NativePaymentView: UIViewControllerRepresentable {
     }
 }
 
+extension PortalRepository: NativePaymentReading {}
+
 final class NativePaymentController: CampusListController, UITextFieldDelegate, UISearchBarDelegate {
-    private enum Section: Int { case account, electricity, bills }
+    private typealias Section = NativePaymentSection
 
     private let environment: AppEnvironment
     private let sceneState: CampusSceneState
@@ -37,7 +39,7 @@ final class NativePaymentController: CampusListController, UITextFieldDelegate, 
     private var savedRoom = ""
     private var paymentBrowsers: [URL: PortalBrowser] = [:]
     private var billFilter = PaymentBillFilter.all
-    private var loadTask: Task<Void, Never>?
+    private var loads: [Section: (id: UUID, task: Task<Void, Never>)] = [:]
     private var repo: PortalRepository { environment.repository }
     private var roomText: String { room.text ?? "" }
     private var hasUnsavedRoom: Bool { ElectricRoomKey.normalize(roomText) != repo.electricRoomCode }
@@ -56,16 +58,17 @@ final class NativePaymentController: CampusListController, UITextFieldDelegate, 
 
     required init?(coder: NSCoder) { nil }
 
-    deinit { loadTask?.cancel() }
+    deinit { for load in loads.values { load.task.cancel() } }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         scope.accessibilityIdentifier = "payment.section"
         scope.onSelect = { [weak self] index in
-            guard let self, let section = Section(rawValue: index) else { return }
+            guard let self, let section = Section(rawValue: index), self.section != section else { return }
             self.view.endEditing(true)
             self.section = section
             self.render()
+            self.load()
         }
 
         room.placeholder = "房间码（3 位宿舍 + 4 位寝室）"
@@ -111,14 +114,14 @@ final class NativePaymentController: CampusListController, UITextFieldDelegate, 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         visible = false
-        loadTask?.cancel()
+        cancelLoads()
     }
 
     func setActive(_ value: Bool) {
         guard active != value else { return }
         active = value
         if active { load() }
-        else { loadTask?.cancel(); viewIfLoaded?.endEditing(true) }
+        else { cancelLoads(); viewIfLoaded?.endEditing(true) }
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool { queryRoom(); return true }
@@ -131,13 +134,14 @@ final class NativePaymentController: CampusListController, UITextFieldDelegate, 
             _ = (repo.cardBalance, repo.cardState, repo.cardUpdatedAt, repo.netInfo, repo.netUpdatedAt, repo.netState)
             _ = (repo.electricInfo, repo.electricState, repo.electricRoomHistory, repo.electricWarning, repo.electricUpdatedAt)
             _ = (repo.cardBills, repo.billsState, repo.billsYear, repo.billsMonth, repo.billTruncated, repo.billsWarning, repo.billsUpdatedAt)
-            return (environment.session.requestEpoch, repo.electricRoomCode, makeSections())
+            return (environment.session.requestEpoch, repo.hasCurrentLiveActivityAccount ? repo.electricRoomCode : "", makeSections())
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observe() }
         }
         let changed = owner != epoch
         if changed {
             if owner != nil { presentedViewController?.dismiss(animated: false) }
+            cancelLoads()
             owner = epoch
             for browser in paymentBrowsers.values { browser.close() }
             paymentBrowsers = [:]
@@ -153,18 +157,27 @@ final class NativePaymentController: CampusListController, UITextFieldDelegate, 
         applySections(changed ? makeSections() : sections)
     }
 
-    private func load() {
-        guard active, visible else { return }
-        loadTask?.cancel()
-        loadTask = Task { [weak self] in await self?.refresh(force: false) }
+    private func cancelLoads() {
+        for load in loads.values { load.task.cancel() }
+        loads.removeAll()
     }
 
-    private func refresh(force: Bool) async {
-        await repo.ensureLoadedForCurrentUser()
-        guard !Task.isCancelled else { return }
-        await repo.loadCardOverview(force: force)
-        guard !Task.isCancelled else { return }
-        await loadBills(force: force)
+    private func load() {
+        let selected = section
+        guard active, visible, let epoch = owner, loads[selected] == nil else { return }
+        let id = UUID()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.loads[selected]?.id == id { self.loads[selected] = nil } }
+            await self.refresh(selected, epoch: epoch, force: false)
+        }
+        loads[selected] = (id, task)
+    }
+
+    private func refresh(_ selected: Section, epoch: UUID, force: Bool) async {
+        await selected.refresh(using: repo, force: force) {
+            self.active && self.visible && self.section == selected && self.environment.session.requestEpoch == epoch
+        }
     }
 
     private func render() { applySections(makeSections()) }
@@ -175,11 +188,18 @@ final class NativePaymentController: CampusListController, UITextFieldDelegate, 
         billSearch.isHidden = section != .bills
         billScope.isHidden = section != .bills
         billScope.selectedSegmentIndex = PaymentBillFilter.allCases.firstIndex(of: billFilter) ?? 0
-        apply(sections: sections, refresh: { [weak self] in await self?.refresh(force: true) }, scrollActivity: nil)
+        let selected = section, epoch = environment.session.requestEpoch
+        apply(sections: sections, refresh: { [weak self] in
+            await self?.refresh(selected, epoch: epoch, force: true)
+        }, scrollActivity: nil)
     }
 
     private func makeSections() -> [CampusListSection] {
-        switch section {
+        // Never render old balances, rooms or transactions while the repository binds a new session.
+        guard repo.hasCurrentLiveActivityAccount else {
+            return [CampusListSection(rows: [.text("等待校园账户就绪")])]
+        }
+        return switch section {
         case .account: accountSections
         case .electricity: [electricitySection]
         case .bills: [billsSection]

@@ -66,3 +66,47 @@ let now = ISO8601DateFormatter().date(from: "2030-12-31T16:30:00Z")!
 let month = NativePaymentPresentation.currentMonth(now: now)
 require(month.year == 2031 && month.month == 1, "school month changes at Shanghai midnight")
 print("PASS: native payment drafts, hidden/document/order changes, identity and page isolation, one-shot restore, signed bill filtering and Shanghai month")
+
+require(NativePaymentPresentation.bills(rows, matching: "  \n ", filter: .all) == rows, "blank query preserves all rows and their order")
+require(NativePaymentPresentation.bills(rows, matching: "  ", filter: .expenses) == [rows[0]], "blank query still applies the signed filter")
+require(NativePaymentPresentation.bills(rows, matching: "Campus", filter: .recharges).isEmpty, "query does not override the signed filter")
+
+@MainActor
+final class PaymentReadSpy: NativePaymentReading {
+    var calls: [String] = []
+    var hasCurrentLiveActivityAccount = true
+    var onIdentity: (() -> Void)?
+    func ensureLoadedForCurrentUser() async { onIdentity?() }
+    let billsYear = 2030, billsMonth = 12
+    func loadCardBalance(force: Bool) async { calls.append("card:\(force)") }
+    func loadNetInfo(force: Bool) async { calls.append("net:\(force)") }
+    func loadElectric(force: Bool) async { calls.append("electric:\(force)") }
+    func loadBills(year: Int, month: Int, force: Bool) async { calls.append("bills:\(year)-\(month):\(force)") }
+}
+
+@MainActor
+func verifyPaymentReads() async {
+    let spy = PaymentReadSpy()
+    for force in [false, true] {
+        for (section, expected) in [(NativePaymentSection.account, ["card", "net"]),
+                                    (.electricity, ["electric"]), (.bills, ["bills:2030-12"])] {
+            spy.calls = []
+            await section.refresh(using: spy, force: force, whileVisible: { true })
+            require(spy.calls.sorted() == expected.map { "\($0):\(force)" },
+                    "Each segment must read exactly its visible resources, preserve force and the selected month")
+        }
+    }
+    spy.calls = []
+    var current = true
+    spy.onIdentity = { current = false } // change segment / account / credential while identity is being bound
+    await NativePaymentSection.bills.refresh(using: spy, force: true, whileVisible: { current })
+    require(spy.calls.isEmpty, "A refresh whose visible session changed while binding must never dispatch a request")
+    spy.onIdentity = { preconditionFailure("Already stale work must never start preparing an account") }
+    await NativePaymentSection.account.refresh(using: spy, force: false, whileVisible: { false })
+    spy.onIdentity = nil
+    spy.hasCurrentLiveActivityAccount = false
+    await NativePaymentSection.electricity.refresh(using: spy, force: true, whileVisible: { true })
+    require(spy.calls.isEmpty, "A logged-out or unbound repository must never serve private payment data")
+}
+await verifyPaymentReads()
+print("PASS: account/electric/bill read counts are 2/1/1 for both ordinary and explicit refreshes")

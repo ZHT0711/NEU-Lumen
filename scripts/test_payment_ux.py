@@ -26,6 +26,37 @@ class PaymentUXTests(unittest.TestCase):
             result = subprocess.run([str(executable)], capture_output=True, text=True, encoding='utf-8')
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_real_controller_limits_reads_to_the_visible_session_and_segment(self):
+        view = (ROOT / 'NEU-Lumen/Features/Services/NativeCampusPages.swift').read_text().split('@MainActor @Observable', 1)[0]
+        self.assertIn('private var section = Section.account', view)
+        selected = view.split('scope.onSelect =', 1)[1].split('room.placeholder', 1)[0]
+        self.assertIn('self.section != section', selected)
+        self.assertLess(selected.index('self.section = section'), selected.index('self.load()'))
+        load = view.split('private func load()', 1)[1].split('private func render()', 1)[0]
+        self.assertIn('loads[selected] == nil', load)
+        self.assertIn('await selected.refresh(using: repo, force: force)', load)
+        for guard in ('self.active', 'self.visible', 'self.section == selected', 'self.environment.session.requestEpoch == epoch'):
+            self.assertIn(guard, load)
+        self.assertNotIn('loadCardOverview', load)
+        self.assertIn('refresh(selected, epoch: epoch, force: true)', view)
+        sections = view.split('private func makeSections()', 1)[1].split('private var accountSections', 1)[0]
+        self.assertLess(sections.index('guard repo.hasCurrentLiveActivityAccount'), sections.index('switch section'))
+        self.assertIn('repo.hasCurrentLiveActivityAccount ? repo.electricRoomCode : ""', view)
+
+    def test_statement_rejects_stale_owner_before_writing_or_falling_back(self):
+        source = (ROOT / 'NEU-Lumen/Core/Services/PortalRepository.swift').read_text()
+        bills = source.split('func loadBills(', 1)[1].split('func shiftBillsMonth(', 1)[0]
+        self.assertLess(bills.index('let epoch = session.requestEpoch'), bills.index('await ensureLoadedForCurrentUser()'))
+        self.assertLess(bills.index('context.epoch == epoch'), bills.index('billsYear = year'))
+        attempt = bills.split('let result = try await withRecovery {', 1)[1]
+        self.assertLess(attempt.index('requestID == self.billsRequestID'), attempt.index('if self.cardUsesWebKit'))
+        fallback = bills.split('catch {', 1)[1].split('return statement', 1)[0]
+        self.assertLess(fallback.index('self.isCurrent(context)'), fallback.index('let statement'))
+        self.assertLess(fallback.rindex('self.isCurrent(context)'), fallback.index('self.cardUsesWebKit = true'))
+        writes = bills.split('return statement', 1)[1]
+        self.assertLess(writes.index('guard isCurrent(context), requestID == billsRequestID'), writes.index('billsCache[key] = result.bills'))
+        self.assertIn('guard isCurrent(context), requestID == billsRequestID', writes.split('catch {', 1)[1])
+
     def test_network_recharge_uses_the_official_account_payment_page(self):
         entries = (ROOT / 'NEU-Lumen/Core/Models/NativeCampusService.swift').read_text(encoding='utf-8')
         self.assertIn('static let netRecharge = URL(string: "https://pay.neu.edu.cn/netdetails51247N005.html")!', entries)
