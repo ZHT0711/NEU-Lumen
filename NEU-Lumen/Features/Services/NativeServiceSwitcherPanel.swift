@@ -128,7 +128,7 @@ private final class NativeServiceSwitcherGridController: UICollectionViewControl
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: NativeServiceSwitcherGridController, _) in
             controller.collectionView.collectionViewLayout.invalidateLayout()
         }
-        if #available(iOS 17.5, *) { feedback = UISelectionFeedbackGenerator(view: collectionView) }
+        feedback = .campusSelection(in: collectionView)
     }
 
     func updateSelection(_ service: NativeCampusService) {
@@ -159,7 +159,11 @@ private final class NativeServiceSwitcherGridController: UICollectionViewControl
     }
 
     private func chooseService(_ service: NativeCampusService) {
-        if service != selectedService { feedback?.selectionChanged() }
+        if service != selectedService {
+            // The panel closes after choosing; don't reload the VoiceOver-focused cell.
+            selectedService = service
+            feedback?.selectionChanged()
+        }
         choose(service)
     }
 

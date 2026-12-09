@@ -19,9 +19,9 @@ permissions:
 
 concurrency:
   group: build-ios-unsigned-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
-  # Do not interrupt a release transaction when a newer main push arrives.
-  # Stale successful builds are filtered before rolling publication.
-  cancel-in-progress: false
+  # PR checks do not publish and can be replaced by a newer commit.
+  # Keep main, scheduled, manual and tag release transactions uninterrupted.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   select_run:
@@ -152,7 +152,8 @@ jobs:
             suites=(test_campus_coordinates.py test_campus_intelligence.py test_ecode_refresh.py
                     test_native_campus_tools.py test_native_mail.py test_native_services.py
                     test_payment_ux.py test_schedule_performance.py
-                    test_ui_preview.py test_haptics_ui_fixture.py)
+                    test_ui_preview.py test_haptics_ui_fixture.py
+                    test_daily_list_feedback.py test_lumen_navigation_feedback.py test_schedule_daily_feedback.py test_release_privacy.py)
           fi
           (cd scripts && python3 -m unittest "${suites[@]}")
           # Both fast Nightly and formal builds must compile and run the real new models.
@@ -457,6 +458,8 @@ jobs:
           [下载 iOS 安装包](${ASSET_BASE}/NEU-Lumen-iOS-unsigned.ipa) · [全部运行截图](${ASSET_BASE}/NEU-Lumen-ui-preview.zip) · [构建来源](${ASSET_BASE}/build-provenance.json)
 
           iOS 17 及以上。IPA 需要自行签名后安装。
+
+          **2.0.1 升级提示：** 自建日程现在按校园账号隔离。旧版日程保留在设备上，但不会自动归到当前账号。升级前如需保留自建日程，请先在旧版备份并确认仅包含本人数据；升级后可在对应账号下恢复。
 
           ## 运行界面
 

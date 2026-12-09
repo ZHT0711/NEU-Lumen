@@ -52,7 +52,7 @@ final class PortalClient {
         }
     }
 
-    /// 是否校园网：ecard:80 或 jwxt:443 任一可达（结果缓存 10 分钟）。
+    /// 是否校园网：ecard:443 或 jwxt:443 任一可达（结果缓存 10 分钟）。
     func invalidateAccessRoute() {
         accessRouteRevision = UUID()
         campusProbe = nil
@@ -77,7 +77,7 @@ final class PortalClient {
             return probe.isCampus
         }
         let ok = await withTaskGroup(of: Bool.self) { group in
-            group.addTask { await Self.quickReachable("http://ecard.neu.edu.cn/", using: self.http) }
+            group.addTask { await Self.quickReachable("https://ecard.neu.edu.cn/", using: self.http) }
             group.addTask { await Self.quickReachable("https://jwxt.neu.edu.cn/", using: self.http) }
             for await reachable in group where reachable {
                 group.cancelAll()
@@ -95,7 +95,7 @@ final class PortalClient {
         guard let requestURL = URL(string: url) else { return false }
         let request = URLRequest(url: requestURL, timeoutInterval: 2.5)
         do {
-            let response = try await http.send(request, followRedirects: false, retryTransport: false)
+            let response = try await http.send(request, followRedirects: false, retryTransport: false, usesCookies: false)
             return CampusAccessProbe.accepts(url: response.finalURL, status: response.status, headers: response.headers, body: response.body)
         } catch {
             return false
@@ -126,7 +126,19 @@ final class PortalClient {
         }
     }
 
+    /// Older card endpoints speak HTTP upstream, but the device must only contact the HTTPS school gateway.
+    private static func requiresCardGateway(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "http" && url.host?.lowercased() == "ecard.neu.edu.cn"
+    }
+
+    static func isSecureCardPage(_ url: URL) -> Bool {
+        guard HTTPClient.sameHTTPSOrigin(url, URL(string: WebVPN.base)!),
+              let upstream = WebVPN.unwrap(url) else { return false }
+        return requiresCardGateway(upstream) && (upstream.port ?? 80) == 80
+    }
+
     private func maybeWrap(_ url: String) -> String {
+        if let target = URL(string: url), Self.requiresCardGateway(target) { return WebVPN.wrap(url) }
         guard webvpnOn else { return url }
         if WebVPN.isIntranet(url) { return WebVPN.wrap(url) }
         // 校外门户 HTML 会被学校重定向进网关，门户域的请求统一改走网关
@@ -386,7 +398,7 @@ final class PortalClient {
         let resp = try await http.postForm(url, fields: [
             "code": graphicCode,
             "method": "mobile",
-        ])
+        ], allowPostRedirects: false)
         let text = resp.text.lowercased()
         if resp.status != 200 || text.contains("false") || text.contains("验证码错误") || text.contains("失败") {
             throw NetworkError(message: "短信发送失败：请检查图形码是否正确后重试")
@@ -403,7 +415,7 @@ final class PortalClient {
             "RelayState": execution,
             "_eventId": "submit",
             "scendAuthCode": smsCode,
-        ])
+        ], allowPostRedirects: false)
         if post.finalURL.host?.contains("pass.neu.edu.cn") == true
             || post.finalURL.path.contains("/tpass/login") {
             let html = post.text
@@ -1071,6 +1083,7 @@ final class PortalClient {
     }
 
     func browserDestination(for url: URL) -> URL {
+        if Self.requiresCardGateway(url) { return URL(string: WebVPN.wrap(url.absoluteString))! }
         guard webvpnOn else { return url }
         if hasCasSession {
             if let publicCAS = WebVPN.publicCASURL(from: url) { return publicCAS }
@@ -1081,6 +1094,11 @@ final class PortalClient {
     }
 
     func prepareBrowserURL(_ url: URL) async -> URL {
+        if Self.requiresCardGateway(url) {
+            // A missing ticket may show the gateway login; never fall back to a cleartext card page.
+            try? await prepareCardGateway()
+            return browserDestination(for: url)
+        }
         guard WebVPN.shouldProxyBrowserURL(url) || WebVPN.isWrapped(url.absoluteString) else { return url }
         await prepareAccess()
         return browserDestination(for: url)
@@ -1132,9 +1150,16 @@ final class PortalClient {
         }
     }
 
+    private func prepareCardGateway() async throws {
+        if hasWebVPNTicket { return }
+        // Acquiring a card ticket must not switch unrelated on-campus services to the gateway.
+        _ = try await casLand(WebVPN.casService)
+    }
+
     private func fetchCardBalanceOnce() async throws -> CardBalance {
-        await prepareAccess()
+        try await prepareCardGateway()
         let resp = try await casLand(Self.serviceCard)
+        guard Self.isSecureCardPage(resp.finalURL) else { throw NetworkError(message: "一卡通未能通过学校安全网关完成认证") }
         let ssoHTML = resp.text
         let form = Self.inputValuesByName(ssoHTML, names: ["username", "timestamp", "auid"])
         if !form.isEmpty {
@@ -1170,6 +1195,7 @@ final class PortalClient {
     func fetchCardBills(year: Int, month: Int) async throws -> (bills: [CardBill], truncated: Bool) {
         do { _ = try await fetchCardBalance() }
         catch { if NetworkError.isCancellation(error) || Task.isCancelled { throw CancellationError() } }
+        try await prepareCardGateway()
         var html = try await ecardGet("/selfsearch/User/ConsumeInfo.aspx")
 
         let fields = Self.cardBillSearchFields(html: html, year: year, month: month)
@@ -1299,6 +1325,7 @@ final class PortalClient {
         }
         let resp = try await http.get(url, extraHeaders: ["Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
             "Referer": maybeWrap(Self.ecardBase + "/selfsearch/")])
+        guard Self.isSecureCardPage(resp.finalURL) else { throw NetworkError(message: "一卡通网页未能通过学校安全网关同步") }
         guard (200..<300).contains(resp.status) else {
             throw NetworkError(message: "一卡通接口 HTTP \(resp.status)")
         }
@@ -1316,7 +1343,7 @@ final class PortalClient {
             throw NetworkError(message: "一卡通地址无效")
         }
         let response = try await http.postForm(url, fields: fields)
-        guard (200..<300).contains(response.status), String(data: response.body, encoding: .utf8) != nil,
+        guard Self.isSecureCardPage(response.finalURL), (200..<300).contains(response.status), String(data: response.body, encoding: .utf8) != nil,
               !Self.isSessionLostHTML(response.text) else {
             throw NetworkError(message: "一卡通查询 HTTP \(response.status)，请使用网页会话同步")
         }

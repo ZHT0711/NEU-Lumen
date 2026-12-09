@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ZHT0711/NEU-Lumen/releases/tag/v2.0.0">下载 2.0 正式版</a> ·
+  <a href="https://github.com/ZHT0711/NEU-Lumen/releases/tag/v2.0.1">下载 2.0 正式版</a> ·
   <a href="https://github.com/ZHT0711/NEU-Lumen/releases/tag/nightly">下载 Nightly</a> ·
   <a href="https://github.com/ZHT0711/NEU-Lumen/actions/workflows/build-unsigned.yml">构建记录</a>
 </p>
@@ -71,9 +71,11 @@ iOS 18 起可把「今日课表」和「校园地图」添加到控制中心、�
 
 「我的 → WebDAV 备份」可手动备份和恢复首页与课表设置、服务收藏及本机自建日程。使用自备的 HTTPS WebDAV 文件夹，连接凭据保存在本机钥匙串。
 
+升级到 2.0.1 后，本机自建日程按校园账号隔离。旧版未标记账号的日程文件会留在本机，但不会自动显示或迁移。升级前如需保留这些日程，可先在旧版备份，核对备份仅包含本人数据后，再在对应账号下恢复。未备份的旧日程不会被本次升级删除；当前没有直接导入旧文件的入口。
+
 ## 安装
 
-下载 [2.0 正式版未签名 IPA](https://github.com/ZHT0711/NEU-Lumen/releases/download/v2.0.0/NEU-Lumen-iOS-unsigned.ipa)，使用 Sideloadly、AltStore 或开发者证书签名后安装。尝鲜更新可使用 [Nightly](https://github.com/ZHT0711/NEU-Lumen/releases/tag/nightly)。
+下载 [2.0 正式版未签名 IPA](https://github.com/ZHT0711/NEU-Lumen/releases/download/v2.0.1/NEU-Lumen-iOS-unsigned.ipa)，使用 Sideloadly、AltStore 或开发者证书签名后安装。尝鲜更新可使用 [Nightly](https://github.com/ZHT0711/NEU-Lumen/releases/tag/nightly)。
 
 定时计划：北京时间每天 **03:17** 一次，Actions 可能延迟或跳过；`main` 更新及手动触发也会构建。Nightly 使用原生测试、设备/模拟器零警告编译和关键页面快速检查；正式版另跑完整交互回归与全量截图。检查通过才更新对应安装包、截图 ZIP 和来源清单。
 

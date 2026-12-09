@@ -106,7 +106,7 @@ final class CourseDetailController: CampusListController {
 }
 
 final class AddEventController: UIViewController, UITextFieldDelegate {
-    private let onAdd: (PlannerEvent) -> Void
+    private let onAdd: (PlannerEvent) -> PlannerEventStore.SaveResult
     private let initialDate: Date
     private let date = UIDatePicker()
     private let nameField = UITextField()
@@ -119,7 +119,7 @@ final class AddEventController: UIViewController, UITextFieldDelegate {
     private lazy var save = UIBarButtonItem(systemItem: .save, primaryAction: UIAction { [weak self] _ in self?.saveEvent() })
     var onClose: (() -> Void)?
 
-    init(date: Date, onAdd: @escaping (PlannerEvent) -> Void) {
+    init(date: Date, onAdd: @escaping (PlannerEvent) -> PlannerEventStore.SaveResult) {
         self.initialDate = date
         self.onAdd = onAdd
         super.init(nibName: nil, bundle: nil)
@@ -236,11 +236,25 @@ final class AddEventController: UIViewController, UITextFieldDelegate {
     private func updateSave() { save.isEnabled = !eventName.isEmpty }
 
     private func saveEvent() {
-        guard !eventName.isEmpty else { return }
-        onAdd(PlannerEvent(name: eventName, dateIso: PortalDate.isoDay(date.date),
+        guard save.isEnabled, !eventName.isEmpty else { return }
+        let result = onAdd(PlannerEvent(name: eventName, dateIso: PortalDate.isoDay(date.date),
             startMinutes: Semester.periodStarts[startPeriod - 1], endMinutes: Semester.periodEnds[endPeriod - 1],
             room: locationField.text ?? "", note: noteField.text ?? ""))
-        close()
+        switch result {
+        case .saved:
+            save.isEnabled = false
+            close()
+        case .sessionChanged:
+            nameField.text = nil
+            locationField.text = nil
+            noteField.text = nil
+            save.isEnabled = false
+            close()
+        case .storageUnavailable:
+            let alert = UIAlertController(title: "日程未保存", message: "已保留填写内容，请稍后重试。", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .default))
+            present(alert, animated: true)
+        }
     }
 
     private func close() {

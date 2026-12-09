@@ -36,31 +36,39 @@ final class CookieJar {
         "\(cookie.domain.lowercased())|\(cookie.path)|\(cookie.name)"
     }
 
-    func absorbRaw(_ uri: URL, _ setCookie: String?) {
-        guard let raw = setCookie else { return }
+    @discardableResult
+    func absorbRaw(_ uri: URL, _ setCookie: String?, expectedGeneration: UUID? = nil) -> Bool {
+        var entries: [Entry] = []
+        let raw = setCookie ?? ""
         for item in Self.splitSetCookie(raw) {
             let hostOnly = item.range(of: #";\s*domain\s*="#, options: [.regularExpression, .caseInsensitive]) == nil
             for cookie in HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": item], for: uri) {
                 let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
                 guard let host = uri.host?.lowercased(), host == domain || host.hasSuffix("." + domain) else { continue }
-                save(cookie, hostOnly: hostOnly)
+                entries.append(Entry(cookie: cookie, hostOnly: hostOnly))
             }
+        }
+        return locked {
+            guard expectedGeneration == nil || expectedGeneration == epoch else { return false }
+            for entry in entries { saveLocked(entry) }
+            return true
         }
     }
 
-    private func save(_ cookie: HTTPCookie, hostOnly: Bool) {
-        locked {
-            let id = key(cookie)
-            if cookie.value.isEmpty || (cookie.expiresDate.map { $0 <= Date() } ?? false) {
-                store[id] = nil
-            } else {
-                store[id] = Entry(cookie: cookie, hostOnly: hostOnly)
-            }
+    private func saveLocked(_ entry: Entry) {
+        let cookie = entry.cookie
+        let id = key(cookie)
+        if cookie.value.isEmpty || (cookie.expiresDate.map { $0 <= Date() } ?? false) {
+            store[id] = nil
+        } else {
+            store[id] = entry
         }
     }
 
     func absorb(_ cookies: [HTTPCookie]) {
-        for cookie in cookies { save(cookie, hostOnly: !cookie.domain.hasPrefix(".")) }
+        locked {
+            for cookie in cookies { saveLocked(Entry(cookie: cookie, hostOnly: !cookie.domain.hasPrefix("."))) }
+        }
     }
 
     func clear() { locked { store.removeAll(); epoch = UUID() } }
@@ -80,10 +88,11 @@ final class CookieJar {
         locked { store.values.map(\.cookie).filter { !($0.expiresDate.map { $0 <= Date() } ?? false) } }
     }
 
-    func headerFor(_ uri: URL) -> String? {
+    func headerFor(_ uri: URL, expectedGeneration: UUID? = nil) -> String? {
         guard let host = uri.host?.lowercased() else { return nil }
         let path = uri.path.isEmpty ? "/" : uri.path
         let cookies: [HTTPCookie] = locked {
+            guard expectedGeneration == nil || expectedGeneration == epoch else { return [] }
             var matching: [HTTPCookie] = []
             for entry in store.values {
                 let cookie = entry.cookie

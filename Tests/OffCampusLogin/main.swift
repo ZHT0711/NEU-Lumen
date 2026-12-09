@@ -196,6 +196,7 @@ probeConfig.protocolClasses = [MockPortalProtocol.self]
 let probeClient = PortalClient(http: HTTPClient(configuration: probeConfig))
 MockPortalProtocol.handle = { request in
     precondition(["ecard.neu.edu.cn", "jwxt.neu.edu.cn"].contains(request.url!.host!))
+    precondition(request.url?.scheme == "https" && request.value(forHTTPHeaderField: "Cookie") == nil)
     return (403, [:], "Access Denied")
 }
 let probeGate = MockResponseGate()
@@ -278,6 +279,17 @@ precondition(typing.action(for: URL(string: WebVPN.wrap(CasCrypto.casLoginURL.ab
 precondition(PortalLoginDocument.decode(nil).hasLoginForm)
 print("Login typing: anonymous cookies, visible forms and failed document reads cannot dismiss the sheet")
 
+// Local, inert origin policy checks; no traffic is sent.
+let courseSettings = URL(string: "https://course.example/settings")!
+let courseHome = URL(string: "https://course.example:443/home")!
+let libraryHome = URL(string: "https://library.example/home")!
+precondition(HTTPClient.permitsFormContinuation(from: courseSettings, to: courseHome))
+precondition(!HTTPClient.permitsFormContinuation(from: courseSettings, to: libraryHome))
+precondition(!HTTPClient.permitsFormContinuation(from: courseSettings, to: URL(string: "http://course.example/home")!))
+let viaGateway: (URL) -> URL = { URL(string: WebVPN.wrap($0.absoluteString))! }
+precondition(!HTTPClient.permitsFormContinuation(from: viaGateway(courseSettings), to: viaGateway(libraryHome)))
+precondition(PortalClient.isSecureCardPage(URL(string: WebVPN.wrap(PortalClient.serviceCard))!))
+
 let schoolConfig = URLSessionConfiguration.ephemeral
 schoolConfig.protocolClasses = [MockPortalProtocol.self]
 let schoolHTTP = HTTPClient(configuration: schoolConfig)
@@ -287,8 +299,10 @@ var exchangedJWXT = false
 var exchangedCard = false
 MockPortalProtocol.handle = { request in
     let url = request.url!
+    precondition(url.scheme == "https", "Device transport never exposes authenticated card traffic to HTTP")
     if url.host == "ecard.neu.edu.cn" && url.path == "/" {
-        // 正常的校园网 302 必须算可达，不能强制转向 WebVPN。
+        precondition(request.value(forHTTPHeaderField: "Cookie") == nil)
+        // A valid probe can still select the direct (HTTPS) academic route.
         return (302, ["Location":"/selflogin/login.aspx"], "")
     }
     if url.host == "jwxt.neu.edu.cn" && url.path == "/" {
@@ -301,6 +315,7 @@ MockPortalProtocol.handle = { request in
             exchangedJWXT = true
             return (302, ["Location":service + "?ticket=ST-jwxt"], "")
         }
+        if service == WebVPN.casService { return (302, ["Location": WebVPN.casService], "") }
         precondition(service == PortalClient.serviceCard)
         exchangedCard = true
         return (302, ["Location":service + "?ticket=ST-card"], "")
@@ -322,20 +337,26 @@ MockPortalProtocol.handle = { request in
         precondition(url.path.hasSuffix("scores.do"))
         return (200, [:], #"{"code":0,"datas":[{"courseName":"数学","credit":3,"score":"92"}]}"#)
     }
-    precondition(url.host == "ecard.neu.edu.cn" && exchangedCard)
-    if url.path == "/selflogin/login.aspx" {
+    precondition(url.host == "webvpn.neu.edu.cn")
+    if url.path == "/login" {
+        return (302, ["Set-Cookie":"wengine_vpn_ticket=fixture; Path=/; Secure", "Location": WebVPN.base + "/"], "")
+    }
+    if url.path == "/" { return (200, [:], "Gateway home") }
+    let upstream = WebVPN.unwrap(url)!
+    precondition(upstream.host == "ecard.neu.edu.cn" && exchangedCard)
+    if upstream.path == "/selflogin/login.aspx" {
         return (200, [:], #"<form><INPUT VALUE='20260042' NAME='username'><input value=fixture-time name=timestamp><input name='auid' value='fixture&#45;auid&amp;token'></form>"#)
     }
-    if url.path == "/selfsearch/SSOLogin.aspx" {
+    if upstream.path == "/selfsearch/SSOLogin.aspx" {
         precondition(request.httpMethod == "POST")
         let body = requestBody(request)
         precondition(body.contains("username=20260042") && body.contains("timestamp=fixture-time"))
         precondition(body.contains("auid=fixture-auid%26token"), "必须解码 HTML 实体后再表单编码")
         precondition(request.value(forHTTPHeaderField: "Referer")?.contains("/selflogin/login.aspx") == true)
-        precondition(request.value(forHTTPHeaderField: "Origin") == "http://ecard.neu.edu.cn")
-        return (200, ["Set-Cookie":"ASP.NET_SessionId=card; Path=/selfsearch"], "<html>ok</html>")
+        precondition(request.value(forHTTPHeaderField: "Origin") == WebVPN.base)
+        return (200, ["Set-Cookie":"ASP.NET_SessionId=card; Path=/; Secure"], "<html>ok</html>")
     }
-    precondition(url.path == PortalClient.cardHomePath)
+    precondition(upstream.path == PortalClient.cardHomePath)
     precondition(request.value(forHTTPHeaderField: "Cookie")?.contains("ASP.NET_SessionId=card") == true)
     return (200, [:], #"<input id="ContentPlaceHolder1_txtOddFare" value="52.30"><input id="ContentPlaceHolder1_txtSpecialOddFare" value="7.50">"#)
 }
@@ -391,6 +412,7 @@ var repeatStatement = false
 var statementPosts = 0
 MockPortalProtocol.handle = { request in
     guard request.url!.path.hasSuffix("ConsumeInfo.aspx") else { return cardSessionHandler(request) }
+    precondition(request.url?.scheme == "https" && request.url?.host == "webvpn.neu.edu.cn")
     if request.httpMethod != "POST" { return (200, [:], "<input type='hidden' name='__VIEWSTATE' value='first'>") }
     let fields = URLComponents(string: "https://fixture/?" + requestBody(request))!.queryItems!
     func field(_ name: String) -> String? { fields.first { $0.name == name }?.value }

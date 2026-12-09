@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -5,33 +6,64 @@ import Observation
 @MainActor
 @Observable
 final class PlannerEventStore {
-    static let shared = PlannerEventStore()
+    enum SaveResult { case saved, storageUnavailable, sessionChanged }
+
+    private let root: URL?
+    private var owner: String?
+    private var isReadable = false
 
     private(set) var revision = 0
     private(set) var events: [PlannerEvent] = [] { didSet { if events != oldValue { revision &+= 1 } } }
 
     private var fileURL: URL? {
-        FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)
-            .first?
-            .appendingPathComponent("planner-events.json")
+        guard let owner else { return nil }
+        return root?.appendingPathComponent("planner-v2", isDirectory: true)
+            .appendingPathComponent(owner, isDirectory: true).appendingPathComponent("events.json")
     }
 
-    private init() {
-        load()
+    init(root: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first) {
+        self.root = root
     }
 
-    func add(_ event: PlannerEvent) {
-        events.append(event)
-        persist()
+    private static func key(_ account: String) -> String {
+        SHA256.hash(data: Data(("NEU-Lumen.planner.v2\u{0}" + account).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    func isActive(for account: String) -> Bool {
+        !account.isEmpty && isReadable && owner == Self.key(account)
+    }
+
+    func activate(account: String?) {
+        let next = account.flatMap { $0.isEmpty ? nil : Self.key($0) }
+        guard next != owner || (next != nil && !isReadable) else { return }
+        owner = next
+        events = []
+        isReadable = false
+        guard let url = fileURL else { return }
+        // Unowned pre-v2 planner-events.json stays untouched, never shown or exported as this account's.
+        do {
+            events = try JSONDecoder().decode([PlannerEvent].self, from: Data(contentsOf: url))
+            isReadable = true
+        } catch let error as CocoaError where [.fileNoSuchFile, .fileReadNoSuchFile].contains(error.code) {
+            isReadable = true
+        } catch {
+            // Locked/unreadable data must not be replaced by an empty/default list.
+        }
+    }
+
+    @discardableResult
+    func add(_ event: PlannerEvent) -> Bool {
+        do { try restore(events + [event]); return true }
+        catch { return false }
     }
 
     func remove(id: String) {
-        events.removeAll { $0.id == id }
-        persist()
+        try? restore(events.filter { $0.id != id })
     }
 
     func restore(_ updated: [PlannerEvent]) throws {
+        guard owner != nil, isReadable else { throw CocoaError(.fileWriteNoPermission) }
         guard events != updated else { return }
         try write(updated)
         events = updated
@@ -56,18 +88,6 @@ final class PlannerEventStore {
         }
     }
 
-    private func load() {
-        guard let url = fileURL,
-              let data = try? Data(contentsOf: url),
-              let list = try? JSONDecoder().decode([PlannerEvent].self, from: data) else { return }
-        events = list
-    }
-
-    private func persist() {
-        // Preserve the existing best-effort write used by the in-app editor.
-        try? write(events)
-    }
-
     private func write(_ events: [PlannerEvent]) throws {
         guard let url = fileURL else { throw CocoaError(.fileNoSuchFile) }
         try FileManager.default.createDirectory(
@@ -75,6 +95,10 @@ final class PlannerEventStore {
             withIntermediateDirectories: true
         )
         let data = try JSONEncoder().encode(events)
+        #if os(iOS)
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
         try data.write(to: url, options: .atomic)
+        #endif
     }
 }

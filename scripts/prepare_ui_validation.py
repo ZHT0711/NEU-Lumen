@@ -77,6 +77,7 @@ extension PortalRepository {
     func seedUIValidation() {
         loadedForSID = session.user?.sid.isEmpty == false ? session.user!.sid : (session.user?.uid ?? "")
         loadedForEpoch = session.requestEpoch
+        planner.activate(account: loadedForSID)
         // Synthetic screenshot-only source values; never uploaded or used by the Release IPA.
         user = DemoData.user
         dataCards = DemoData.dataCards
@@ -238,7 +239,7 @@ extension PortalRepository {
         weekCache = [:]
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: now)!
         let event = PlannerEvent(name: "Fixture future manual", dateIso: PortalDate.isoDay(tomorrow), startMinutes: 600, endMinutes: 660)
-        planner.add(event)
+        try require(planner.add(event), "Synthetic planner write failed before checking publication")
         defer { planner.remove(id: event.id); weekCache = savedWeeks; loadedForSID = savedAccount; cardBalance = savedBalance }
         for kind in [DynamicIslandStore.ContentKind.nextCourse, .planner] {
             store.kind = kind

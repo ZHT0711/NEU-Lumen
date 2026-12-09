@@ -54,7 +54,7 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
     private var owner: UUID?
     private var loadTask: Task<Void, Never>?
     private var readingFailed = false
-    private var tapFeedback: UISelectionFeedbackGenerator?
+    private var selectionFeedback: UISelectionFeedbackGenerator?
     private var directory = false
     private var favoritesOnly = false
     private var category: String?
@@ -105,7 +105,6 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         scope.accessibilityIdentifier = "services.scope"
         scope.addAction(UIAction { [weak self] _ in
             guard let self else { return }
-            UISelectionFeedbackGenerator().selectionChanged()
             self.setDirectory(self.scope.selectedSegmentIndex == 1)
         }, for: .valueChanged)
 
@@ -131,10 +130,7 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         hotSearch.showsMenuAsPrimaryAction = true
         filters.showsMenuAsPrimaryAction = true
         favoritesChip.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            UISelectionFeedbackGenerator().selectionChanged()
-            self.favoritesOnly.toggle()
-            self.render()
+            self?.toggleFavoritesFilter()
         }, for: .primaryActionTriggered)
         edit.addAction(UIAction { [weak self] _ in self?.editFavorites() }, for: .primaryActionTriggered)
         tools.alignment = .center
@@ -175,7 +171,7 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         refresh.addAction(UIAction { [weak self] _ in self?.loadCatalog(force: true) }, for: .valueChanged)
         collection.refreshControl = refresh
         collection.translatesAutoresizingMaskIntoConstraints = false
-        if #available(iOS 17.5, *) { tapFeedback = UISelectionFeedbackGenerator(view: collection) }
+        selectionFeedback = .campusSelection(in: view)
         view.addSubview(header)
         view.addSubview(collection)
         NSLayoutConstraint.activate([
@@ -240,8 +236,23 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         }
     }
 
+    private func toggleFavoritesFilter() {
+        favoritesOnly.toggle()
+        selectionFeedback?.selectionChanged()
+        render()
+    }
+
+    private func chooseCategory(_ next: String?) {
+        guard category != next else { return }
+        category = next
+        selectionFeedback?.selectionChanged()
+        render()
+    }
+
     private func setDirectory(_ enabled: Bool) {
+        guard directory != enabled else { return }
         directory = enabled
+        selectionFeedback?.selectionChanged()
         scope.selectedSegmentIndex = enabled ? 1 : 0
         if enabled {
             Task { [repository] in await repository.loadHotSearchIfNeeded() }
@@ -318,24 +329,24 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
             }
         })
         var options = [UIAction(title: "全部（\(apps.count)）", state: category == nil ? .on : .off) { [weak self] _ in
-            self?.category = nil
-            self?.render()
+            self?.chooseCategory(nil)
         }]
         options += categories.map { group in
             UIAction(title: "\(group.name)（\(group.count)）", state: category == group.name ? .on : .off) { [weak self] _ in
-                self?.category = group.name
-                self?.render()
+                self?.chooseCategory(group.name)
             }
         }
         let favorite = UIAction(title: "只看收藏", image: UIImage(systemName: "star"), state: favoritesOnly ? .on : .off) { [weak self] _ in
-            self?.favoritesOnly.toggle()
-            self?.render()
+            self?.toggleFavoritesFilter()
         }
         let reset = UIAction(title: "重置筛选") { [weak self] _ in
-            self?.search.text = nil
-            self?.favoritesOnly = false
-            self?.category = nil
-            self?.render()
+            guard let self else { return }
+            let changed = self.favoritesOnly || self.category != nil || !self.keyword.isEmpty
+            self.search.text = nil
+            self.favoritesOnly = false
+            self.category = nil
+            if changed { self.selectionFeedback?.selectionChanged() }
+            self.render()
         }
         filters.configuration?.title = category ?? "服务分类"
         filters.menu = UIMenu(children: [UIMenu(title: "服务分类", options: .singleSelection, children: options), favorite, reset])
@@ -443,7 +454,6 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
 
     private func activate(_ item: Item) {
         if case .info = item { return }
-        tapFeedback?.selectionChanged()
         search.resignFirstResponder()
         switch item {
         case .service(let service): open(.nativeService(service))
@@ -452,7 +462,7 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
             switch command {
             case .favorites: editFavorites()
             case .directory: setDirectory(true)
-            case .resetCategory: category = nil; render()
+            case .resetCategory: chooseCategory(nil)
             case .smartSearch:
                 if let url = URL(string: "https://so.neu.edu.cn/#/accessLogin?searchWord=\(keyword.urlFormEncoded)") { open(.web(url)) }
             case .retry: loadCatalog(force: true)
@@ -474,6 +484,7 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
                 image: UIImage(systemName: favorite ? "star.slash" : "star")) { [weak self] _ in
                     guard let self, self.environment.session.requestEpoch == sessionEpoch else { return }
                     self.repository.favorites.toggle(app)
+                    self.selectionFeedback?.selectionChanged()
                 }])
         }
     }

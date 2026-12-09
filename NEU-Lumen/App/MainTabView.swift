@@ -26,6 +26,14 @@ enum AppTab: CaseIterable, Hashable {
     }
 }
 
+extension UISelectionFeedbackGenerator {
+    /// Use view-bound feedback when available, including on apps still targeting iOS 17.0.
+    @MainActor static func campusSelection(in view: UIView) -> UISelectionFeedbackGenerator {
+        if #available(iOS 17.5, *) { return UISelectionFeedbackGenerator(view: view) }
+        return UISelectionFeedbackGenerator()
+    }
+}
+
 @MainActor
 final class CampusMainTabController: UITabBarController, UITabBarControllerDelegate {
     private enum ActivityDestination {
@@ -67,7 +75,7 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
             return navigation
         }, animated: false)
         customizableViewControllers = []
-        if #available(iOS 17.5, *) { selectionFeedback = UISelectionFeedbackGenerator(view: tabBar) }
+        selectionFeedback = .campusSelection(in: tabBar)
     }
 
     override func viewDidAppear(_ animated: Bool) {

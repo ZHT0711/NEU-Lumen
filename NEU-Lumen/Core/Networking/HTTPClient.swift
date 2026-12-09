@@ -33,6 +33,7 @@ final class HTTPClient {
 
     init(configuration: URLSessionConfiguration = .ephemeral) {
         let config = configuration
+        config.urlCredentialStorage = nil
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = Self.timeout
         config.timeoutIntervalForResource = 60
@@ -43,6 +44,27 @@ final class HTTPClient {
         config.waitsForConnectivity = false
         self.configuration = config.copy() as! URLSessionConfiguration
         session = URLSession(configuration: config, delegate: RedirectSuppressor(), delegateQueue: nil)
+    }
+
+    /// A retained POST body must not leave its authenticated HTTPS origin, even through a URL rewriter.
+    static func sameHTTPSOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
+        guard lhs.scheme?.lowercased() == "https", rhs.scheme?.lowercased() == "https",
+              lhs.user == nil, lhs.password == nil, rhs.user == nil, rhs.password == nil,
+              let host = lhs.host?.lowercased(), !host.isEmpty else { return false }
+        return host == rhs.host?.lowercased() && (lhs.port ?? 443) == (rhs.port ?? 443)
+    }
+
+    static func permitsFormContinuation(from source: URL, to destination: URL) -> Bool {
+        guard sameHTTPSOrigin(source, destination) else { return false }
+        // The campus gateway multiplexes distinct upstream origins on one HTTPS hostname.
+        switch (WebVPN.unwrap(source), WebVPN.unwrap(destination)) {
+        case (nil, nil): return true
+        case let (lhs?, rhs?):
+            let defaultPort = lhs.scheme == "https" ? 443 : 80
+            return lhs.scheme == rhs.scheme && lhs.host == rhs.host &&
+                (lhs.port ?? defaultPort) == (rhs.port ?? defaultPort)
+        default: return false
+        }
     }
 
     func isolatedSession() -> HTTPClient {
@@ -75,7 +97,7 @@ final class HTTPClient {
     /// 手动跟随重定向（最多 10 跳），每跳吸收 Set-Cookie。
     @discardableResult
     func send(_ request: URLRequest, maxHops: Int = 10, followRedirects: Bool = true,
-              retryTransport: Bool = true, allowPostRedirects: Bool = true) async throws -> RawResponse {
+              retryTransport: Bool = true, allowPostRedirects: Bool = true, usesCookies: Bool = true) async throws -> RawResponse {
         let generation = cookies.generation
         let network = transport().network
         var current = request
@@ -91,16 +113,15 @@ final class HTTPClient {
             if current.value(forHTTPHeaderField: "Accept-Language") == nil {
                 current.setValue("zh-CN,zh;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
             }
-            if let url = current.url, let cookie = cookies.headerFor(url) {
-                current.setValue(cookie, forHTTPHeaderField: "Cookie")
-            }
-
             var outcome: (Data, URLResponse)?
             for attempt in 0..<2 {
                 let connection = transport()
                 guard generation == cookies.generation, !Task.isCancelled else { throw CancellationError() }
                 guard connection.network == network else { throw URLError(.networkConnectionLost) }
-                if let url = current.url, let freshCookie = cookies.headerFor(url) { current.setValue(freshCookie, forHTTPHeaderField: "Cookie") }
+                if let url = current.url {
+                    current.setValue(usesCookies ? cookies.headerFor(url, expectedGeneration: generation) : nil,
+                                     forHTTPHeaderField: "Cookie")
+                }
                 do { outcome = try await connection.session.data(for: current); break }
                 catch {
                     guard generation == cookies.generation, !Task.isCancelled else { throw CancellationError() }
@@ -118,9 +139,9 @@ final class HTTPClient {
             guard let http = response as? HTTPURLResponse else {
                 throw NetworkError(message: "网络响应异常")
             }
-            if let sc = http.allHeaderFields["Set-Cookie"] as? String,
+            if usesCookies, let sc = http.allHeaderFields["Set-Cookie"] as? String,
                let origin = http.url ?? current.url {
-                cookies.absorbRaw(origin, sc)
+                guard cookies.absorbRaw(origin, sc, expectedGeneration: generation) else { throw CancellationError() }
             }
 
             let status = http.statusCode
@@ -132,7 +153,8 @@ final class HTTPClient {
                 var nextReq = URLRequest(url: next, timeoutInterval: Self.timeout)
                 let keepMethod = (status == 307 || status == 308) && current.httpMethod == "POST"
                 if keepMethod {
-                    guard allowPostRedirects else { throw NetworkError(message: "服务要求跳转后重新提交，已停止自动重试") }
+                    guard allowPostRedirects, Self.permitsFormContinuation(from: base, to: resolved),
+                          Self.permitsFormContinuation(from: base, to: next) else { throw NetworkError(message: "服务要求跳转后重新提交，已停止自动重试") }
                     nextReq.httpMethod = "POST"
                     nextReq.httpBody = current.httpBody
                     if let ct = current.value(forHTTPHeaderField: "Content-Type") {
@@ -142,7 +164,7 @@ final class HTTPClient {
                     nextReq.httpMethod = "GET"
                 }
                 // 同主机重定向保留接口语义；Cookie 总是根据目标重新计算。
-                if next.host == current.url?.host {
+                if Self.sameHTTPSOrigin(base, next) {
                     for name in ["Accept", "X-Requested-With", "Fetch-Api", "Referer", "User-Agent"] {
                         if let value = current.value(forHTTPHeaderField: name) { nextReq.setValue(value, forHTTPHeaderField: name) }
                     }

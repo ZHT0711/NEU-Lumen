@@ -23,6 +23,8 @@ struct ScheduleView: UIViewControllerRepresentable {
 }
 
 final class CampusScheduleController: CampusListController, UIAdaptivePresentationControllerDelegate {
+    override var playsGenericActionSelectionFeedback: Bool { false }
+
     private let environment: AppEnvironment
     private let sceneState: CampusSceneState
     private let tabScrollActivity: TabBarScrollActivity?
@@ -75,7 +77,6 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         add.accessibilityLabel = "添加日程"
         let refresh = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"),
             primaryAction: UIAction { [weak self] _ in
-                UISelectionFeedbackGenerator().selectionChanged()
                 self?.startWeekLoad(force: true)
             })
         refresh.accessibilityLabel = "刷新课表"
@@ -127,17 +128,16 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
               scrollActivity: tabScrollActivity)
     }
 
-    private func shiftWeek(_ offset: Int?) {
+    private func changeWeek(_ action: TimetableWeekAction) {
+        let newOffset: Int = switch action {
+        case .previous: weekOffset - 1
+        case .next: weekOffset + 1
+        case .today: 0
+        case .select(let target): target - currentWeekNumber
+        }
+        guard newOffset != weekOffset else { return }
+        weekOffset = newOffset
         UISelectionFeedbackGenerator().selectionChanged()
-        weekOffset = offset.map { weekOffset + $0 } ?? 0
-        observedSunday = weekStartSunday
-        render()
-        startWeekLoad()
-    }
-
-    private func jumpToWeek(_ target: Int) {
-        UISelectionFeedbackGenerator().selectionChanged()
-        weekOffset = target - currentWeekNumber
         observedSunday = weekStartSunday
         render()
         startWeekLoad()
@@ -192,7 +192,13 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
     }
 
     private func addEvent() {
-        let editor = AddEventController(date: Date()) { [repo] in repo.planner.add($0) }
+        guard let writeEvent = repo.plannerEventWriter() else {
+            let alert = UIAlertController(title: "账号尚未就绪", message: "请稍后再添加日程。", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .cancel))
+            present(alert, animated: true)
+            return
+        }
+        let editor = AddEventController(date: Date(), onAdd: writeEvent)
         showSheet(UINavigationController(rootViewController: editor), onDismiss: nil)
     }
 
@@ -253,10 +259,7 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
             week: week,
             current: current,
             notes: notes,
-            previous: { [weak self] in self?.shiftWeek(-1) },
-            next: { [weak self] in self?.shiftWeek(1) },
-            today: { [weak self] in self?.shiftWeek(nil) },
-            selectWeek: { [weak self] in self?.jumpToWeek($0) }
+            changeWeek: { [weak self] in self?.changeWeek($0) }
         )
 
         var sections: [CampusListSection] = [
@@ -320,14 +323,18 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
     }
 }
 
+private enum TimetableWeekAction {
+    case previous, next, today
+    case select(Int)
+}
+
 private final class TimetableWeekHeaderView: UIView {
     init(week: Int, current: Int, notes: [(String, UIColor)],
-         previous: @escaping () -> Void, next: @escaping () -> Void, today: @escaping () -> Void,
-         selectWeek: @escaping (Int) -> Void) {
+         changeWeek: @escaping (TimetableWeekAction) -> Void) {
         super.init(frame: .zero)
         backgroundColor = .clear
 
-        let left = navButton("上一周", symbol: "chevron.left", run: previous)
+        let left = navButton("上一周", symbol: "chevron.left") { changeWeek(.previous) }
         left.isEnabled = week > 1
 
         var titleConfig = UIButton.Configuration.plain()
@@ -352,7 +359,7 @@ private final class TimetableWeekHeaderView: UIView {
             if target == current { suffix += " · 本周" }
             if Semester.isExamWeek(target) { suffix += " · 考试周" }
             return UIAction(title: "第 \(target) 周\(suffix)", state: target == week ? .on : .off) { _ in
-                selectWeek(target)
+                changeWeek(.select(target))
             }
         }
         titleButton.menu = UIMenu(title: "跳转教学周", options: .singleSelection, children: weekActions)
@@ -378,14 +385,14 @@ private final class TimetableWeekHeaderView: UIView {
         centerStack.alignment = .center
         centerStack.spacing = 2
 
-        let right = navButton("下一周", symbol: "chevron.right", run: next)
+        let right = navButton("下一周", symbol: "chevron.right") { changeWeek(.next) }
         var trailingControls: [UIView] = [right]
         if week != current {
             var pillStyle = UIButton.Configuration.tinted()
             pillStyle.title = "今天"
             pillStyle.cornerStyle = .capsule
             pillStyle.buttonSize = .mini
-            let jump = UIButton(configuration: pillStyle, primaryAction: UIAction { _ in today() })
+            let jump = UIButton(configuration: pillStyle, primaryAction: UIAction { _ in changeWeek(.today) })
             jump.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
             trailingControls.append(jump)
         }
@@ -682,10 +689,7 @@ private final class TimetableBlockButton: UIButton {
         }
         accessibilityLabel = "\(day)，\(exam ? "考试：" : "")\(occurrence.slot.name)，\(time)，\(occurrence.slot.room)"
         accessibilityHint = "打开安排详情"
-        addAction(UIAction { _ in
-            UISelectionFeedbackGenerator().selectionChanged()
-            open(occurrence)
-        }, for: .primaryActionTriggered)
+        addAction(UIAction { _ in open(occurrence) }, for: .primaryActionTriggered)
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (button: TimetableBlockButton, _) in
             button.updateAppearance()

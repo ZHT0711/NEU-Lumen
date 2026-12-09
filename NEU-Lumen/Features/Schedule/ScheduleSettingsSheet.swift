@@ -174,11 +174,28 @@ final class ScheduleSettingsController: UIViewController {
         message.isHidden = message.text?.isEmpty ?? true
     }
 
+    private func confirmSemesterSave() {
+        let feedback: UINotificationFeedbackGenerator
+        if #available(iOS 17.5, *) {
+            feedback = UINotificationFeedbackGenerator(view: view)
+        } else {
+            feedback = UINotificationFeedbackGenerator()
+        }
+        feedback.notificationOccurred(.success)
+    }
+
     private func saveSemester() {
         view.endEditing(true)
         let configuration = SemesterConfiguration.calibrated(name: name.text ?? "", firstWeekDay: weekStart.date,
             teachingWeeks: Int(teaching.value), examWeeks: Int(exams.value))
-        message.text = SemesterSettings.shared.save(configuration) ? "已保存，教学周标记已更新" : "请登录并填写有效的学期名称和日期"
+        let settings = SemesterSettings.shared
+        let changed = configuration != settings.configuration
+        if settings.save(configuration) {
+            message.text = changed ? "已保存，教学周标记已更新" : "已保存，教学周标记无变化"
+            if changed { confirmSemesterSave() }
+        } else {
+            message.text = "请登录并填写有效的学期名称和日期"
+        }
         updateDraftLabels()
     }
 

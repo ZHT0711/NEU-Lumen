@@ -120,16 +120,10 @@ struct NativeServiceHost: View {
         }
     }
 
-    @ViewBuilder private var serviceScrubber: some View {
-        let scrubber = NativeServiceScrubber(selected: $selected, preview: $preview) { showSwitcher = true }
+    private var serviceScrubber: some View {
+        // UIKit owns explicit picks and drag detents; binding updates (including cancellation) are silent.
+        NativeServiceScrubber(selected: $selected, preview: $preview) { showSwitcher = true }
             .frame(width: 120, height: 44, alignment: .leading)
-        if #available(iOS 17.5, *) {
-            scrubber
-        } else {
-            scrubber
-                .sensoryFeedback(.selection, trigger: preview ?? selected)
-                .sensoryFeedback(.impact(weight: .light, intensity: 0.55), trigger: showSwitcher) { _, showing in showing }
-        }
     }
 }
 

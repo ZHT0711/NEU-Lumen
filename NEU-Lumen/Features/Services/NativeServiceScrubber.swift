@@ -28,7 +28,6 @@ final class NativeServiceScrubberControl: UIControl {
     private var hasDragged = false
     private var visibleIndex: Int { previewIndex ?? selectedIndex }
     private var selectionFeedback: UISelectionFeedbackGenerator?
-    private var tapFeedback: UIImpactFeedbackGenerator?
 
     var onOpen: (() -> Void)?
     var onPreview: ((NativeCampusService?) -> Void)?
@@ -59,10 +58,7 @@ final class NativeServiceScrubberControl: UIControl {
         tap.require(toFail: hold)
         addGestureRecognizer(hold)
         addGestureRecognizer(tap)
-        if #available(iOS 17.5, *) {
-            selectionFeedback = UISelectionFeedbackGenerator(view: self)
-            tapFeedback = UIImpactFeedbackGenerator(style: .light, view: self)
-        }
+        selectionFeedback = .campusSelection(in: self)
         isAccessibilityElement = true
         accessibilityIdentifier = "services.scrubber"
         accessibilityLabel = "原生服务切换"
@@ -103,7 +99,6 @@ final class NativeServiceScrubberControl: UIControl {
 
     @objc private func openPicker() {
         guard isEnabled else { return }
-        tapFeedback?.impactOccurred(intensity: 0.55)
         onOpen?()
     }
 
