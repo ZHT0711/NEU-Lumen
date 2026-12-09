@@ -153,7 +153,7 @@ jobs:
                     test_native_campus_tools.py test_native_mail.py test_native_services.py
                     test_payment_ux.py test_schedule_performance.py
                     test_ui_preview.py test_haptics_ui_fixture.py
-                    test_daily_list_feedback.py test_lumen_navigation_feedback.py test_schedule_daily_feedback.py)
+                    test_daily_list_feedback.py test_lumen_navigation_feedback.py test_schedule_daily_feedback.py test_release_privacy.py)
           fi
           (cd scripts && python3 -m unittest "${suites[@]}")
           # Both fast Nightly and formal builds must compile and run the real new models.

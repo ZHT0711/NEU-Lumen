@@ -192,7 +192,7 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
     }
 
     private func addEvent() {
-        let editor = AddEventController(date: Date()) { [repo] in repo.planner.add($0) }
+        let editor = AddEventController(date: Date(), onAdd: repo.plannerEventWriter())
         showSheet(UINavigationController(rootViewController: editor), onDismiss: nil)
     }
 

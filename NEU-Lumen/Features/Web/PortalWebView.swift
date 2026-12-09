@@ -882,10 +882,24 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
             }
             decisionHandler(navigationAction.shouldPerformDownload ? .download : .allow, preferences)
         } else {
-            if ["tel", "mailto", "sms", "weixin", "alipay", "alipays"].contains(scheme) {
-                UIApplication.shared.open(url)
-            } else { error = "当前链接需要其他应用打开，可从菜单复制链接" }
             decisionHandler(.cancel, preferences)
+            let destinations = ["tel": "电话", "mailto": "邮件", "sms": "信息",
+                                "weixin": "微信", "alipay": "支付宝", "alipays": "支付宝"]
+            guard let destination = destinations[scheme] else {
+                error = "当前链接需要其他应用打开，可从菜单复制链接"
+                return
+            }
+            // Allow normal top-level payment redirects, but only the person can authorize leaving this app.
+            guard navigationAction.targetFrame?.isMainFrame != false,
+                  let title = dialogTitle(for: navigationAction.sourceFrame) else { return }
+            let page = navigationGeneration
+            let alert = UIAlertController(title: title, message: "要打开“\(destination)”继续吗？", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+            alert.addAction(UIAlertAction(title: "打开", style: .default) { [weak self] _ in
+                guard let self, self.acceptsPageAction(page) else { return }
+                UIApplication.shared.open(url)
+            })
+            Self.present(alert, in: webView) {}
         }
     }
 
@@ -1338,25 +1352,52 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
                  initiatedByFrame frame: WKFrameInfo, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         decisionHandler(.prompt)
     }
+    private func acceptsPageAction(_ page: UUID) -> Bool {
+        guard !isClosed, navigationGeneration == page, webView.window != nil,
+              UIApplication.shared.applicationState == .active else { return false }
+        if let session { return session.requestEpoch == downloadSessionEpoch }
+        return true
+    }
+
+    private func dialogTitle(for frame: WKFrameInfo) -> String? {
+        guard frame.isMainFrame, acceptsPageAction(navigationGeneration) else { return nil }
+        let origin = frame.securityOrigin
+        let scheme = origin.protocol.lowercased()
+        guard ["http", "https"].contains(scheme), !origin.host.isEmpty else { return nil }
+        var parts = URLComponents()
+        parts.scheme = scheme
+        parts.host = origin.host
+        if origin.port > 0 && origin.port != (scheme == "https" ? 443 : 80) { parts.port = origin.port }
+        guard let site = parts.string else { return nil }
+        return "网页 · " + site
+    }
+
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
-        let alert = UIAlertController(title: webView.url?.host, message: message, preferredStyle: .alert)
+        guard let title = dialogTitle(for: frame) else { completionHandler(); return }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "好", style: .default) { _ in completionHandler() })
         Self.present(alert, in: webView, fallback: completionHandler)
     }
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-        let alert = UIAlertController(title: webView.url?.host, message: message, preferredStyle: .alert)
+        guard let title = dialogTitle(for: frame) else { completionHandler(false); return }
+        let page = navigationGeneration
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
-        alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(true) })
+        alert.addAction(UIAlertAction(title: "确定", style: .default) { [weak self] _ in completionHandler(self?.acceptsPageAction(page) == true) })
         Self.present(alert, in: webView) { completionHandler(false) }
     }
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
-        let alert = UIAlertController(title: webView.url?.host, message: prompt, preferredStyle: .alert)
+        guard let title = dialogTitle(for: frame) else { completionHandler(nil); return }
+        let page = navigationGeneration
+        let alert = UIAlertController(title: title, message: prompt, preferredStyle: .alert)
         alert.addTextField { $0.text = defaultText }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(nil) })
-        alert.addAction(UIAlertAction(title: "确定", style: .default) { [weak alert] _ in completionHandler(alert?.textFields?.first?.text) })
+        alert.addAction(UIAlertAction(title: "确定", style: .default) { [weak self, weak alert] _ in
+            completionHandler(self?.acceptsPageAction(page) == true ? alert?.textFields?.first?.text : nil)
+        })
         Self.present(alert, in: webView) { completionHandler(nil) }
     }
 }

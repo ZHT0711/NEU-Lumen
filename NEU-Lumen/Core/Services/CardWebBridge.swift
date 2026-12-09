@@ -5,6 +5,7 @@ import WebKit
 @MainActor
 final class CardWebBridge: NSObject, WKNavigationDelegate {
     private var webView: WKWebView?
+    private weak var protectedView: WKWebView?
     private let gate = CASRequestGate()
     private var epoch = UUID()
     private var finished = false
@@ -114,6 +115,9 @@ final class CardWebBridge: NSObject, WKNavigationDelegate {
             webView = view
         }
         guard let view = webView else { throw CancellationError() }
+        try await protectCardRequests(in: view)
+        guard webView === view, epoch == self.epoch, clientEpoch == client.sessionGeneration,
+              !Task.isCancelled else { throw CancellationError() }
         view.customUserAgent = client.browserUserAgent ?? HTTPClient.userAgent
         // Keep the authenticated website session when refreshing or querying another month.
         if hasEstablishedSession,
@@ -128,7 +132,20 @@ final class CardWebBridge: NSObject, WKNavigationDelegate {
         guard epoch == self.epoch, clientEpoch == client.sessionGeneration, !Task.isCancelled else { throw CancellationError() }
         _ = try await navigate(entry)
         // Only submit the school's signed card SSO form, never a password/SMS form.
-        let submitted = try? await view.evaluateJavaScript(#"(() => { const input = document.querySelector('input[name="auid"]'); if (input && input.form && input.form.querySelector('input[name="timestamp"]')) { input.form.submit(); return true; } return false; })()"#)
+        let originalAction = URL(string: "/selfsearch/SSOLogin.aspx", relativeTo: baseURL)!.absoluteURL
+        let secureAction = client.browserDestination(for: originalAction)
+        guard isCardPage(view.url), isCardPage(secureAction) else {
+            throw NetworkError(message: "请在学校认证页完成登录后再同步一卡通")
+        }
+        let submitted = try? await view.callAsyncJavaScript(#"""
+            const form = document.querySelector('input[name="auid"]')?.form;
+            if (!form || !form.querySelector('input[name="timestamp"]') ||
+                form.method.toLowerCase() !== 'post' || ![original, destination].includes(form.action)) return false;
+            form.action = destination;
+            form.submit();
+            return true;
+            """#, arguments: ["original": originalAction.absoluteString, "destination": secureAction.absoluteString],
+            in: nil, contentWorld: .defaultClient)
         if submitted as? Bool == true {
             try await Task.sleep(nanoseconds: 800_000_000)
             try await waitUntilFinished(view)
@@ -205,8 +222,9 @@ final class CardWebBridge: NSObject, WKNavigationDelegate {
 
     private func post(_ url: URL, fields: [String: String]) async throws -> String {
         guard let view = webView else { throw CancellationError() }
+        guard isCardPage(view.url), isCardPage(url) else { throw NetworkError(message: "一卡通网页地址无效") }
         let raw = try await view.callAsyncJavaScript(#"""
-        const response = await fetch(url, {method: 'POST', credentials: 'include',
+        const response = await fetch(url, {method: 'POST', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
           headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
           body: new URLSearchParams(fields).toString()});
         const bytes = await response.arrayBuffer();
@@ -214,7 +232,7 @@ final class CardWebBridge: NSObject, WKNavigationDelegate {
         const charset = response.headers.get('content-type')?.match(/charset=["']?([\w-]+)/i)?.[1]
           || preview.match(/charset=["']?([\w-]+)/i)?.[1] || 'utf-8';
         return JSON.stringify({status: response.status, url: response.url, html: new TextDecoder(charset).decode(bytes)});
-        """#, arguments: ["url": url.absoluteString, "fields": fields], in: nil, contentWorld: .page)
+        """#, arguments: ["url": url.absoluteString, "fields": fields], in: nil, contentWorld: .defaultClient)
         guard let text = raw as? String, let data = text.data(using: .utf8),
               let result = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               (200..<300).contains(result.int("status") ?? 0), !result.str("url").contains("/tpass/login") else {
@@ -234,21 +252,57 @@ final class CardWebBridge: NSObject, WKNavigationDelegate {
         client.absorbBrowserCookies(cookies)
     }
 
+    /// Navigation delegates do not see every subresource, fetch or redirected form.
+    /// Install the rule on this private view before loading a document or injecting a session.
+    private func protectCardRequests(in view: WKWebView) async throws {
+        guard baseURL.host == "ecard.neu.edu.cn", protectedView !== view else { return }
+        let rules = #"""
+        [
+          {"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},
+          {"trigger":{"url-filter":"^https://webvpn[.]neu[.]edu[.]cn(:443)?/"},"action":{"type":"ignore-previous-rules"}},
+          {"trigger":{"url-filter":"^https://pass[.]neu[.]edu[.]cn(:443)?/"},"action":{"type":"ignore-previous-rules"}}
+        ]
+        """#
+        guard let list = try await WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "lumen-card-secure-transport-v1", encodedContentRuleList: rules) else {
+            throw NetworkError(message: "一卡通安全连接规则未能加载")
+        }
+        view.configuration.userContentController.add(list)
+        protectedView = view
+    }
+
+    private func isCardPage(_ target: URL?) -> Bool {
+        guard let target, target.user == nil, target.password == nil else { return false }
+        if baseURL.host == "ecard.neu.edu.cn" {
+            return PortalClient.isSecureCardPage(target)
+        }
+        // The simulator fixture injects its own origin. Production always uses the school base.
+        return target.scheme == baseURL.scheme && target.host == baseURL.host && target.port == baseURL.port
+    }
+
+    private func permitsReadNavigation(_ url: URL) -> Bool {
+        isCardPage(url) || HTTPClient.sameHTTPSOrigin(url, CasCrypto.casLoginURL) ||
+            (HTTPClient.sameHTTPSOrigin(url, URL(string: WebVPN.base)!) &&
+             (WebVPN.unwrap(url) == nil || WebVPN.unwrap(url).map { HTTPClient.sameHTTPSOrigin($0, CasCrypto.casLoginURL) } == true))
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard webView === self.webView else { decisionHandler(.cancel); return }
-        if action.targetFrame?.isMainFrame != false,
-           (action.request.httpMethod ?? "GET") == "GET",
-           let source = action.request.url, let target = client?.browserDestination(for: source), source != target {
+        guard webView === self.webView, let source = action.request.url else { decisionHandler(.cancel); return }
+        let read = ["GET", "HEAD"].contains((action.request.httpMethod ?? "GET").uppercased())
+        if read, action.targetFrame?.isMainFrame == true,
+           let target = client?.browserDestination(for: source), source != target, permitsReadNavigation(target) {
             decisionHandler(.cancel)
-            var request = action.request
-            request.url = target
-            request.setValue(nil, forHTTPHeaderField: "Cookie")
-            request.setValue(nil, forHTTPHeaderField: "Authorization")
-            webView.load(request)
+            webView.load(URLRequest(url: target))
             return
         }
-        decisionHandler(.allow)
+        // Never replay a form navigation at a different URL. The signed form's own
+        // action was pinned before submission; user authentication runs in the visible browser.
+        let allowed = read ? permitsReadNavigation(source) : isCardPage(source)
+        if !allowed, action.targetFrame?.isMainFrame == true {
+            failure = NetworkError(message: "一卡通已阻止不安全的网页跳转")
+        }
+        decisionHandler(allowed ? .allow : .cancel)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -266,7 +320,8 @@ final class CardWebBridge: NSObject, WKNavigationDelegate {
         if webView === self.webView, (error as NSError).code != NSURLErrorCancelled { failure = error }
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-        guard webView === self.webView else { return .cancel }
+        guard webView === self.webView, let url = navigationResponse.response.url,
+              permitsReadNavigation(url) else { return .cancel }
         if navigationResponse.isForMainFrame { status = (navigationResponse.response as? HTTPURLResponse)?.statusCode ?? 0 }
         return .allow
     }

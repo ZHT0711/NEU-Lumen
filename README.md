@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ZHT0711/NEU-Lumen/releases/tag/v2.0.0">下载 2.0 正式版</a> ·
+  <a href="https://github.com/ZHT0711/NEU-Lumen/releases/tag/v2.0.1">下载 2.0 正式版</a> ·
   <a href="https://github.com/ZHT0711/NEU-Lumen/releases/tag/nightly">下载 Nightly</a> ·
   <a href="https://github.com/ZHT0711/NEU-Lumen/actions/workflows/build-unsigned.yml">构建记录</a>
 </p>
@@ -73,7 +73,7 @@ iOS 18 起可把「今日课表」和「校园地图」添加到控制中心、�
 
 ## 安装
 
-下载 [2.0 正式版未签名 IPA](https://github.com/ZHT0711/NEU-Lumen/releases/download/v2.0.0/NEU-Lumen-iOS-unsigned.ipa)，使用 Sideloadly、AltStore 或开发者证书签名后安装。尝鲜更新可使用 [Nightly](https://github.com/ZHT0711/NEU-Lumen/releases/tag/nightly)。
+下载 [2.0 正式版未签名 IPA](https://github.com/ZHT0711/NEU-Lumen/releases/download/v2.0.1/NEU-Lumen-iOS-unsigned.ipa)，使用 Sideloadly、AltStore 或开发者证书签名后安装。尝鲜更新可使用 [Nightly](https://github.com/ZHT0711/NEU-Lumen/releases/tag/nightly)。
 
 定时计划：北京时间每天 **03:17** 一次，Actions 可能延迟或跳过；`main` 更新及手动触发也会构建。Nightly 使用原生测试、设备/模拟器零警告编译和关键页面快速检查；正式版另跑完整交互回归与全量截图。检查通过才更新对应安装包、截图 ZIP 和来源清单。
 

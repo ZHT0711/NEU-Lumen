@@ -304,7 +304,7 @@ final class NativeAgendaController: UIViewController, UIAdaptivePresentationCont
     }
 
     private func addEvent() {
-        let editor = AddEventController(date: day) { [repo] in repo.planner.add($0) }
+        let editor = AddEventController(date: day, onAdd: repo.plannerEventWriter())
         show(UINavigationController(rootViewController: editor), onDismiss: nil)
     }
 

@@ -360,7 +360,7 @@ final class WebDAVBackupController: UIViewController, UITextFieldDelegate {
     private func prepareUpload() {
         guard let configuration, hasSavedDraft else { return }
         run { [self] scope in
-            let data = try backup().encoded()
+            let data = try backup(for: scope).encoded()
             let client = WebDAVBackupClient()
             let remote = try await client.download(using: configuration)
             try requireCurrent(scope)
@@ -399,14 +399,16 @@ final class WebDAVBackupController: UIViewController, UITextFieldDelegate {
                 try requireCurrent(scope)
                 message = "已更新 WebDAV 备份。"
             case .restore(let backup):
-                try restore(backup)
+                try restore(backup, for: scope)
                 message = "已恢复个人设置、收藏和自建日程。"
             }
         }
     }
 
-    private func backup() -> PersonalBackup {
+    private func backup(for scope: AccountScope) throws -> PersonalBackup {
+        try requireCurrent(scope)
         let repository = environment.repository
+        guard repository.planner.isActive(for: scope.account) else { throw PersonalBackup.BackupError.accountChanged }
         let settings = PersonalBackup.Settings(
             quickServiceCount: HomeQuickServiceCount.normalized(quickServiceCount),
             campus: repository.campusOverride?.rawValue,
@@ -415,12 +417,14 @@ final class WebDAVBackupController: UIViewController, UITextFieldDelegate {
             schoolDayOverrides: repository.holidays.overrides,
             replacementDays: repository.holidays.replacementDates
         )
-        let events = PlannerEventStore.shared.events.filter { $0.kind == "custom" && $0.deletable }
+        let events = repository.planner.events.filter { $0.kind == "custom" && $0.deletable }
         return PersonalBackup(settings: settings, favoriteIDs: repository.favorites.ids, events: events)
     }
 
-    private func restore(_ backup: PersonalBackup) throws {
-        let planner = PlannerEventStore.shared
+    private func restore(_ backup: PersonalBackup, for scope: AccountScope) throws {
+        try requireCurrent(scope)
+        let planner = environment.repository.planner
+        guard planner.isActive(for: scope.account) else { throw PersonalBackup.BackupError.accountChanged }
         do { try planner.restore(backup.mergingEvents(into: planner.events)) }
         catch { throw PersonalBackup.BackupError.localWriteFailed }
         let repository = environment.repository

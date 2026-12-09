@@ -172,8 +172,14 @@ precondition(jar.headerFor(URL(string:"https://child.jwxt.neu.edu.cn/")!) == nil
 precondition(jar.headerFor(URL(string:"https://jwxt.neu.edu.cn/jwapplication")!)?.contains("SESSION=student") == false, "路径按边界匹配")
 let transferred = CookieJar(); transferred.absorb(jar.allCookies())
 precondition(transferred.headerFor(URL(string:"https://jwxt.neu.edu.cn/jwapp/api")!) == header, "WebKit Cookie 传递保留路径和属性")
+let retiredGeneration = jar.generation
 jar.clear(); precondition(jar.allCookies().isEmpty, "退出清除会话")
-print("Cookies: 7 checks passed")
+precondition(!jar.absorbRaw(origin, "PREF=old; Path=/", expectedGeneration: retiredGeneration))
+precondition(jar.headerFor(origin) == nil)
+precondition(jar.absorbRaw(origin, "PREF=new; Path=/", expectedGeneration: jar.generation))
+precondition(jar.headerFor(origin, expectedGeneration: retiredGeneration) == nil)
+precondition(jar.headerFor(origin) == "PREF=new")
+print("Cookies: matching, transfer, clear and stale-generation checks passed")
 
 let nativePayment = NativeCampusService.payment
 precondition(CampusPaymentEntry.electricity.path == "/openPayElecPagesDbdx51414E039.html")

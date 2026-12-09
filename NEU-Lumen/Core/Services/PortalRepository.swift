@@ -11,7 +11,7 @@ import WidgetKit
 @MainActor
 @Observable
 final class PortalRepository {
-    let planner = PlannerEventStore.shared
+    let planner = PlannerEventStore()
     let favorites = ServiceFavorites()
     let holidays = HolidayStore()
     let systemCalendar = SystemCalendarBridge()
@@ -212,6 +212,16 @@ final class PortalRepository {
         session.phase == .loggedIn && loadedForSID == context.account && loadedForEpoch == context.epoch
             && context.matches(account: currentAccountKey, epoch: session.requestEpoch, generation: accountGeneration)
     }
+    /// Bind a presented editor to the account and session that opened it, not the one active at Save.
+    func plannerEventWriter() -> (PlannerEvent) -> PlannerEventStore.SaveResult {
+        let context = requestContext
+        return { [weak self] event in
+            guard let self, let context, self.isCurrent(context) else { return .sessionChanged }
+            guard self.planner.isActive(for: context.account) else { return .storageUnavailable }
+            return self.planner.add(event) ? .saved : .storageUnavailable
+        }
+    }
+
     private var currentAccountKey: String? {
         guard let user = session.user else { return nil }
         let key = user.sid.isEmpty ? user.uid : user.sid
@@ -231,6 +241,7 @@ final class PortalRepository {
     init(session: SessionStore) {
         self.session = session
         session.onSessionScopeInvalidated = { [weak self] in
+            self?.planner.activate(account: nil)
             self?.moocTask?.cancel()
             self?.withdrawWidgetSnapshot()
         }
@@ -293,6 +304,7 @@ final class PortalRepository {
         // Identity loading may suspend: capture the account only after it returns.
         let sid = currentAccountKey ?? ""
         let epoch = session.requestEpoch
+        planner.activate(account: session.phase == .loggedIn ? sid : nil)
         guard loadedForSID != sid || loadedForEpoch != epoch else { return }
         accountGeneration = UUID()
         intelligence.reset()
