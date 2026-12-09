@@ -151,8 +151,13 @@ class UIPreviewTests(unittest.TestCase):
         self.assertIn('title.midX < 0.55', ocr)
         self.assertIn('batch.maxY + 0.005 < title.minY', ocr)
         workflow = (root / '.github/workflows/build-unsigned.yml').read_text()
-        self.assertIn("startsWith(github.ref, 'refs/tags/v') && 'full' || 'nightly'", workflow)
-        self.assertEqual(workflow.count("UI_PREVIEW_PROFILE: ${{ startsWith(github.ref, 'refs/tags/v') && 'full' || 'nightly' }}"), 4)
+        self.assertEqual(workflow.count('UI_PREVIEW_PROFILE:'), 1)
+        self.assertIn("startsWith(github.head_ref, 'validation/full-')", workflow)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", workflow)
+        self.assertIn('if [[ "$UI_PREVIEW_PROFILE" == full ]]', workflow)
+        self.assertIn("if: startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success'", workflow)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && needs.build.result == 'success'", workflow)
+        self.assertIn("if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))", workflow)
 
     def test_haptic_observations_fail_closed_and_bind_to_manifest(self):
         path = self.path / preview.HAPTIC_EVIDENCE

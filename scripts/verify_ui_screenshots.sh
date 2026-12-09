@@ -67,6 +67,8 @@ done
 if [[ "$PROFILE" == full ]]; then
   : > "$OUTPUT/system-island-checks.txt"
   for KIND in nextCourse custom electricBalance; do
+    python3 "$ROOT/scripts/island_frames.py" select "$OUTPUT" "$KIND" "$OCR"
+    # Recheck the canonical unaltered PNG independently before packaging.
     "$OCR" "$OUTPUT/system-island-$KIND.png" "$KIND" 2>&1 \
       | tee -a "$OUTPUT/system-island-checks.txt" | tee -a "$LOG"
   done
