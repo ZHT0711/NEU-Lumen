@@ -160,7 +160,8 @@ private final class NativeServiceSwitcherGridController: UICollectionViewControl
 
     private func chooseService(_ service: NativeCampusService) {
         if service != selectedService {
-            updateSelection(service)
+            // The panel closes after choosing; don't reload the VoiceOver-focused cell.
+            selectedService = service
             feedback?.selectionChanged()
         }
         choose(service)

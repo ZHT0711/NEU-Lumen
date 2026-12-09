@@ -128,8 +128,13 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
               scrollActivity: tabScrollActivity)
     }
 
-    private func jumpToWeek(_ target: Int) {
-        let newOffset = target - currentWeekNumber
+    private func changeWeek(_ action: TimetableWeekAction) {
+        let newOffset: Int = switch action {
+        case .previous: weekOffset - 1
+        case .next: weekOffset + 1
+        case .today: 0
+        case .select(let target): target - currentWeekNumber
+        }
         guard newOffset != weekOffset else { return }
         weekOffset = newOffset
         UISelectionFeedbackGenerator().selectionChanged()
@@ -248,7 +253,7 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
             week: week,
             current: current,
             notes: notes,
-            selectWeek: { [weak self] in self?.jumpToWeek($0) }
+            changeWeek: { [weak self] in self?.changeWeek($0) }
         )
 
         var sections: [CampusListSection] = [
@@ -312,13 +317,18 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
     }
 }
 
+private enum TimetableWeekAction {
+    case previous, next, today
+    case select(Int)
+}
+
 private final class TimetableWeekHeaderView: UIView {
     init(week: Int, current: Int, notes: [(String, UIColor)],
-         selectWeek: @escaping (Int) -> Void) {
+         changeWeek: @escaping (TimetableWeekAction) -> Void) {
         super.init(frame: .zero)
         backgroundColor = .clear
 
-        let left = navButton("上一周", symbol: "chevron.left") { selectWeek(week - 1) }
+        let left = navButton("上一周", symbol: "chevron.left") { changeWeek(.previous) }
         left.isEnabled = week > 1
 
         var titleConfig = UIButton.Configuration.plain()
@@ -343,7 +353,7 @@ private final class TimetableWeekHeaderView: UIView {
             if target == current { suffix += " · 本周" }
             if Semester.isExamWeek(target) { suffix += " · 考试周" }
             return UIAction(title: "第 \(target) 周\(suffix)", state: target == week ? .on : .off) { _ in
-                selectWeek(target)
+                changeWeek(.select(target))
             }
         }
         titleButton.menu = UIMenu(title: "跳转教学周", options: .singleSelection, children: weekActions)
@@ -369,14 +379,14 @@ private final class TimetableWeekHeaderView: UIView {
         centerStack.alignment = .center
         centerStack.spacing = 2
 
-        let right = navButton("下一周", symbol: "chevron.right") { selectWeek(week + 1) }
+        let right = navButton("下一周", symbol: "chevron.right") { changeWeek(.next) }
         var trailingControls: [UIView] = [right]
         if week != current {
             var pillStyle = UIButton.Configuration.tinted()
             pillStyle.title = "今天"
             pillStyle.cornerStyle = .capsule
             pillStyle.buttonSize = .mini
-            let jump = UIButton(configuration: pillStyle, primaryAction: UIAction { _ in selectWeek(current) })
+            let jump = UIButton(configuration: pillStyle, primaryAction: UIAction { _ in changeWeek(.today) })
             jump.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
             trailingControls.append(jump)
         }
