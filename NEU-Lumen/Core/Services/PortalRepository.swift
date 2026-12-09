@@ -8,9 +8,10 @@ import WidgetKit
 /// - 首页各接口并行拉取（async let），单接口失败不阻塞其它区块；
 /// - 成绩整表缓存，仅手动/下拉强制刷新；
 /// - 会话过期自动静默重登并重试一次。
+// Declare checked Sendable here; composition binds protocols which inherit it in separate files.
 @MainActor
 @Observable
-final class PortalRepository {
+final class PortalRepository: Sendable {
     let planner = PlannerEventStore()
     let favorites = ServiceFavorites()
     let holidays = HolidayStore()
@@ -1714,7 +1715,9 @@ final class PortalRepository {
 
     /// 拉取某自然月流水（历史月落缓存，不再自动刷新）。
     func loadBills(year: Int, month: Int, force: Bool = false) async {
+        let epoch = session.requestEpoch
         await ensureLoadedForCurrentUser()
+        guard let context = requestContext, context.epoch == epoch, !Task.isCancelled else { return }
         if !force, billsState == .loading, billsYear == year, billsMonth == month { return }
         let requestID = UUID()
         billsRequestID = requestID
@@ -1733,19 +1736,23 @@ final class PortalRepository {
             return
         }
         billsState = .loading
-        let generation = accountGeneration
         do {
             let result = try await withRecovery {
+                guard self.isCurrent(context), requestID == self.billsRequestID else { throw CancellationError() }
                 if self.cardUsesWebKit { return try await self.cardWebBridge.bills(client: self.session.client, year: year, month: month) }
                 do { return try await self.session.client.fetchCardBills(year: year, month: month) }
                 catch {
-                    if NetworkError.isCancellation(error) || Task.isCancelled { throw CancellationError() }
+                    guard self.isCurrent(context), requestID == self.billsRequestID,
+                          !NetworkError.isCancellation(error), !Task.isCancelled else { throw CancellationError() }
                     let statement = try await self.cardWebBridge.bills(client: self.session.client, year: year, month: month)
+                    guard self.isCurrent(context), requestID == self.billsRequestID, !Task.isCancelled else {
+                        throw CancellationError()
+                    }
                     self.cardUsesWebKit = true
                     return statement
                 }
             }
-            guard generation == accountGeneration, requestID == billsRequestID else { return }
+            guard isCurrent(context), requestID == billsRequestID else { return }
             session.persistWebSession()
             billsCache[key] = result.bills
             truncatedCache[key] = result.truncated
@@ -1757,7 +1764,7 @@ final class PortalRepository {
             billsWarning = nil
             billsState = .loaded
         } catch {
-            guard generation == accountGeneration, requestID == billsRequestID else { return }
+            guard isCurrent(context), requestID == billsRequestID else { return }
             if NetworkError.isCancellation(error) {
                 billsState = billsCache[key] == nil ? .idle : .loaded
             } else if billsCache[key] == nil {
