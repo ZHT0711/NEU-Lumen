@@ -1,7 +1,7 @@
 import Foundation
 
 enum PortalLink {
-    static func resolve(_ raw: String, base: URL = URL(string: PortalClient.portalBase + "/")!) -> URL? {
+    static func resolve(_ raw: String, base: URL = URL(string: CampusPortalOrigin.base + "/")!) -> URL? {
         let value = HTMLInputFields.decode(raw).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, !value.hasPrefix("#") else { return nil }
         let fileExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "webp", "avif", "svg", "bmp", "heic", "htm", "html", "aspx", "jsp", "php", "do", "pdf"]
@@ -29,7 +29,7 @@ enum PortalLink {
 
     static func appURL(id: String) -> URL? {
         guard !id.isEmpty else { return nil }
-        var parts = URLComponents(string: PortalClient.portalBase + "/pages/mimipath/mimipath")!
+        var parts = URLComponents(string: CampusPortalOrigin.base + "/pages/mimipath/mimipath")!
         parts.queryItems = [URLQueryItem(name: "appId", value: id)]
         return parts.url
     }

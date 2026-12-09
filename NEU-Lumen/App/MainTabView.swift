@@ -2,30 +2,6 @@ import Observation
 import SwiftUI
 import UIKit
 
-enum AppTab: CaseIterable, Hashable {
-    case home, schedule, services, grades, profile
-
-    var title: String {
-        switch self {
-        case .home: "首页"
-        case .schedule: "课表"
-        case .services: "服务"
-        case .grades: "学习"
-        case .profile: "我的"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .home: "house.fill"
-        case .schedule: "calendar"
-        case .services: "square.grid.2x2.fill"
-        case .grades: "book.closed.fill"
-        case .profile: "person.fill"
-        }
-    }
-}
-
 extension UISelectionFeedbackGenerator {
     /// Use view-bound feedback when available, including on apps still targeting iOS 17.0.
     @MainActor static func campusSelection(in view: UIView) -> UISelectionFeedbackGenerator {
@@ -36,14 +12,6 @@ extension UISelectionFeedbackGenerator {
 
 @MainActor
 final class CampusMainTabController: UITabBarController, UITabBarControllerDelegate {
-    private enum ActivityDestination {
-        case reminders, widgetSettings, todaySchedule, exams, card, hosted(HostedActivityDestination)
-    }
-
-    private enum HostedActivityDestination {
-        case settings, service(NativeCampusService)
-    }
-
     private let environment: AppEnvironment
     private let sceneState: CampusSceneState
     private let navigation = CampusTabNavigation()
@@ -154,34 +122,10 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
     }
 
     private func route(_ url: URL) {
-        let parameters = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        let destination: ActivityDestination?
-        if url.host == "dynamic-island" || url.path == "/settings" {
-            destination = .hosted(.settings)
-        } else if url.host == "activity" {
-            switch url.path {
-            case "/card": destination = .card
-            case "/reminders": destination = .reminders
-            case "/widget-settings": destination = .widgetSettings
-            case "/exams": destination = .exams
-            case "/services":
-                navigation.selection = .services
-                let name = parameters.first { $0.name == "native" }?.value
-                destination = name.flatMap(NativeCampusService.init(rawValue:)).map { .hosted(.service($0)) }
-            case "/course":
-                navigation.selection = .schedule
-                destination = parameters.contains { $0.name == "today" && $0.value == "1" } ? .todaySchedule : nil
-            case "/profile":
-                navigation.selection = .profile
-                destination = nil
-            case "/learning":
-                navigation.selection = .grades
-                let section = parameters.first { $0.name == "section" }?.value
-                environment.pendingLearningSection = section == "grades" ? "成绩" : "作业"
-                destination = nil
-            default: destination = nil
-            }
-        } else { return }
+        guard let route = CampusActivityRoute.resolve(url) else { return }
+        if let tab = route.tab { navigation.selection = tab }
+        if let section = route.learningSection { environment.pendingLearningSection = section }
+        let destination = route.destination
 
         if let index = AppTab.allCases.firstIndex(of: navigation.selection), selectedIndex != index {
             selectedIndex = index
@@ -196,53 +140,14 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
         }
     }
 
-    private func showActivity(_ destination: ActivityDestination) {
+    private func showActivity(_ destination: CampusActivityRoute.Destination) {
         guard viewIfLoaded?.window != nil else { return }
-        let controller: UIViewController
-        switch destination {
-        case .reminders:
-            let reminders = CampusReminderController(environment: environment)
-            reminders.onClose = { [weak reminders] in reminders?.dismiss(animated: true) }
-            controller = UINavigationController(rootViewController: reminders)
-        case .widgetSettings:
-            let widgets = WidgetSettingsController(repository: environment.repository)
-            widgets.title = "小组件"
-            widgets.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done,
-                primaryAction: UIAction { [weak widgets] _ in widgets?.dismiss(animated: true) })
-            controller = UINavigationController(rootViewController: widgets)
-        case .todaySchedule:
-            let agenda = NativeAgendaController(environment: environment, sceneState: sceneState, showCoursesFirst: true)
-            agenda.onClose = { [weak agenda] in agenda?.dismiss(animated: true) }
-            controller = UINavigationController(rootViewController: agenda)
-        case .exams:
-            let exams = AcademicExamsController(environment: environment, sceneState: sceneState)
-            exams.onClose = { [weak exams] in exams?.dismiss(animated: true) }
-            controller = UINavigationController(rootViewController: exams)
-        case .card:
-            let card = CampusCardController(environment: environment, sceneState: sceneState)
-            card.onClose = { [weak card] in card?.dismiss(animated: true) }
-            controller = UINavigationController(rootViewController: card)
-        case .hosted(let page):
-            controller = host(NavigationStack {
-                activityContent(page)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") { [weak self] in self?.activityController?.dismiss(animated: true) }
-                        }
-                    }
-            })
-        }
+        let controller = CampusActivityAssembly(environment: environment, sceneState: sceneState)
+            .controller(for: destination) { [weak self] in self?.activityController?.dismiss(animated: true) }
         var presenter: UIViewController = self
         while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
         activityController = controller
         presenter.present(controller, animated: true)
-    }
-
-    @ViewBuilder private func activityContent(_ destination: HostedActivityDestination) -> some View {
-        switch destination {
-        case .settings: LiveActivitySettingsView()
-        case .service(let service): NativeServiceHost(initial: service)
-        }
     }
 
     private func controller(for tab: AppTab) -> UINavigationController {
@@ -250,31 +155,8 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
         let tabBarRequest: @MainActor (Bool, UUID) -> Void = { hidden, request in
             navigation.setBarHidden(hidden, for: tab, request: request)
         }
-        switch tab {
-        case .home:
-            let home = CampusHomeController(environment: environment, sceneState: sceneState, scrollActivity: scrollActivity,
-                tabBarRequest: tabBarRequest, select: { navigation.selection = $0 })
-            return CampusNavigationController(rootViewController: home)
-        case .schedule:
-            let schedule = CampusScheduleController(environment: environment, sceneState: sceneState, scrollActivity: scrollActivity)
-            return UINavigationController(rootViewController: schedule)
-        case .services:
-            return ServiceDirectoryController.navigation(environment: environment, sceneState: sceneState,
-                scrollActivity: scrollActivity, tabBarRequest: tabBarRequest)
-        case .grades:
-            return CampusLearningController.navigation(environment: environment, sceneState: sceneState,
-                                                       scrollActivity: scrollActivity)
-        case .profile:
-            let profile = CampusProfileController(environment: environment, sceneState: sceneState,
-                                                  scrollActivity: scrollActivity, tabBarRequest: tabBarRequest)
-            let controller = CampusNavigationController(rootViewController: profile)
-            controller.navigationBar.prefersLargeTitles = true
-            return controller
-        }
-    }
-
-    private func host<Content: View>(_ content: Content) -> UIViewController {
-        UIHostingController(rootView: CampusHostedContent(environment: environment, sceneState: sceneState, content: content))
+        return CampusTabAssembly.make(tab, environment: environment, sceneState: sceneState,
+            scrollActivity: scrollActivity, tabBarRequest: tabBarRequest, select: { navigation.selection = $0 })
     }
 }
 

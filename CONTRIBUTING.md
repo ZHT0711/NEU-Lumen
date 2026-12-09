@@ -16,6 +16,10 @@
 2. 打开 `NEU-Lumen.xcodeproj`，选择共享方案 `NEU-Lumen` 和一个 iPhone 模拟器，在 Xcode 中运行。
 3. 需要设备构建时，在仓库根目录运行 `bash build_ios_unsigned.sh`。输出为 `build/NEU-Lumen-iOS-unsigned.ipa`，安装到真机需要签名。
 
+## 代码放在哪里
+
+先看[应用架构与实际纵向样例](docs/architecture.md)。它给出五个标签的接线点、状态归属、功能间的依赖规则，以及新增页面时从路由到测试的完整路径。
+
 ## 运行检查
 
 可在仓库根目录先运行 Python 检查和工作流使用的部分 Node.js 检查。

@@ -34,15 +34,26 @@ private final class CampusRefreshLease: @unchecked Sendable {
     }
 }
 
+/// The background scheduler borrows the live graph; it must not own the application or create another session.
+@MainActor
+protocol CampusBackgroundContext: AnyObject {
+    var session: SessionStore { get }
+    var repository: PortalRepository { get }
+    var dynamicIslandStore: DynamicIslandStore { get }
+    var liveActivityManager: DynamicIslandActivityManager { get }
+    var liveActivityAccount: String? { get }
+    func liveActivityRequest(foreground: Bool, now: Date) -> DynamicIslandActivityManager.Request
+}
+
 @MainActor
 final class CampusBackgroundRefresh {
     static let shared = CampusBackgroundRefresh()
     static let identifier = "edu.neu.lumen.refresh"
-    private weak var environment: AppEnvironment?
+    private weak var environment: (any CampusBackgroundContext)?
     private var running = false
     private var scheduleTask: Task<Void, Never>?
 
-    func configure(environment: AppEnvironment) {
+    func configure(environment: any CampusBackgroundContext) {
         self.environment = environment
     }
 
@@ -88,7 +99,7 @@ final class CampusBackgroundRefresh {
         }
     }
 
-    private func refreshableActivity(_ environment: AppEnvironment, account: String) -> Activity<NEULumenActivityAttributes>? {
+    private func refreshableActivity(_ environment: any CampusBackgroundContext, account: String) -> Activity<NEULumenActivityAttributes>? {
         let settings = environment.dynamicIslandStore
         guard settings.enabled, settings.backgroundRefresh, ActivityAuthorizationInfo().areActivitiesEnabled else { return nil }
         return environment.liveActivityManager.refreshableActivity(for: account)
@@ -140,7 +151,7 @@ final class CampusBackgroundRefresh {
                   environment.liveActivityAccount == account, UIApplication.shared.applicationState != .active,
                   activitySettings.kind == activityKind,
                   self.refreshableActivity(environment, account: account) != nil else { return false }
-            let request = environment.liveActivityRequest(foreground: false)
+            let request = environment.liveActivityRequest(foreground: false, now: Date())
             await environment.liveActivityManager.synchronizeInBackground(request)
             return request.state?.isExpired(at: Date()) == false
         }

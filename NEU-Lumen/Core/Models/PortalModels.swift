@@ -1,5 +1,10 @@
 import Foundation
 
+/// Address shared by portal link values and the HTTP adapter. Resolving a link does not require a client.
+enum CampusPortalOrigin {
+    static let base = "https://personal.neu.edu.cn/portal"
+}
+
 /// 统一身份认证解析出的用户信息（来自门户首页 window.userInfoDSL）。
 struct PortalUser: Equatable, Codable {
     let uid: String
@@ -90,7 +95,7 @@ struct PortalApp: Identifiable, Hashable, Codable {
         if !mobileUrl.trimmingCharacters(in: .whitespaces).isEmpty { return withScheme(mobileUrl) }
         if !url.trimmingCharacters(in: .whitespaces).isEmpty { return withScheme(url) }
         if !appId.trimmingCharacters(in: .whitespaces).isEmpty {
-            return "\(PortalClient.portalBase)/pages/mimipath/mimipath?appId=\(appId)"
+            return "\(CampusPortalOrigin.base)/pages/mimipath/mimipath?appId=\(appId)"
         }
         return ""
     }

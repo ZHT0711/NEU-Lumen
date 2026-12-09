@@ -74,8 +74,7 @@ final class CampusRootController: UIViewController {
     }
 
     func open(_ url: URL) {
-        guard url.scheme == "neulumen", let host = url.host,
-              ["activity", "dynamic-island"].contains(host) else { return }
+        guard CampusActivityRoute.acceptsSceneURL(url) else { return }
         environment.pendingActivityURL = url
     }
 
