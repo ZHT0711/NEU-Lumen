@@ -165,6 +165,7 @@ class CampusListController: UITableViewController {
     private var hasRenderedOnce = false
 
     var usesServiceCards = false
+    var playsGenericActionSelectionFeedback: Bool { true }
 
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         guard usesServiceCards else { return }
@@ -265,7 +266,7 @@ class CampusListController: UITableViewController {
               let header = tableView.dequeueReusableHeaderFooterView(withIdentifier: "RichHeader") as? CampusSectionHeaderView else {
             return nil
         }
-        header.configure(section: model)
+        header.configure(section: model, playsSelectionFeedback: playsGenericActionSelectionFeedback)
         return header
     }
 
@@ -370,11 +371,11 @@ class CampusListController: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         switch sections[indexPath.section].rows[indexPath.row] {
-        case .text(_, _, _, _, _, _, _, let action?):
-            UISelectionFeedbackGenerator().selectionChanged()
-            action()
-        case .value(_, _, _, _, _, _, _, _, _, let action?):
-            UISelectionFeedbackGenerator().selectionChanged()
+        case .text(_, _, _, _, _, _, _, let action?),
+             .value(_, _, _, _, _, _, _, _, _, let action?):
+            if playsGenericActionSelectionFeedback {
+                UISelectionFeedbackGenerator().selectionChanged()
+            }
             action()
         default:
             break
@@ -598,6 +599,7 @@ private final class CampusSectionHeaderView: UITableViewHeaderFooterView {
     private let titleLabel = UILabel()
     private let actionButton = UIButton(type: .system)
     private var onTap: (() -> Void)?
+    private var playsSelectionFeedback = true
 
     override init(reuseIdentifier: String?) {
         super.init(reuseIdentifier: reuseIdentifier)
@@ -613,8 +615,11 @@ private final class CampusSectionHeaderView: UITableViewHeaderFooterView {
         titleLabel.accessibilityTraits.insert(.header)
 
         actionButton.addAction(UIAction { [weak self] _ in
-            UISelectionFeedbackGenerator().selectionChanged()
-            self?.onTap?()
+            guard let self else { return }
+            if self.playsSelectionFeedback {
+                UISelectionFeedbackGenerator().selectionChanged()
+            }
+            self.onTap?()
         }, for: .primaryActionTriggered)
         actionButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -640,7 +645,8 @@ private final class CampusSectionHeaderView: UITableViewHeaderFooterView {
 
     required init?(coder: NSCoder) { nil }
 
-    func configure(section: CampusListSection) {
+    func configure(section: CampusListSection, playsSelectionFeedback: Bool) {
+        self.playsSelectionFeedback = playsSelectionFeedback
         titleLabel.text = section.title
         let prominent = section.icon != nil || section.headerActionTitle != nil || section.headerSymbol != nil || section.headerMenu != nil
         titleLabel.font = AppTheme.font(prominent ? .headline : .subheadline, weight: prominent ? .bold : .semibold)

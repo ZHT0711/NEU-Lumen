@@ -23,6 +23,8 @@ struct ScheduleView: UIViewControllerRepresentable {
 }
 
 final class CampusScheduleController: CampusListController, UIAdaptivePresentationControllerDelegate {
+    override var playsGenericActionSelectionFeedback: Bool { false }
+
     private let environment: AppEnvironment
     private let sceneState: CampusSceneState
     private let tabScrollActivity: TabBarScrollActivity?
@@ -75,7 +77,6 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         add.accessibilityLabel = "添加日程"
         let refresh = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"),
             primaryAction: UIAction { [weak self] _ in
-                UISelectionFeedbackGenerator().selectionChanged()
                 self?.startWeekLoad(force: true)
             })
         refresh.accessibilityLabel = "刷新课表"
@@ -127,17 +128,11 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
               scrollActivity: tabScrollActivity)
     }
 
-    private func shiftWeek(_ offset: Int?) {
-        UISelectionFeedbackGenerator().selectionChanged()
-        weekOffset = offset.map { weekOffset + $0 } ?? 0
-        observedSunday = weekStartSunday
-        render()
-        startWeekLoad()
-    }
-
     private func jumpToWeek(_ target: Int) {
+        let newOffset = target - currentWeekNumber
+        guard newOffset != weekOffset else { return }
+        weekOffset = newOffset
         UISelectionFeedbackGenerator().selectionChanged()
-        weekOffset = target - currentWeekNumber
         observedSunday = weekStartSunday
         render()
         startWeekLoad()
@@ -253,9 +248,6 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
             week: week,
             current: current,
             notes: notes,
-            previous: { [weak self] in self?.shiftWeek(-1) },
-            next: { [weak self] in self?.shiftWeek(1) },
-            today: { [weak self] in self?.shiftWeek(nil) },
             selectWeek: { [weak self] in self?.jumpToWeek($0) }
         )
 
@@ -322,12 +314,11 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
 
 private final class TimetableWeekHeaderView: UIView {
     init(week: Int, current: Int, notes: [(String, UIColor)],
-         previous: @escaping () -> Void, next: @escaping () -> Void, today: @escaping () -> Void,
          selectWeek: @escaping (Int) -> Void) {
         super.init(frame: .zero)
         backgroundColor = .clear
 
-        let left = navButton("上一周", symbol: "chevron.left", run: previous)
+        let left = navButton("上一周", symbol: "chevron.left") { selectWeek(week - 1) }
         left.isEnabled = week > 1
 
         var titleConfig = UIButton.Configuration.plain()
@@ -378,14 +369,14 @@ private final class TimetableWeekHeaderView: UIView {
         centerStack.alignment = .center
         centerStack.spacing = 2
 
-        let right = navButton("下一周", symbol: "chevron.right", run: next)
+        let right = navButton("下一周", symbol: "chevron.right") { selectWeek(week + 1) }
         var trailingControls: [UIView] = [right]
         if week != current {
             var pillStyle = UIButton.Configuration.tinted()
             pillStyle.title = "今天"
             pillStyle.cornerStyle = .capsule
             pillStyle.buttonSize = .mini
-            let jump = UIButton(configuration: pillStyle, primaryAction: UIAction { _ in today() })
+            let jump = UIButton(configuration: pillStyle, primaryAction: UIAction { _ in selectWeek(current) })
             jump.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
             trailingControls.append(jump)
         }
@@ -682,10 +673,7 @@ private final class TimetableBlockButton: UIButton {
         }
         accessibilityLabel = "\(day)，\(exam ? "考试：" : "")\(occurrence.slot.name)，\(time)，\(occurrence.slot.room)"
         accessibilityHint = "打开安排详情"
-        addAction(UIAction { _ in
-            UISelectionFeedbackGenerator().selectionChanged()
-            open(occurrence)
-        }, for: .primaryActionTriggered)
+        addAction(UIAction { _ in open(occurrence) }, for: .primaryActionTriggered)
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (button: TimetableBlockButton, _) in
             button.updateAppearance()

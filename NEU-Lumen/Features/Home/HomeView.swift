@@ -3,6 +3,8 @@ import UIKit
 
 /// 首页仪表盘：账户速览、今日课表、常用应用和校园资讯。
 final class CampusHomeController: CampusListController {
+    override var playsGenericActionSelectionFeedback: Bool { false }
+
     private let environment: AppEnvironment
     private let sceneState: CampusSceneState
     private let tabScrollActivity: TabBarScrollActivity
@@ -36,7 +38,6 @@ final class CampusHomeController: CampusListController {
         })
     private lazy var refreshButton: UIBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"),
         primaryAction: UIAction { [weak self] _ in
-            UISelectionFeedbackGenerator().selectionChanged()
             self?.startRefresh(force: true)
         })
 
@@ -272,7 +273,9 @@ final class CampusHomeController: CampusListController {
         }
         let sizes = [4, 8].map { option in
             UIAction(title: "\(option) 个常用应用", state: option == count ? .on : .off) { [weak self] _ in
-                self?.quickServiceCount = option
+                guard let self, HomeQuickServiceCount.normalized(self.quickServiceCount) != option else { return }
+                self.quickServiceCount = option
+                UISelectionFeedbackGenerator.campusSelection(in: self.view).selectionChanged()
             }
         }
         let menu = UIMenu(children: [
@@ -630,7 +633,6 @@ private final class CampusHomeHeader: UIView {
     }
 
     @objc private func tapped() {
-        UISelectionFeedbackGenerator().selectionChanged()
         openPortal()
     }
 
@@ -766,7 +768,6 @@ private final class CampusHomeCourseRow: UIControl {
     }
 
     @objc private func trigger() {
-        UISelectionFeedbackGenerator().selectionChanged()
         action()
     }
 }
@@ -838,7 +839,6 @@ private final class CampusHomeTodoRow: UIControl {
     }
 
     @objc private func activate() {
-        UISelectionFeedbackGenerator().selectionChanged()
         open()
     }
 }
@@ -1063,7 +1063,6 @@ private final class FavoriteAppTile: UIControl {
     }
 
     @objc private func activate() {
-        UISelectionFeedbackGenerator().selectionChanged()
         onTap?()
     }
 }
@@ -1137,7 +1136,6 @@ private final class CampusHomeNewsButton: UIControl {
     }
 
     @objc private func activate() {
-        UISelectionFeedbackGenerator().selectionChanged()
         open()
     }
 }
