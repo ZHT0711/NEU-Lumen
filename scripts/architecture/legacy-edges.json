@@ -1,0 +1,205 @@
+{
+  "NEU-Lumen/Components/ServiceAppIcon.swift": {
+    "direct-system-io: URLSession": 2
+  },
+  "NEU-Lumen/Core/Models/AcademicResponse.swift": {
+    "pure-outward: NetworkError": 6
+  },
+  "NEU-Lumen/Core/Models/BrowserDownloadFiles.swift": {
+    "direct-system-io: FileHandle": 1,
+    "direct-system-io: FileManager": 1,
+    "pure-file-read: Data(contentsOf:)": 1,
+    "pure-import: CryptoKit": 1
+  },
+  "NEU-Lumen/Core/Models/CGAssignments.swift": {
+    "pure-outward: NetworkError": 4
+  },
+  "NEU-Lumen/Core/Models/CampusWidgetSnapshot.swift": {
+    "direct-system-io: FileManager": 2,
+    "pure-file-read: Data(contentsOf:)": 1
+  },
+  "NEU-Lumen/Core/Models/CardBalanceDocument.swift": {
+    "pure-outward: NetworkError": 1
+  },
+  "NEU-Lumen/Core/Models/CourseModels.swift": {
+    "pure-outward: Semester": 3
+  },
+  "NEU-Lumen/Core/Models/IndoorNavigation.swift": {
+    "pure-file-read: Data(contentsOf:)": 2
+  },
+  "NEU-Lumen/Core/Models/LearningAssignments.swift": {
+    "pure-outward: NetworkError": 6
+  },
+  "NEU-Lumen/Core/Models/LearningBrowserProfiles.swift": {
+    "direct-system-io: UserDefaults": 2,
+    "pure-import: WebKit": 1
+  },
+  "NEU-Lumen/Core/Models/LiveActivityData.swift": {
+    "pure-outward: Semester": 4
+  },
+  "NEU-Lumen/Core/Models/LiveActivityPresentation.swift": {
+    "pure-import: CoreGraphics": 1
+  },
+  "NEU-Lumen/Core/Models/NativeAffairsCatalog.swift": {
+    "pure-outward: NetworkError": 3
+  },
+  "NEU-Lumen/Core/Models/NativeMail.swift": {
+    "pure-outward: NetworkError": 3
+  },
+  "NEU-Lumen/Core/Models/PersonalBackup.swift": {
+    "pure-outward: SemesterConfiguration": 1
+  },
+  "NEU-Lumen/Core/Services/AcademicExamAlarmStore.swift": {
+    "core-to-presentation: AppTheme": 1
+  },
+  "NEU-Lumen/Core/Services/NativeMailStore.swift": {
+    "core-to-presentation: CampusBrowserLogin": 2,
+    "core-to-presentation: PortalBrowser": 3
+  },
+  "NEU-Lumen/Core/Services/PortalRepository.swift": {
+    "core-to-presentation: PortalBrowser": 4,
+    "core-to-presentation: ScheduledLiveActivitySelection": 2
+  },
+  "NEU-Lumen/Features/Academic/AcademicCalendarView.swift": {
+    "sibling-feature: PortalWebViewScreen": 1
+  },
+  "NEU-Lumen/Features/Academic/AcademicExamAlarmView.swift": {
+    "direct-singleton: AcademicExamAlarmStore.shared": 3
+  },
+  "NEU-Lumen/Features/Academic/AcademicServicesView.swift": {
+    "sibling-feature: NativeServiceWebLink": 2,
+    "sibling-feature: PortalBrowserController": 1,
+    "sibling-feature: PortalWebViewScreen": 1,
+    "sibling-feature: ScheduledLiveActivitySelection": 1
+  },
+  "NEU-Lumen/Features/Academic/AcademicWebSyncSheet.swift": {
+    "sibling-feature: CampusBrowserLogin": 2
+  },
+  "NEU-Lumen/Features/Academic/PersonalAcademicProgramView.swift": {
+    "sibling-feature: NativeServiceWebLink": 5,
+    "sibling-feature: PortalWebViewScreen": 2
+  },
+  "NEU-Lumen/Features/Card/CardView.swift": {
+    "sibling-feature: PortalBrowserController": 1,
+    "sibling-feature: PortalBrowserRequest": 1
+  },
+  "NEU-Lumen/Features/Card/NativeECodeView.swift": {
+    "sibling-feature: PortalBrowser": 3
+  },
+  "NEU-Lumen/Features/Grades/GradesView.swift": {
+    "sibling-feature: AcademicPlanView": 1,
+    "sibling-feature: GradeAnalysisController": 1,
+    "sibling-feature: PortalBrowserController": 1,
+    "sibling-feature: PortalBrowserRequest": 1
+  },
+  "NEU-Lumen/Features/Home/HomeView.swift": {
+    "direct-system-io: UserDefaults": 4,
+    "sibling-feature: FavoritesController": 1
+  },
+  "NEU-Lumen/Features/Profile/CampusExploreContent.swift": {
+    "sibling-feature: CampusJourneyController": 1,
+    "sibling-feature: CampusMapController": 1,
+    "sibling-feature: IndoorNavigationController": 1
+  },
+  "NEU-Lumen/Features/Profile/ProfileView.swift": {
+    "direct-system-io: UserDefaults": 2,
+    "sibling-feature: CampusIntelligenceSettingsController": 1,
+    "sibling-feature: CampusReminderController": 1,
+    "sibling-feature: CampusWebLoginController": 1,
+    "sibling-feature: LiveActivitySettingsView": 1
+  },
+  "NEU-Lumen/Features/Profile/WebDAVBackupView.swift": {
+    "construct-adapter: WebDAVBackupClient": 3,
+    "direct-singleton: SemesterSettings.shared": 4,
+    "direct-system-io: UserDefaults": 2
+  },
+  "NEU-Lumen/Features/Schedule/CourseDetails.swift": {
+    "sibling-feature: CampusJourneyController": 1,
+    "sibling-feature: IndoorNavigationController": 1,
+    "sibling-feature: ScheduledLiveActivitySelection": 1
+  },
+  "NEU-Lumen/Features/Schedule/ScheduleSettingsSheet.swift": {
+    "direct-singleton: SemesterSettings.shared": 5
+  },
+  "NEU-Lumen/Features/Schedule/ScheduleView.swift": {
+    "sibling-feature: AcademicExamsController": 1
+  },
+  "NEU-Lumen/Features/Services/CampusJourneyView.swift": {
+    "direct-singleton: CampusMapProjection.shared": 3,
+    "direct-singleton: PathlyClient.shared": 1,
+    "direct-system-io: UserDefaults": 2
+  },
+  "NEU-Lumen/Features/Services/CampusReminderView.swift": {
+    "direct-singleton: CampusBackgroundRefresh.shared": 5
+  },
+  "NEU-Lumen/Features/Services/FavoritesEditor.swift": {
+    "direct-system-io: UserDefaults": 2
+  },
+  "NEU-Lumen/Features/Services/IndoorNavigationView.swift": {
+    "direct-singleton: PathlyClient.shared": 1,
+    "direct-system-io: UserDefaults": 1
+  },
+  "NEU-Lumen/Features/Services/IndoorRouteMap.swift": {
+    "direct-singleton: PathlyClient.shared": 2
+  },
+  "NEU-Lumen/Features/Services/JourneyDoorPicker.swift": {
+    "direct-singleton: CampusMapProjection.shared": 2
+  },
+  "NEU-Lumen/Features/Services/NativeAffairsDirectoryView.swift": {
+    "sibling-feature: PortalWebViewScreen": 1
+  },
+  "NEU-Lumen/Features/Services/NativeAgendaView.swift": {
+    "sibling-feature: AcademicCalendarController": 1,
+    "sibling-feature: AcademicWebSyncSheet": 1,
+    "sibling-feature: AddEventController": 1,
+    "sibling-feature: CourseDetailController": 1,
+    "sibling-feature: PortalBrowserController": 1,
+    "sibling-feature: SystemCalendarController": 1,
+    "sibling-feature: SystemEventNavigationController": 1
+  },
+  "NEU-Lumen/Features/Services/NativeCampusMapView.swift": {
+    "direct-singleton: CampusMapProjection.shared": 3
+  },
+  "NEU-Lumen/Features/Services/NativeCampusPages.swift": {
+    "sibling-feature: PortalBrowser": 2,
+    "sibling-feature: PortalBrowserController": 1,
+    "sibling-feature: PortalBrowserRequest": 1,
+    "sibling-feature: PortalWebViewScreen": 1
+  },
+  "NEU-Lumen/Features/Services/NativeGradeAnalysisView.swift": {
+    "sibling-feature: AcademicPlanView": 1
+  },
+  "NEU-Lumen/Features/Services/NativeLibraryView.swift": {
+    "sibling-feature: PortalBrowser": 3,
+    "sibling-feature: PortalWebView": 1,
+    "sibling-feature: PortalWebViewScreen": 1
+  },
+  "NEU-Lumen/Features/Services/NativeMailView.swift": {
+    "direct-singleton: BrowserDownloadStore.shared": 3,
+    "sibling-feature: BrowserDownloadsView": 3
+  },
+  "NEU-Lumen/Features/Services/NativeNewsView.swift": {
+    "sibling-feature: PortalBrowserController": 1
+  },
+  "NEU-Lumen/Features/Services/NativeServiceDocumentView.swift": {
+    "sibling-feature: PortalBrowser": 1
+  },
+  "NEU-Lumen/Features/Services/NativeServicesCarousel.swift": {
+    "sibling-feature: AcademicCenterView": 1,
+    "sibling-feature: BrowserDownloadsView": 1,
+    "sibling-feature: PortalBrowser": 1,
+    "sibling-feature: PortalWebViewScreen": 1
+  },
+  "NEU-Lumen/Features/Services/NativeVPNView.swift": {
+    "direct-system-io: UserDefaults": 1,
+    "sibling-feature: PortalBrowserController": 2
+  },
+  "NEU-Lumen/Features/Web/BrowserDownloadsView.swift": {
+    "direct-singleton: BrowserDownloadStore.shared": 1
+  },
+  "NEU-Lumen/Features/Web/PortalWebView.swift": {
+    "direct-singleton: BrowserDownloadStore.shared": 9,
+    "direct-system-io: UserDefaults": 2,
+    "sibling-feature: NativeServiceDocumentView": 1
+  }
+}

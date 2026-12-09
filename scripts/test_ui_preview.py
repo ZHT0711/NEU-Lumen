@@ -58,8 +58,9 @@ class UIPreviewTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name)
+        # The synthetic full capture and the verifier must agree, even on a nightly PR runner.
         self.env = {'GITHUB_REPOSITORY': 'owner/repo', 'GITHUB_SHA': 'a' * 40,
-                    'GITHUB_RUN_ID': '123', 'GITHUB_RUN_NUMBER': '45'}
+                    'GITHUB_RUN_ID': '123', 'GITHUB_RUN_NUMBER': '45', 'UI_PREVIEW_PROFILE': 'full'}
         for name in preview.SCREENSHOTS:
             (self.path / name).write_bytes(png())
         for name in preview.CHECKS:
@@ -89,6 +90,7 @@ class UIPreviewTests(unittest.TestCase):
         (self.path / 'haptics-content-checks.txt').write_text('\n'.join(preview.HAPTIC_OCR_PASSES))
         (self.path / 'simulator-device.json').write_text(json.dumps({'name': 'iPhone', 'runtime': 'iOS-test'}))
 
+    @patch.dict(os.environ, {'UI_PREVIEW_PROFILE': 'nightly'})
     def test_package_provenance_and_allowlist(self):
         (self.path / 'server.log').write_text('not a release asset')
         (self.path / 'old-user-screenshot.jpg').write_bytes(b'old')

@@ -2,11 +2,11 @@ import Observation
 import UIKit
 
 final class WidgetSettingsController: UITableViewController {
-    private let repository: PortalRepository
+    private let repository: any WidgetSharingSettingsAccess
     private let sharing = UISwitch()
     private var sharingError: String?
 
-    init(repository: PortalRepository) {
+    init(repository: any WidgetSharingSettingsAccess) {
         self.repository = repository
         super.init(style: .insetGrouped)
     }

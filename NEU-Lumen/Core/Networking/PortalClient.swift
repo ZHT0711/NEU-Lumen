@@ -4,7 +4,7 @@ import Foundation
 /// 逻辑与 NEUPortal（Flutter 版）portal_client.dart 一致：
 /// 手动重定向 + Cookie 罐，保证 CASTGC / SESS_ID 正确跨域传递。
 final class PortalClient {
-    static let portalBase = "https://personal.neu.edu.cn/portal"
+    static let portalBase = CampusPortalOrigin.base
     static let jwxtBase = "https://jwxt.neu.edu.cn"
 
     private let http: HTTPClient
