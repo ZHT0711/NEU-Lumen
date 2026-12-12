@@ -137,7 +137,7 @@ extension PortalRepository {
             assignmentSections[platform] = assignmentReports[platform]?.sections(for: platform)
             assignmentStates[platform] = .loaded
         }
-        let start = Semester.weekStart(forDay: Date())
+        let start = Semester.weekStart(of: Semester.displayWeekNumber(containing: Date()))
         var items: [CourseOccurrence] = []
         for day in [1, 2, 4] {
             let date = Calendar.current.date(byAdding: .day, value: day, to: start)!
@@ -355,6 +355,9 @@ private final class FixtureSceneDelegate: UIResponder, UIWindowSceneDelegate {
           rootTypes == expectedRoots else {
         throw NetworkError(message: "UIKit tabs: selected=\(result.selectedIndex), count=\(tabs.count), titles=\(titles), roots=\(rootTypes)")
     }
+    guard let schedule = roots[1] as? CampusScheduleController, schedule.verifyDayNavigation() else {
+        throw NetworkError(message: "Daily timetable selection, Sunday rollover or return to today failed")
+    }
 }
 
 struct NativeMailNavigationFixture: View {
@@ -482,7 +485,7 @@ struct UIValidationRoot: View {
                         }
                         if screen == "home" { try verifyUIKitTabs() }
                         if screen == "schedule" {
-                            let week = Semester.weekStart(forDay: Date())
+                            let week = Semester.weekStart(of: Semester.displayWeekNumber(containing: Date()))
                             let placements = environment.repository.displayWeekSnapshot(starting: week).days.flatMap(\.placements)
                             guard let exam = placements.first(where: { $0.occurrence.slot.examID == "fixture-timetable:exam" }),
                                   exam.firstPeriod == 5, exam.lastPeriod == 6,
@@ -1152,6 +1155,31 @@ def service_fixture(relative, signature, insertion, extension=''):
         raise RuntimeError(f'Native service fixture hook changed: {signature}')
     path.write_text(source.replace(signature, signature + insertion) + extension, encoding='utf-8')
 
+service_fixture('NEU-Lumen/Features/Schedule/ScheduleView.swift', 'import EventKit', '', r'''
+
+extension CampusScheduleController {
+    // Exercise the existing, inactive tab without fetching data or changing the visible home screen.
+    func verifyDayNavigation() -> Bool {
+        loadViewIfNeeded()
+        guard !active, !isDaily, let sunday = weekDates.last else { return false }
+        mode.selectedSegmentIndex = 1
+        mode.sendActions(for: .valueChanged)
+        guard isDaily, daySwipes.count == 2, daySwipes.allSatisfy({ $0.isEnabled }),
+              case let .customView(strip, _) = scheduleSections[1].rows[0],
+              let buttons = (strip as? UIStackView)?.arrangedSubviews as? [UIButton],
+              buttons.count == 7 else { return false }
+        buttons[6].sendActions(for: .primaryActionTriggered)
+        guard selectedDate == sunday, let monday = Calendar.current.date(byAdding: .day, value: 1, to: sunday) else { return false }
+        selectDay(monday)
+        guard selectedDate == monday, weekOffset == 1, weekTask == nil else { return false }
+        changeWeek(.today)
+        guard weekOffset == 0, Calendar.current.isDateInToday(selectedDate), isDaily else { return false }
+        showToday()
+        return !isDaily && daySwipes.allSatisfy { !$0.isEnabled } && weekTask == nil
+    }
+}
+''')
+
 service_fixture('NEU-Lumen/Features/Academic/PersonalAcademicProgramView.swift',
                 'func load(session: SessionStore, program: PersonalAcademicProgram? = nil) async {', r'''
         if ProcessInfo.processInfo.arguments.contains("--screen=academic-plan") {
@@ -1457,8 +1485,20 @@ extension NativeServiceScrubberControl {
         let control = NativeServiceScrubberControl()
         control.frame = CGRect(x: 0, y: 0, width: 120, height: 44)
         control.semanticContentAttribute = .forceLeftToRight
+        control.title.font = .systemFont(ofSize: 17, weight: .semibold)
+        control.layoutIfNeeded()
+        guard !control.title.isHidden, control.chevron.image != nil, !control.chevron.isHidden,
+              control.chevron.frame.minX > control.title.frame.maxX,
+              control.bounds.contains(control.chevron.frame),
+              !control.chevron.isUserInteractionEnabled, !control.chevron.isAccessibilityElement else { return false }
         guard control.index(at: -4) == 0, control.index(at: 60) == 6, control.index(at: 124) == 11 else { return false }
         control.semanticContentAttribute = .forceRightToLeft
+        control.title.font = .systemFont(ofSize: 48)
+        control.setNeedsLayout()
+        control.layoutIfNeeded()
+        guard control.title.isHidden, !control.symbol.isHidden, !control.chevron.isHidden,
+              control.chevron.frame.maxX < control.symbol.frame.minX,
+              control.bounds.contains(control.chevron.frame) else { return false }
         guard control.index(at: 0) == 11, control.index(at: 120) == 0 else { return false }
         var changes: [NativeCampusService] = []
         control.onSelect = { changes.append($0) }

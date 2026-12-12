@@ -38,6 +38,18 @@ precondition(CampusReminderPolicy.planned([item("grade", midday, .grades)], pref
 let timed = CampusReminderPolicy.timed(id: "assignment", kind: .assignment, title: "合成作业", body: "", event: later.fireAt, lead: 15, destination: "learning")
 precondition(timed.fireAt == later.fireAt.addingTimeInterval(-900) && timed.eventAt == later.fireAt)
 precondition(timed.url.absoluteString == "neulumen://activity/learning")
+let gradeURL = "neulumen://activity/learning?section=grades"
+var grade = item("change:grades:fixture", soon.fireAt, .grades)
+grade.destination = "learning"
+precondition(grade.url.absoluteString == gradeURL, "A saved grade reminder should open grades")
+precondition(CampusReminderCandidate.openURL(id: grade.id, kind: nil, destination: "learning").absoluteString == gradeURL,
+             "An older delivered grade notification can outlive its history row")
+grade.id = "personal:fixture"
+precondition(grade.url.absoluteString == gradeURL, "A snoozed legacy grade reminder retains its kind")
+precondition(CampusReminderCandidate.openURL(id: grade.id, kind: nil, destination: "learning") == timed.url,
+             "An unrelated learning reminder should keep opening assignments")
+precondition(CampusReminderCandidate.openURL(id: grade.id, kind: nil, destination: "grades").absoluteString == gradeURL,
+             "New grade notifications must not depend on saved history")
 var route = soon; route.destination = "mail"
 precondition(route.url.absoluteString == "neulumen://activity/services?native=mail")
 route.destination = "https://external.invalid"

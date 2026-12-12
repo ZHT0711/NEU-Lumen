@@ -21,6 +21,7 @@ final class NativeServiceScrubberControl: UIControl {
     private static let segmentGap: CGFloat = 2
     private let title = UILabel()
     private let symbol = UIImageView()
+    private let chevron = UIImageView()
     private let segments = NativeServiceScrubberControl.services.map { _ in UIView() }
     private var selectedIndex = 0
     private var previewIndex: Int?
@@ -42,11 +43,17 @@ final class NativeServiceScrubberControl: UIControl {
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (control: NativeServiceScrubberControl, _) in
             control.setNeedsLayout()
         }
-        symbol.contentMode = .center
+        symbol.contentMode = .scaleAspectFit
         symbol.tintColor = .label
         symbol.isAccessibilityElement = false
+        chevron.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold))
+        chevron.contentMode = .scaleAspectFit
+        chevron.tintColor = .secondaryLabel
+        chevron.isAccessibilityElement = false
+        chevron.isUserInteractionEnabled = false
         addSubview(title)
         addSubview(symbol)
+        addSubview(chevron)
         for segment in segments {
             segment.isUserInteractionEnabled = false
             segment.layer.cornerRadius = 1.5
@@ -81,14 +88,20 @@ final class NativeServiceScrubberControl: UIControl {
             segment.center = CGPoint(x: (segmentWidth + gap) * CGFloat(column) + segmentWidth / 2, y: trackY)
         }
         let height = max(0, trackY - 5)
+        let chevronWidth: CGFloat = 12
+        let spacing: CGFloat = 5
+        let symbolWidth: CGFloat = 24
+        chevron.isHidden = bounds.width < symbolWidth + spacing + chevronWidth
+        let availableWidth = bounds.width - (chevron.isHidden ? 0 : spacing + chevronWidth)
         let size = title.sizeThatFits(CGSize(width: .greatestFiniteMagnitude, height: height))
-        title.isHidden = size.width > bounds.width || size.height > height
-        title.frame = CGRect(x: 0, y: 0, width: bounds.width, height: height)
-        title.textAlignment = direction == .rightToLeft ? .right : .left
+        title.isHidden = size.width > availableWidth || size.height > height
         symbol.isHidden = !title.isHidden
-        let symbolSize = min(24, bounds.width)
-        symbol.frame = CGRect(x: direction == .rightToLeft ? bounds.width - symbolSize : 0,
-                              y: 0, width: symbolSize, height: height)
+        let width = min(availableWidth, title.isHidden ? symbolWidth : ceil(size.width))
+        let rtl = direction == .rightToLeft
+        title.frame = CGRect(x: rtl ? bounds.width - width : 0, y: 0, width: width, height: height)
+        symbol.frame = title.frame
+        let chevronX = rtl ? title.frame.minX - spacing - chevronWidth : title.frame.maxX + spacing
+        chevron.frame = CGRect(x: chevronX, y: 0, width: chevronWidth, height: height)
     }
 
     func updateSelection(_ service: NativeCampusService) {

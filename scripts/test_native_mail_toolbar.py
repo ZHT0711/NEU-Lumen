@@ -115,11 +115,21 @@ class NativeMailToolbarTests(unittest.TestCase):
 
     def test_dynamic_title_falls_back_to_symbol_in_bounded_toolbar(self):
         self.assertIn("title.adjustsFontForContentSizeCategory = true", self.scrubber)
-        self.assertIn("title.isHidden = size.width > bounds.width || size.height > height", self.scrubber)
+        self.assertIn("title.isHidden = size.width > availableWidth || size.height > height", self.scrubber)
         self.assertIn("symbol.isHidden = !title.isHidden", self.scrubber)
         self.assertIn("UIImage(systemName: current.symbol", self.scrubber)
         self.assertIn(".fixedSize(horizontal: false, vertical: true)", self.batch)
         self.assertIn("minHeight: 44", self.batch)
+
+    def test_service_title_has_a_noninteractive_disclosure_cue(self):
+        self.assertIn('UIImage(systemName: "chevron.down"', self.scrubber)
+        self.assertIn("addSubview(chevron)", self.scrubber)
+        self.assertIn("chevron.isAccessibilityElement = false", self.scrubber)
+        self.assertIn("chevron.isUserInteractionEnabled = false", self.scrubber)
+        self.assertIn("availableWidth = bounds.width -", self.scrubber)
+        self.assertIn("symbol.frame = title.frame", self.scrubber)
+        self.assertIn("title.frame.minX - spacing - chevronWidth", self.scrubber)
+        self.assertIn("title.frame.maxX + spacing", self.scrubber)
 
     def test_indicator_width_arithmetic_on_narrow_screens(self):
         # This is a layout arithmetic model, not executed Swift or pixel evidence.

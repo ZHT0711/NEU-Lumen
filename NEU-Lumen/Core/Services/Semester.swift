@@ -98,6 +98,16 @@ enum Semester {
         weekStart(of: weekNumberOf(day))
     }
 
+    /// 界面从周一排到周日；门户的周日键本身已属于下一次请求。
+    static func displayWeekNumber(containing date: Date) -> Int {
+        weekNumberOf(date) - (Calendar.current.component(.weekday, from: date) == 1 ? 1 : 0)
+    }
+
+    static func displayDate(in week: Int, matching date: Date) -> Date {
+        let offset = (Calendar.current.component(.weekday, from: date) + 5) % 7 + 1
+        return Calendar.current.date(byAdding: .day, value: offset, to: weekStart(of: week))!
+    }
+
     static func isExamWeek(_ week: Int) -> Bool {
         week > teachingWeeks && week <= totalWeeks
     }

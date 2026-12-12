@@ -164,7 +164,7 @@ struct LiveActivitySchedule {
             append("监考", slot.teacher)
         } else if slot.kind != "custom" {
             append("教师", slot.teacher)
-            let week = Semester.weekNumberOf(item.occurrence.date)
+            let week = Semester.displayWeekNumber(containing: item.occurrence.date)
             var teaching = (1...Semester.totalWeeks).contains(week) ? "第\(week)周" : "非教学周"
             if let first = Semester.periodStarts.firstIndex(of: slot.startMinutes),
                let last = Semester.periodEnds.firstIndex(of: slot.endMinutes), first <= last {
@@ -188,7 +188,8 @@ struct LiveActivityAssignments {
     struct Item {
         let id: String
         let title: String
-        let platform: String
+        let source: LearningPlatform
+        var platform: String { source.title }
         let deadline: Date?
         let completed: Bool
     }
@@ -197,6 +198,9 @@ struct LiveActivityAssignments {
     let hasUnreadData: Bool
     let loadedPlatformCount: Int
     var pending: [Item] { items.filter { !$0.completed } }
+    var pendingCounts: [LearningPlatform: Int] {
+        pending.reduce(into: [:]) { counts, item in counts[item.source, default: 0] += 1 }
+    }
     var completedCount: Int { items.filter(\.completed).count }
     var pendingText: String? {
         guard hasLoadedData, !items.isEmpty || !hasUnreadData else { return nil }
@@ -222,7 +226,7 @@ struct LiveActivityAssignments {
             for assignment in cg.assignments where !assignment.history {
                 guard assignment.loaded, assignment.problemCount > 0,
                       assignment.problems.count >= assignment.problemCount else { unread = true; continue }
-                rows.append(.init(id: "cg." + assignment.id, title: assignment.title, platform: LearningPlatform.cg.title,
+                rows.append(.init(id: "cg." + assignment.id, title: assignment.title, source: .cg,
                                   deadline: assignment.deadline, completed: assignment.isComplete))
             }
         }
@@ -238,7 +242,7 @@ struct LiveActivityAssignments {
                 guard assignment.completed || (!assignment.statusText.contains("待确认") && !assignment.statusText.contains("未读取")) else {
                     unread = true; continue
                 }
-                rows.append(.init(id: platform.rawValue + "." + assignment.id, title: assignment.title, platform: platform.title,
+                rows.append(.init(id: platform.rawValue + "." + assignment.id, title: assignment.title, source: platform,
                                   deadline: assignment.deadline, completed: assignment.completed))
             }
         }

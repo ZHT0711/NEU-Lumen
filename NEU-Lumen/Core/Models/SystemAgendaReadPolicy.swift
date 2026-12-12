@@ -10,6 +10,13 @@ struct SystemAgendaItem: Identifiable, Sendable {
     let source: String
     let isReminder: Bool
     var eventID: String? = nil
+
+    func occurs(on day: Date, calendar: Calendar = .current) -> Bool {
+        if calendar.isDate(date, inSameDayAs: day) { return true }
+        guard !isReminder, let end else { return false }
+        let midnight = calendar.startOfDay(for: day)
+        return date < midnight && end > midnight
+    }
 }
 
 struct SystemAgendaQuery: Hashable, Sendable {

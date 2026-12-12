@@ -7,6 +7,26 @@ let calendar = Calendar.current
 let sunday = day("2026-09-27")
 let first = day("2026-09-28")
 let end = day("2026-10-05")
+// The display week runs Monday through Sunday even though the portal key is Sunday.
+let displayWeek = Semester.displayWeekNumber(containing: first)
+precondition(Semester.weekStart(of: displayWeek) == sunday)
+for offset in 0..<7 {
+    let date = calendar.date(byAdding: .day, value: offset, to: first)!
+    precondition(Semester.displayWeekNumber(containing: date) == displayWeek)
+    precondition(Semester.displayDate(in: displayWeek, matching: date) == date)
+    let next = Semester.displayDate(in: displayWeek + 1, matching: date)
+    precondition(next == calendar.date(byAdding: .day, value: 7, to: date))
+}
+precondition(Semester.displayWeekNumber(containing: sunday) == displayWeek - 1)
+precondition(Semester.displayWeekNumber(containing: end) == displayWeek + 1)
+precondition(Semester.weekStart(forDay: sunday) == sunday, "Portal requests still use the original Sunday key")
+let overnight = SystemAgendaItem(id: "overnight", title: "跨日", date: sunday, end: day("2026-09-29"),
+                                 allDay: true, location: "", source: "", isReminder: false)
+precondition(overnight.occurs(on: first))
+precondition(!overnight.occurs(on: day("2026-09-29")), "Midnight end is exclusive")
+let due = SystemAgendaItem(id: "due", title: "提醒", date: first, end: nil, allDay: false,
+                           location: "", source: "", isReminder: true)
+precondition(due.occurs(on: first) && !due.occurs(on: sunday))
 func item(_ date: Date, _ index: Int) -> CourseOccurrence {
     let start = Semester.periodStarts[index % 10]
     return CourseOccurrence(date: date, slot: CourseSlot(weekday: PlannerEvent.mondayBasedWeekday(date),

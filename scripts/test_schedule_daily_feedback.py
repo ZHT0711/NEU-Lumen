@@ -8,6 +8,28 @@ SETTINGS = (SCHEDULE / "ScheduleSettingsSheet.swift").read_text()
 
 
 class TimetableFeedbackContracts(unittest.TestCase):
+    def test_reminder_commit_requires_confirmation_in_the_same_session(self):
+        action = VIEW.split("private func openAgendaItem(", 1)[1].split("} else if let event", 1)[0]
+        self.assertIn('UIAlertAction(title: "取消", style: .cancel)', action)
+        confirm = action.index('UIAlertAction(title: "标记完成"')
+        self.assertLess(action.index("let expectedEpoch = environment.session.requestEpoch"), confirm)
+        guard = action.index("requestEpoch == expectedEpoch", confirm)
+        self.assertLess(guard, action.index("completeReminder(id: item.id)"))
+        self.assertEqual(action.count("completeReminder("), 1)
+
+    def test_new_event_and_daily_list_share_the_browsed_date(self):
+        self.assertIn("AddEventController(date: selectedDate", VIEW)
+        self.assertIn("dailySection(snapshot, date: selectedDate", VIEW)
+        self.assertIn("occurs(on: selectedDate)", VIEW)
+        self.assertIn('UISegmentedControl(items: ["周课表", "日课表"])', VIEW)
+        self.assertIn("UISwipeGestureRecognizer", VIEW)
+        self.assertIn("self?.openCourse(", VIEW)
+        self.assertIn("case .saved", VIEW)
+
+    def test_time_line_is_behind_the_course_content(self):
+        grid = VIEW.split("private final class TimetableGridView:", 1)[1]
+        self.assertLess(grid.index("addSubview(nowLine)"), grid.index("day.blocks.forEach"))
+
     def test_week_controls_share_a_single_selection_boundary(self):
         for command in (".previous", ".next", ".today", ".select(target)"):
             self.assertIn(f"changeWeek({command})", VIEW)

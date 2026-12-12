@@ -75,7 +75,15 @@ struct CampusReminderCandidate: Identifiable, Codable, Equatable {
     var cancelled = false
     var sourceKey: String? = nil
 
-    var url: URL {
+    var url: URL { Self.openURL(id: id, kind: kind, destination: destination) }
+
+    static func openURL(id: String, kind: CampusReminderKind?, destination: String) -> URL {
+        // Older notifications only stored "learning". Their ID survives history pruning;
+        // snoozed reminders use a personal ID but retain the kind in history.
+        let legacyGrade = destination == "learning" && (kind == .grades || id.hasPrefix("change:grades:"))
+        if destination == "grades" || legacyGrade {
+            return URL(string: "neulumen://activity/learning?section=grades")!
+        }
         switch destination {
         case "mail", "affairs", "academic", "news":
             return URL(string: "neulumen://activity/services?native=" + destination)!

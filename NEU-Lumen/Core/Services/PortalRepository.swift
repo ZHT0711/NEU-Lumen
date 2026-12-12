@@ -1903,7 +1903,7 @@ final class PortalRepository: Sendable {
             expirations.append(cal.dateInterval(of: .minute, for: now)?.end ?? now.addingTimeInterval(60))
         }
         if keys.contains("week") {
-            let week = Semester.weekNumberOf(now)
+            let week = Semester.displayWeekNumber(containing: now)
             values["week"] = (1...Semester.totalWeeks).contains(week) ? "第\(week)周" : "非教学周"
         }
         if !keys.isDisjoint(with: ["date", "week"]) {
@@ -2300,7 +2300,7 @@ extension PortalRepository {
         if let updated = gradesUpdatedAt, gradesWarning == nil {
             let raw = grades.map { term in term.name + ":" + term.courses.map { $0.id }.sorted().joined(separator: ";") }.sorted().joined(separator: "|")
             output.changes.append(.init(id: "grades", kind: .grades, fingerprint: CampusReminderStore.key(raw),
-                title: "教务成绩有更新", body: "最新同步的成绩与上次记录有变化，点击查看成绩与绩点。", destination: "learning", updatedAt: updated))
+                title: "教务成绩有更新", body: "最新同步的成绩与上次记录有变化，点击查看成绩与绩点。", destination: "grades", updatedAt: updated))
         }
         if let updated = todosUpdatedAt {
             let raw = todos.map { $0.title + "|" + $0.instance + "|" + $0.node + "|" + String($0.percent) }.sorted().joined(separator: ";")

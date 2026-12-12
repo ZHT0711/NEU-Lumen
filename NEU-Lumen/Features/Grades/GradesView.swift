@@ -215,27 +215,14 @@ final class CampusLearningController: UIViewController {
         else { await repo.loadGrades(force: true) }
     }
 
-    private func pendingCount(for item: LearningPlatform) -> Int? {
-        if item == .cg {
-            guard let report = repo.cgReport else { return nil }
-            let pending = report.assignments.reduce(0) { $0 + max(0, $1.problemCount - $1.completedCount) }
-            return pending > 0 ? pending : nil
-        }
-        guard repo.assignmentReports[item] != nil, let courses = repo.assignmentSections[item] else { return nil }
-        let pending = courses.reduce(0) { $0 + max(0, $1.items.count - $1.completedCount) }
-        return pending > 0 ? pending : nil
-    }
-
     private func updatePlatformChips() {
+        let pendingCounts = LiveActivityAssignments(cg: repo.cgReport, reports: repo.assignmentReports).pendingCounts
         for item in LearningPlatform.allCases {
             guard let button = platformButtons[item] else { continue }
             let selected = item == platform
             var style = selected ? UIButton.Configuration.filled() : UIButton.Configuration.tinted()
-            if let pending = pendingCount(for: item) {
-                style.title = "\(item.title) · \(pending)"
-            } else {
-                style.title = item.title
-            }
+            let pending = pendingCounts[item]
+            style.title = pending.map { "\(item.title) · \($0) 项" } ?? item.title
             style.cornerStyle = .capsule
             style.buttonSize = .small
             style.contentInsets = .init(top: 7, leading: 13, bottom: 7, trailing: 13)
@@ -246,6 +233,7 @@ final class CampusLearningController: UIViewController {
             }
             button.configuration = style
             button.accessibilityLabel = item.title
+            button.accessibilityValue = pending.map { "待完成 \($0) 项" }
             button.accessibilityTraits = selected ? [.button, .selected] : .button
         }
     }
@@ -253,7 +241,7 @@ final class CampusLearningController: UIViewController {
     private func render() {
         sectionPicker.selectedSegmentIndex = section.rawValue
         platformScroll.isHidden = section == .grades
-        updatePlatformChips()
+        if section == .assignments { updatePlatformChips() }
         let sections: [CampusListSection]
         if section == .grades {
             sections = gradeSections

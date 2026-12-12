@@ -9,6 +9,8 @@ final class CampusHomeController: CampusListController {
     private let sceneState: CampusSceneState
     private let tabScrollActivity: TabBarScrollActivity
     private let select: (AppTab) -> Void
+    private let courseDetails: @MainActor (CourseOccurrence) -> UIViewController
+    private let showToday: @MainActor () -> Void
     private let tabBarRequest: @MainActor (Bool, UUID) -> Void
     private let favoritesGrid = CampusHomeFavoritesGrid()
     private lazy var headerCard = CampusHomeHeader(
@@ -42,12 +44,16 @@ final class CampusHomeController: CampusListController {
         })
 
     init(environment: AppEnvironment, sceneState: CampusSceneState, scrollActivity: TabBarScrollActivity,
-         tabBarRequest: @escaping @MainActor (Bool, UUID) -> Void, select: @escaping (AppTab) -> Void) {
+         tabBarRequest: @escaping @MainActor (Bool, UUID) -> Void, select: @escaping (AppTab) -> Void,
+         courseDetails: @escaping @MainActor (CourseOccurrence) -> UIViewController,
+         showToday: @escaping @MainActor () -> Void) {
         self.environment = environment
         self.sceneState = sceneState
         self.tabScrollActivity = scrollActivity
         self.tabBarRequest = tabBarRequest
         self.select = select
+        self.courseDetails = courseDetails
+        self.showToday = showToday
         super.init()
     }
 
@@ -185,7 +191,7 @@ final class CampusHomeController: CampusListController {
     private func sections(at date: Date) -> [CampusListSection] {
         let name = environment.session.user?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let greeting = "\(AppTheme.greeting(date))，\(name.isEmpty ? "东大人" : name)"
-        let week = Semester.weekNumberOf(date)
+        let week = Semester.displayWeekNumber(containing: date)
         let semester: String
         if week < 1 || week > Semester.totalWeeks { semester = "校园时光 · 假期中" }
         else { semester = Semester.isExamWeek(week) ? "第 \(week) 周 · 考试周" : "第 \(week) 教学周" }
@@ -246,16 +252,21 @@ final class CampusHomeController: CampusListController {
         if timeline.isEmpty && status == .loaded {
             rows.append(.text("今天暂无已读取的课表安排", icon: "cup.and.saucer.fill"))
         }
+        let epoch = environment.session.requestEpoch
         rows += timeline.map { occurrence in
             .custom { [weak self] in
-                CampusHomeCourseRow(occurrence: occurrence) { [weak self] in self?.select(.schedule) }
+                CampusHomeCourseRow(occurrence: occurrence) { [weak self] in
+                    guard let self, self.environment.session.requestEpoch == epoch,
+                          self.presentedViewController == nil else { return }
+                    self.present(self.courseDetails(occurrence), animated: true)
+                }
             }
         }
         return CampusListSection(
             title: "今日课表",
             icon: "clock",
             headerActionTitle: "查看课表",
-            headerAction: { [weak self] in self?.select(.schedule) },
+            headerAction: { [weak self] in self?.showToday() },
             rows: rows
         )
     }
@@ -747,6 +758,7 @@ private final class CampusHomeCourseRow: UIControl {
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityLabel = slot.name
+        accessibilityHint = "打开安排详情"
         accessibilityValue = [
             "\(Semester.hm(slot.startMinutes))–\(Semester.hm(slot.endMinutes))",
             slot.room,

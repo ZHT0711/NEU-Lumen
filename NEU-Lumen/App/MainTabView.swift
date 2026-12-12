@@ -155,7 +155,7 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
         let tabBarRequest: @MainActor (Bool, UUID) -> Void = { hidden, request in
             navigation.setBarHidden(hidden, for: tab, request: request)
         }
-        return CampusTabAssembly.make(tab, environment: environment, sceneState: sceneState,
+        return CampusTabAssembly.make(tab, tabs: self, environment: environment, sceneState: sceneState,
             scrollActivity: scrollActivity, tabBarRequest: tabBarRequest, select: { navigation.selection = $0 })
     }
 }

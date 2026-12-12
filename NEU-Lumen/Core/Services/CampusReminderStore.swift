@@ -219,7 +219,8 @@ final class CampusReminderStore {
             return
         }
         guard account == accountKey else { return }
-        if let index = history.firstIndex(where: { $0.id == record }) {
+        let savedIndex = history.firstIndex { $0.id == record }
+        if let index = savedIndex {
             history[index].read = true
             if action == "SNOOZE_10" {
                 let item = history[index]
@@ -227,8 +228,8 @@ final class CampusReminderStore {
             }
         }
         if action == "OPEN" {
-            let item = CampusReminderCandidate(id: record, kind: .custom, title: "", body: "", fireAt: Date(), destination: destination)
-            openRequest = OpenRequest(url: item.url)
+            let kind = savedIndex.map { history[$0].kind } ?? personal.first { $0.candidate.id == record }?.kind
+            openRequest = OpenRequest(url: CampusReminderCandidate.openURL(id: record, kind: kind, destination: destination))
         }
         persist()
     }

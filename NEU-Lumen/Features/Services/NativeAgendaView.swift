@@ -44,7 +44,7 @@ final class NativeAgendaController: UIViewController, UIAdaptivePresentationCont
     private var afterDismissal: (() -> Void)?
     private var repo: PortalRepository { environment.repository }
     private var day: Date { date.date }
-    private var sunday: Date { Semester.weekStart(forDay: day) }
+    private var sunday: Date { Semester.weekStart(of: Semester.displayWeekNumber(containing: day)) }
     var onClose: (() -> Void)?
 
     init(environment: AppEnvironment, sceneState: CampusSceneState, active: Bool = true, showCoursesFirst: Bool = false) {
@@ -260,7 +260,7 @@ final class NativeAgendaController: UIViewController, UIAdaptivePresentationCont
     }
 
     private var systemSection: CampusListSection {
-        let items = repo.systemCalendar.agenda.filter { Calendar.current.isDate($0.date, inSameDayAs: day) }
+        let items = repo.systemCalendar.agenda.filter { $0.occurs(on: day) }
         var rows: [CampusListRow] = items.map { item in
             let time = item.allDay ? "全天" : item.date.formatted(date: .omitted, time: .shortened)
             let detail = [time, item.source, item.location].filter { !$0.isEmpty }.joined(separator: " · ")

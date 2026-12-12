@@ -95,6 +95,20 @@ let incomplete = CGAssignment(id: "partial", title: "未读全题目的作业", 
     history: false, loaded: true, problems: [CGProblem(id: "p1", title: "题目", url: nil, statusText: "完全正确")], expectedProblemCount: 2)
 let incompleteReport = CGAssignmentReport(assignments: [incomplete], warnings: [])
 precondition(LiveActivityAssignments(cg: incompleteReport, reports: [:]).pendingText == nil)
+let openProblems = (1...3).map { CGProblem(id: String($0), title: "待交题目", url: nil, statusText: "未提交") }
+let openCG = CGAssignment(id: "open", title: "本次作业", url: nil, deadlineText: "", late: false,
+    history: false, loaded: true, problems: openProblems)
+let olderCG = CGAssignment(id: "old", title: "历史作业", url: nil, deadlineText: "", late: false,
+    history: true, loaded: true, problems: openProblems)
+let mixedCG = CGAssignmentReport(assignments: [openCG, olderCG, incomplete], warnings: [])
+var mixedMOOC = report
+mixedMOOC.assignments.append(assignments[0])
+mixedMOOC.assignments.append(.init(id: "unknown", courseKey: course.key, courseTitle: course.title,
+    title: "同步中", kind: "测验", url: url, deadline: nil, deadlineText: "", statusText: "待确认", completed: false, scoreText: ""))
+let mixedSummary = LiveActivityAssignments(cg: mixedCG, reports: [.mooc: mixedMOOC, .chaoxing: noTasks])
+precondition(mixedSummary.pendingCounts == [.cg: 1, .mooc: 1], "Count assignments, excluding history, duplicates and unread items")
+precondition(mixedSummary.pendingCounts.values.reduce(0, +) == mixedSummary.pending.count && mixedSummary.pendingText == "2+")
+precondition(LiveActivityAssignments(cg: nil, reports: [.chaoxing: report]).pendingCounts == [.chaoxing: 1])
 print("Live activity assignments: loaded coverage, partial versus zero, pending, overdue and progress passed")
 
 let math = GradeCourse(name: "数学", credit: 5, category: "必修", score: 92, scoreRaw: "")
