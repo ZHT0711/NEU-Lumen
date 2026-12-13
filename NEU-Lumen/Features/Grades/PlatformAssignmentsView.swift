@@ -5,6 +5,7 @@ import UIKit
 struct PlatformAssignmentRows {
     let repo: PortalRepository
     let platform: LearningPlatform
+    let focus: String?
     let openPlatform: () -> Void
     let openItem: (URL) -> Void
     private var state: LoadState { repo.assignmentStates[platform] ?? .idle }
@@ -34,7 +35,7 @@ struct PlatformAssignmentRows {
         } else if state != .loading {
             rows.append(.text("首次使用请在网页登录\(platform.title)。登录状态会保存在本机，之后可直接同步。"))
         }
-        var sections = assignmentIntelligenceSections(repo)
+        var sections: [CampusListSection] = []
         sections.append(CampusListSection(rows: rows))
         sections += courses.map(courseSection)
         return sections
@@ -68,9 +69,12 @@ struct PlatformAssignmentRows {
             let deadline = item.deadline.map { "截止 \($0.formatted(date: .abbreviated, time: .shortened))" }
                 ?? (item.deadlineText.isEmpty ? "平台未提供截止日期" : item.deadlineText)
             var details = ["\(item.kind) · \(item.statusText)", deadline]
+            let focused = item.id == focus
+            if focused { details.insert("已定位 · " + course.title, at: 0) }
             if !item.scoreText.isEmpty { details.append("得分 \(item.scoreText)") }
             return .text(item.title, detail: details.joined(separator: "\n"),
                          icon: item.completed ? "checkmark.circle.fill" : "circle",
+                         identifier: focused ? "learning.focusedAssignment" : nil,
                          tint: item.overdue ? .systemRed : nil, action: { openItem(item.url) })
         }
         return CampusListSection(title: course.title, rows: rows)

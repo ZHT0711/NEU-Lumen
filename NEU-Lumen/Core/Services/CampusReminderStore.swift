@@ -139,7 +139,7 @@ final class CampusReminderStore {
         // Each successful week/platform/term replaces only its own schedule.
         let replacedChanges = Set(candidates.filter { $0.id.hasPrefix("change:") }.compactMap(\.sourceKey))
         let selected = CampusReminderPolicy.reconciled(candidates, previous: upcoming, readySources: snapshot.readySources.union(replacedChanges),
-            history: history, preferences: preferences, now: now)
+            confirmedAssignments: snapshot.confirmedAssignments, history: history, preferences: preferences, now: now)
         let pending = await center.pendingNotificationRequests()
         guard accountKey == owner, generation == epoch, request == token, !Task.isCancelled else { return }
         let selectedIDs = Set(selected.map { notificationID($0.id, owner: owner) })
@@ -224,7 +224,7 @@ final class CampusReminderStore {
             history[index].read = true
             if action == "SNOOZE_10" {
                 let item = history[index]
-                add(.init(title: item.title, body: item.body, date: Date().addingTimeInterval(600), kind: item.kind, destination: item.destination))
+                add(.init(title: item.title, body: item.body, date: Date().addingTimeInterval(600), kind: item.kind, destination: item.snoozeDestination))
             }
         }
         if action == "OPEN" {

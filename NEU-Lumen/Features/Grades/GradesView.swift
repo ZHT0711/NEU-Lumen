@@ -24,6 +24,7 @@ final class CampusLearningController: UIViewController {
 
     private struct LoadKey: Equatable {
         let epoch: UUID
+        let section: Section
         let platform: LearningPlatform?
     }
 
@@ -34,9 +35,12 @@ final class CampusLearningController: UIViewController {
     private let sectionPicker = CampusSegmentedControl(titles: ["作业", "成绩"], label: "学习内容")
     private let platformBar = UIStackView()
     private let platformScroll = UIScrollView()
-    private var platformButtons: [LearningPlatform: UIButton] = [:]
+    private var platformButtons: [(LearningPlatform?, UIButton)] = []
     private var section = Section.assignments
-    private var platform = LearningPlatform.cg
+    private var platform: LearningPlatform? // nil shows tasks across all synced platforms
+    private var focus: String?
+    private var needsFocusScroll = false
+    private var clockTask: Task<Void, Never>?
     private var selectedSemesterID: String?
     private var expanded: Set<CGAssignment.ID> = []
     private var loadKey: LoadKey?
@@ -69,7 +73,30 @@ final class CampusLearningController: UIViewController {
 
     required init?(coder: NSCoder) { nil }
 
-    deinit { loadTask?.cancel() }
+    deinit {
+        loadTask?.cancel()
+        clockTask?.cancel()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        render()
+        revealSelectedPlatform()
+        clockTask?.cancel()
+        clockTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                guard let self, self.section == .assignments, self.platform == nil,
+                      self.sceneState.phase == .active else { continue }
+                self.render()
+            }
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        clockTask?.cancel()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -92,7 +119,8 @@ final class CampusLearningController: UIViewController {
         platformBar.alignment = .center
         platformBar.spacing = 8
         platformBar.translatesAutoresizingMaskIntoConstraints = false
-        for item in LearningPlatform.allCases {
+        let choices: [LearningPlatform?] = [nil] + LearningPlatform.allCases.map { $0 }
+        for item in choices {
             let button = UIButton(type: .system)
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 34).isActive = true
@@ -100,7 +128,7 @@ final class CampusLearningController: UIViewController {
                 UISelectionFeedbackGenerator().selectionChanged()
                 self?.select(section: .assignments, platform: item)
             }, for: .primaryActionTriggered)
-            platformButtons[item] = button
+            platformButtons.append((item, button))
             platformBar.addArrangedSubview(button)
         }
         platformScroll.showsHorizontalScrollIndicator = false
@@ -139,7 +167,7 @@ final class CampusLearningController: UIViewController {
     }
 
     private func observe() {
-        let (epoch, target, targetPlatform) = withObservationTracking {
+        let (epoch, target, targetPlatform, request) = withObservationTracking {
             // Observe both sections so switching the selection never leaves an obsolete observation.
             _ = repo.grades
             _ = repo.gradesState
@@ -154,42 +182,57 @@ final class CampusLearningController: UIViewController {
             _ = repo.assignmentUpdatedAt
             _ = repo.intelligenceDigest(for: .assignments)
             _ = repo.intelligenceAssignments
-            return (environment.session.requestEpoch, environment.pendingLearningSection, environment.pendingLearningPlatform)
+            _ = repo.hasCurrentLiveActivityAccount
+            _ = sceneState.phase
+            return (environment.session.requestEpoch, environment.pendingLearningSection,
+                    environment.pendingLearningPlatform, environment.pendingAssignment)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observe() }
         }
         if loadKey?.epoch != epoch {
             selectedSemesterID = nil
             expanded = []
+            platform = nil
+            focus = nil
+            needsFocusScroll = false
             if loadKey != nil {
                 presentedViewController?.dismiss(animated: false)
                 navigationController?.popToRootViewController(animated: false)
             }
         }
-        let previousSection = section, previousPlatform = platform
-        if let targetPlatform {
-            section = .assignments
-            platform = targetPlatform
-            expanded = []
+        if target != nil || targetPlatform != nil || request != nil {
+            let task = request?.epoch == epoch ? request?.target : nil
+            environment.pendingAssignment = nil
             environment.pendingLearningPlatform = nil
-        } else if let target {
-            section = target == "成绩" ? .grades : .assignments
-            expanded = []
+            environment.pendingLearningSection = nil
+            navigationController?.popToRootViewController(animated: false)
+            select(section: target == "成绩" ? .grades : .assignments,
+                   platform: task?.platform ?? targetPlatform, itemID: task?.itemID, repeatSelection: true)
+            return
         }
-        if target != nil { environment.pendingLearningSection = nil }
         loadIfNeeded(epoch: epoch)
         render()
-        if section != previousSection || platform != previousPlatform { scrollToTop() }
     }
 
-    private func select(section: Section, platform: LearningPlatform) {
-        guard self.section != section || self.platform != platform else { return }
+    private func select(section: Section, platform: LearningPlatform?, itemID: String? = nil, repeatSelection: Bool = false) {
+        guard repeatSelection || self.section != section || self.platform != platform || focus != itemID else { return }
         self.section = section
         self.platform = platform
+        focus = itemID
+        needsFocusScroll = itemID != nil
         expanded = []
+        if platform == .cg, let itemID { expanded.insert(itemID) }
         loadIfNeeded(epoch: environment.session.requestEpoch)
-        render()
         scrollToTop()
+        render()
+        revealSelectedPlatform()
+    }
+
+    private func revealSelectedPlatform() {
+        guard section == .assignments, let button = platformButtons.first(where: { $0.0 == platform })?.1 else { return }
+        view.layoutIfNeeded()
+        platformScroll.scrollRectToVisible(button.convert(button.bounds, to: platformScroll).insetBy(dx: -4, dy: 0),
+                                           animated: false)
     }
 
     private func scrollToTop() {
@@ -198,31 +241,38 @@ final class CampusLearningController: UIViewController {
     }
 
     private func loadIfNeeded(epoch: UUID) {
-        let key = LoadKey(epoch: epoch, platform: section == .assignments ? platform : nil)
+        let key = LoadKey(epoch: epoch, section: section, platform: section == .assignments ? platform : nil)
         guard loadKey != key else { return }
         loadKey = key
         loadTask?.cancel()
-        loadTask = Task { [repo] in
+        loadTask = Task { [repo, session = environment.session] in
             await repo.ensureLoadedForCurrentUser()
-            guard !Task.isCancelled else { return }
-            if let platform = key.platform { await repo.loadAssignments(platform) }
-            else { await repo.loadGrades() }
+            guard !Task.isCancelled, session.requestEpoch == epoch else { return }
+            if key.section == .grades { await repo.loadGrades() }
+            else if let platform = key.platform { await repo.loadAssignments(platform) }
         }
     }
 
     private func refresh() async {
-        if section == .assignments { await repo.loadAssignments(platform, force: true) }
-        else { await repo.loadGrades(force: true) }
+        if section == .grades { await repo.loadGrades(force: true); return }
+        if let platform { await repo.loadAssignments(platform, force: true); return }
+        let epoch = environment.session.requestEpoch
+        let sources = LiveActivityAssignments(cg: repo.cgReport, reports: repo.assignmentReports).loadedPlatforms
+        for source in LearningPlatform.allCases where sources.contains(source) {
+            guard !Task.isCancelled, environment.session.requestEpoch == epoch, repo.hasCurrentLiveActivityAccount else { return }
+            await repo.loadAssignments(source, force: true)
+        }
     }
 
-    private func updatePlatformChips() {
-        let pendingCounts = LiveActivityAssignments(cg: repo.cgReport, reports: repo.assignmentReports).pendingCounts
-        for item in LearningPlatform.allCases {
-            guard let button = platformButtons[item] else { continue }
+    private func updatePlatformChips(_ source: LiveActivityAssignments) {
+        let pendingCounts = source.pendingCounts
+        let total = pendingCounts.values.reduce(0, +)
+        for (item, button) in platformButtons {
             let selected = item == platform
             var style = selected ? UIButton.Configuration.filled() : UIButton.Configuration.tinted()
-            let pending = pendingCounts[item]
-            style.title = pending.map { "\(item.title) · \($0) 项" } ?? item.title
+            let title = item?.title ?? "待办"
+            let pending = item == nil ? (total > 0 ? total : nil) : item.flatMap { pendingCounts[$0] }
+            style.title = pending.map { "\(title) · \($0) 项" } ?? title
             style.cornerStyle = .capsule
             style.buttonSize = .small
             style.contentInsets = .init(top: 7, leading: 13, bottom: 7, trailing: 13)
@@ -232,7 +282,7 @@ final class CampusLearningController: UIViewController {
                 return out
             }
             button.configuration = style
-            button.accessibilityLabel = item.title
+            button.accessibilityLabel = title
             button.accessibilityValue = pending.map { "待完成 \($0) 项" }
             button.accessibilityTraits = selected ? [.button, .selected] : .button
         }
@@ -241,42 +291,134 @@ final class CampusLearningController: UIViewController {
     private func render() {
         sectionPicker.selectedSegmentIndex = section.rawValue
         platformScroll.isHidden = section == .grades
-        if section == .assignments { updatePlatformChips() }
-        let sections: [CampusListSection]
+        webButton.isHidden = section == .assignments && platform == nil
+        var sections: [CampusListSection]
+        var targetRow: IndexPath?
         if section == .grades {
             sections = gradeSections
             refreshButton.isEnabled = repo.gradesState != .loading
             webButton.accessibilityLabel = "教务网页"
+        } else if !repo.hasCurrentLiveActivityAccount {
+            sections = [.init(rows: [.unavailable("正在读取作业…", spinning: true)])]
+            refreshButton.isEnabled = false
         } else {
-            refreshButton.isEnabled = (platform == .cg ? repo.cgState : repo.assignmentStates[platform]) != .loading
-            webButton.accessibilityLabel = platform.title
-            let openPlatform: () -> Void = { [weak self] in self?.openPlatform() }
-            let openItem: (URL) -> Void = { [weak self] url in self?.openAssignment(url, fullScreen: true) }
-            if platform == .cg {
-                sections = CGAssignmentRows(repo: repo, expanded: expanded, openPlatform: openPlatform,
-                    toggleAssignment: { [weak self] id in
-                        guard let self else { return }
-                        if !self.expanded.insert(id).inserted { self.expanded.remove(id) }
-                        self.render()
-                    }, openProblem: openItem).sections
+            let epoch = environment.session.requestEpoch
+            let openTask: (AssignmentTarget) -> Void = { [weak self] target in
+                guard let self, self.environment.session.requestEpoch == epoch else { return }
+                self.select(section: .assignments, platform: target.platform, itemID: target.itemID, repeatSelection: true)
+            }
+            let rows = repo.assignmentOverview(at: Date())
+            updatePlatformChips(rows.source)
+            if let platform {
+                let state = platform == .cg ? repo.cgState : (repo.assignmentStates[platform] ?? .idle)
+                refreshButton.isEnabled = state != .loading
+                refreshButton.accessibilityLabel = "刷新\(platform.title)作业"
+                webButton.accessibilityLabel = platform.title
+                sections = assignmentIntelligenceSections(repo, select: openTask) + platformSections(platform)
+                if focus != nil {
+                    targetRow = focusedRow(in: sections)
+                    if targetRow == nil && state != .loading && state != .idle {
+                        sections.insert(.init(rows: [.text("这份作业未在当前列表中找到",
+                            detail: "请刷新\(platform.title)或到平台核对。", icon: "questionmark.circle")]), at: 0)
+                    }
+                }
             } else {
-                sections = PlatformAssignmentRows(repo: repo, platform: platform,
-                    openPlatform: openPlatform, openItem: openItem).sections
+                refreshButton.isEnabled = rows.source.hasLoadedData && repo.cgState != .loading &&
+                    !repo.assignmentStates.values.contains(.loading)
+                refreshButton.accessibilityLabel = "刷新已有数据的作业平台"
+                sections = overviewSections(rows, openTask: openTask)
             }
         }
         list.apply(sections: sections, refresh: { [weak self] in await self?.refresh() }, scrollActivity: scrollActivity)
+        if needsFocusScroll, let targetRow, viewIfLoaded?.window != nil {
+            list.tableView.layoutIfNeeded()
+            list.tableView.scrollToRow(at: targetRow, at: .middle, animated: false)
+            needsFocusScroll = false
+        }
+    }
+
+    private func focusedRow(in sections: [CampusListSection]) -> IndexPath? {
+        for (index, section) in sections.enumerated() {
+            for (row, model) in section.rows.enumerated() {
+                if case .text(_, _, _, "learning.focusedAssignment", _, _, _, _) = model {
+                    return IndexPath(row: row, section: index)
+                }
+            }
+        }
+        return nil
+    }
+
+    private func overviewSections(_ rows: AssignmentOverview,
+                                  openTask: @escaping (AssignmentTarget) -> Void) -> [CampusListSection] {
+        let grouped = rows.source.groups(at: rows.now)
+        var result: [CampusListSection] = []
+        func add(_ title: String, _ items: [LiveActivityAssignments.Item]) {
+            guard !items.isEmpty else { return }
+            let tasks: [CampusListRow] = items.map { item in
+                let overdue = item.deadline.map { $0 <= rows.now } ?? false
+                return .text(item.title, detail: rows.detail(item), icon: overdue ? "clock.badge.exclamationmark" : "checklist",
+                             hint: "定位到\(item.platform)作业", iconTint: overdue ? .systemOrange : nil,
+                             action: { openTask(item.target) })
+            }
+            result.append(.init(title: "\(title) · \(items.count) 项", rows: tasks))
+        }
+        add("72 小时内截止", grouped.soon)
+        add("稍后截止", grouped.later)
+        add("截止时间未知", grouped.undated)
+        add("已截止未完成", grouped.overdue)
+        let epoch = environment.session.requestEpoch
+        var platforms: [CampusListRow] = LearningPlatform.allCases.map { platform in
+            let icon: String
+            switch rows.coverage(platform) {
+            case .synced: icon = "checkmark.circle"
+            case .syncing: icon = "arrow.triangle.2.circlepath"
+            case .missing: icon = "plus.circle"
+            case .failed, .partial, .cached: icon = "exclamationmark.circle"
+            }
+            return .text(platform.title, detail: rows.platformDetail(platform), icon: icon,
+                         iconTint: icon == "exclamationmark.circle" ? .systemOrange : nil, action: { [weak self] in
+                guard let self, self.environment.session.requestEpoch == epoch else { return }
+                self.select(section: .assignments, platform: platform)
+            })
+        }
+        if let warning = repo.assignmentCacheWarning {
+            platforms.append(.text(warning, icon: "exclamationmark.triangle", tint: .systemOrange))
+        }
+        let caption: String
+        if !rows.source.hasLoadedData { caption = "选择平台登录并同步作业" }
+        else if result.isEmpty { caption = "已读取的作业中暂无待办" }
+        else { caption = rows.caption }
+        let sync = CampusListSection(title: caption, footer: "下拉刷新已有数据的平台。点选平台可登录或单独同步。", rows: platforms)
+        result.insert(sync, at: grouped.soon.isEmpty ? 0 : 1)
+        return result
+    }
+
+    private func platformSections(_ platform: LearningPlatform) -> [CampusListSection] {
+        let openPlatform: () -> Void = { [weak self] in self?.openPlatform() }
+        let openItem: (URL) -> Void = { [weak self] url in self?.openAssignment(url, fullScreen: true) }
+        if platform == .cg {
+            return CGAssignmentRows(repo: repo, expanded: expanded, focus: focus, openPlatform: openPlatform,
+                toggleAssignment: { [weak self] id in
+                    guard let self else { return }
+                    if !self.expanded.insert(id).inserted { self.expanded.remove(id) }
+                    self.render()
+                }, openProblem: openItem).sections
+        }
+        return PlatformAssignmentRows(repo: repo, platform: platform, focus: focus,
+            openPlatform: openPlatform, openItem: openItem).sections
     }
 
     private func openPlatform() {
         if section == .grades {
             presentBrowser(.init(url: URL(string: PortalClient.jwxtBase + "/jwapp/sys/homeapp/index.do")!,
                                               academicMode: true))
-        } else {
+        } else if let platform {
             openAssignment(platform == .cg ? repo.cgEntryURL : platform.entryURL)
         }
     }
 
     private func openAssignment(_ url: URL, fullScreen: Bool = false) {
+        guard let platform else { return }
         presentBrowser(.init(url: url, cgMode: platform == .cg,
                        learningPlatform: platform == .cg ? nil : platform), fullScreen: fullScreen)
     }

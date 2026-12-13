@@ -122,7 +122,11 @@ final class CampusReminderController: CampusListController {
     }
 
     private func makeSections() -> [CampusListSection] {
-        var sections = assignmentIntelligenceSections(environment.repository)
+        let epoch = environment.session.requestEpoch
+        var sections = assignmentIntelligenceSections(environment.repository) { [weak self] task in
+            guard let self, self.environment.session.requestEpoch == epoch else { return }
+            self.environment.pendingActivityURL = task.url
+        }
         var access: [CampusListRow] = [
             .text("系统通知权限", detail: permission),
             .toggle("启用校园提醒", isOn: store.preferences.enabled) { [store] enabled in

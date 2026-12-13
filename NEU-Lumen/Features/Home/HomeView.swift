@@ -156,11 +156,28 @@ final class CampusHomeController: CampusListController {
         }
     }
 
-    private func openAssignments() {
-        let title = repo.intelligenceAssignments.first?.platform
-        environment.pendingLearningPlatform = LearningPlatform.allCases.first { $0.title == title }
-        environment.pendingLearningSection = "作业"
-        select(.grades)
+    private func deadlines(at date: Date) -> CampusListSection? {
+        guard repo.hasCurrentLiveActivityAccount else { return nil }
+        let epoch = environment.session.requestEpoch
+        let summary = repo.assignmentOverview(at: date)
+        let soon = summary.source.groups(at: date).soon
+        guard !soon.isEmpty else { return nil }
+        var rows: [CampusListRow] = []
+        if let digest = repo.intelligenceDigest(for: .assignments) {
+            rows.append(digestRow(title: "临期作业提醒", digest: digest))
+        }
+        rows += soon.prefix(2).map { item in
+            .text(item.title, detail: summary.detail(item), icon: "checklist", hint: "定位到\(item.platform)作业",
+                  action: { [weak self] in
+                      guard let self, self.environment.session.requestEpoch == epoch else { return }
+                      self.environment.pendingActivityURL = item.target.url
+                  })
+        }
+        return CampusListSection(title: "72 小时内截止 · \(soon.count) 项", icon: "clock",
+            footer: summary.caption, headerActionTitle: "全部待办", headerAction: { [weak self] in
+                guard let self, self.environment.session.requestEpoch == epoch else { return }
+                self.environment.pendingActivityURL = URL(string: "neulumen://activity/learning")
+            }, rows: rows)
     }
 
     private func openCodePortal() { open(.web(repo.ecodeEntryURL)) }
@@ -207,16 +224,7 @@ final class CampusHomeController: CampusListController {
             ]))
         }
         sections.append(todaySection)
-        if let digest = repo.intelligenceDigest(for: .assignments) {
-            sections.append(CampusListSection(
-                rows: [
-                    digestRow(title: "临期作业提醒", digest: digest),
-                    .text("查看待完成作业", icon: "checklist", action: { [weak self] in
-                        self?.openAssignments()
-                    })
-                ]
-            ))
-        }
+        if let deadlines = deadlines(at: date) { sections.append(deadlines) }
         sections += [quickAppsSection, cardEntrySection]
         if !repo.dataCards.isEmpty {
             var rows: [CampusListRow] = [

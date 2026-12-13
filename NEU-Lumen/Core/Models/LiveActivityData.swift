@@ -186,17 +186,31 @@ struct LiveActivitySchedule {
 /// and partial course syncs never turn into a fabricated zero pending count.
 struct LiveActivityAssignments {
     struct Item {
-        let id: String
-        let title: String
-        let source: LearningPlatform
+        let target: AssignmentTarget
+        var id: String { target.id }
+        var source: LearningPlatform { target.platform }
         var platform: String { source.title }
+        let title: String
         let deadline: Date?
         let completed: Bool
+        var courseTitle = ""
+        var retained = false
     }
+
+    struct Groups {
+        var soon: [Item] = []
+        var later: [Item] = []
+        var overdue: [Item] = []
+        var undated: [Item] = []
+    }
+
     let items: [Item]
-    let hasLoadedData: Bool
-    let hasUnreadData: Bool
-    let loadedPlatformCount: Int
+    let loadedPlatforms: Set<LearningPlatform>
+    let partialPlatforms: Set<LearningPlatform>
+    var hasLoadedData: Bool { !loadedPlatforms.isEmpty }
+    var hasUnreadData: Bool { !partialPlatforms.isEmpty }
+    var loadedPlatformCount: Int { loadedPlatforms.count }
+    var confirmedIDs: Set<String> { Set(items.lazy.filter { !$0.retained }.map(\.id)) }
     var pending: [Item] { items.filter { !$0.completed } }
     var pendingCounts: [LearningPlatform: Int] {
         pending.reduce(into: [:]) { counts, item in counts[item.source, default: 0] += 1 }
@@ -210,46 +224,87 @@ struct LiveActivityAssignments {
         guard !hasUnreadData, !items.isEmpty else { return nil }
         return Double(completedCount) / Double(items.count)
     }
+    enum Coverage: Equatable {
+        case missing, syncing, failed(hasCache: Bool), partial, cached, synced
+    }
+
+    func coverage(_ platform: LearningPlatform, state: LoadState, updatedAt: Date?, now: Date) -> Coverage {
+        let loaded = loadedPlatforms.contains(platform)
+        switch state {
+        case .loading: return .syncing
+        case .failed: return .failed(hasCache: loaded)
+        case .idle, .loaded:
+            guard loaded else { return .missing }
+            if partialPlatforms.contains(platform) { return .partial }
+            guard state == .loaded, let updatedAt, updatedAt <= now,
+                  now.timeIntervalSince(updatedAt) < 48 * 3600 else { return .cached }
+            return .synced
+        }
+    }
+
+    func groups(at now: Date) -> Groups {
+        let limit = now.addingTimeInterval(72 * 3600)
+        var result = Groups()
+        for item in pending {
+            guard let deadline = item.deadline else { result.undated.append(item); continue }
+            if deadline <= now { result.overdue.append(item) }
+            else if deadline <= limit { result.soon.append(item) }
+            else { result.later.append(item) }
+        }
+        func earliest(_ a: Item, _ b: Item) -> Bool {
+            a.deadline == b.deadline ? a.id < b.id : (a.deadline ?? .distantFuture) < (b.deadline ?? .distantFuture)
+        }
+        result.soon.sort(by: earliest)
+        result.later.sort(by: earliest)
+        result.overdue.sort { earliest($1, $0) }
+        result.undated.sort { $0.id < $1.id }
+        return result
+    }
+
     func next(at now: Date) -> Item? {
-        pending.sorted {
-            if $0.deadline != $1.deadline { return ($0.deadline ?? .distantFuture) < ($1.deadline ?? .distantFuture) }
-            return $0.id < $1.id
-        }.first
+        let grouped = groups(at: now)
+        return grouped.soon.first ?? grouped.later.first ?? grouped.overdue.first ?? grouped.undated.first
     }
     func overdueCount(at now: Date) -> Int { pending.filter { $0.deadline.map { $0 <= now } == true }.count }
 
     init(cg: CGAssignmentReport?, reports: [LearningPlatform: LearningAssignmentReport]) {
         var rows: [Item] = []
-        var unread = false
+        var partial = Set<LearningPlatform>()
+        var loaded = Set<LearningPlatform>()
         if let cg {
-            unread = !cg.warnings.isEmpty
+            loaded.insert(.cg)
+            if !cg.warnings.isEmpty { partial.insert(.cg) }
+            var seen = Set<String>()
             for assignment in cg.assignments where !assignment.history {
                 guard assignment.loaded, assignment.problemCount > 0,
-                      assignment.problems.count >= assignment.problemCount else { unread = true; continue }
-                rows.append(.init(id: "cg." + assignment.id, title: assignment.title, source: .cg,
+                      assignment.problems.count >= assignment.problemCount else { partial.insert(.cg); continue }
+                guard seen.insert(assignment.id).inserted else { continue }
+                rows.append(.init(target: .init(platform: .cg, itemID: assignment.id), title: assignment.title,
                                   deadline: assignment.deadline, completed: assignment.isComplete))
             }
         }
         for platform in [LearningPlatform.mooc, .chaoxing] {
             guard let report = reports[platform] else { continue }
-            unread = unread || !report.warnings.isEmpty
-            let assignments = report.assignments.filter { platform != .mooc || ["作业", "测验"].contains($0.kind) }
-            for course in report.courses where !report.refreshedCourseKeys.contains(course.key) {
-                if !assignments.contains(where: { $0.courseKey == course.key }) { unread = true }
+            loaded.insert(platform)
+            if !report.warnings.isEmpty || report.courses.contains(where: { !report.refreshedCourseKeys.contains($0.key) }) {
+                partial.insert(platform)
             }
+            let assignments = report.assignments.filter { platform != .mooc || ["作业", "测验"].contains($0.kind) }
             var seen = Set<String>()
             for assignment in assignments where seen.insert(assignment.id).inserted {
                 guard assignment.completed || (!assignment.statusText.contains("待确认") && !assignment.statusText.contains("未读取")) else {
-                    unread = true; continue
+                    partial.insert(platform); continue
                 }
-                rows.append(.init(id: platform.rawValue + "." + assignment.id, title: assignment.title, source: platform,
-                                  deadline: assignment.deadline, completed: assignment.completed))
+                let retained = !report.refreshedCourseKeys.contains(assignment.courseKey)
+                if retained { partial.insert(platform) }
+                rows.append(.init(target: .init(platform: platform, itemID: assignment.id), title: assignment.title,
+                                  deadline: assignment.deadline, completed: assignment.completed,
+                                  courseTitle: assignment.courseTitle, retained: retained))
             }
         }
         items = rows
-        loadedPlatformCount = (cg == nil ? 0 : 1) + [LearningPlatform.mooc, .chaoxing].filter { reports[$0] != nil }.count
-        hasLoadedData = loadedPlatformCount > 0
-        hasUnreadData = unread
+        loadedPlatforms = loaded
+        partialPlatforms = partial
     }
 }
 

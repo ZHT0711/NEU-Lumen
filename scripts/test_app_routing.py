@@ -15,7 +15,7 @@ class AppRoutingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             binary = Path(temporary) / "routing"
             sources = [APP / s for s in ["App/Routing/AppTab.swift", "App/Routing/CampusActivityRoute.swift",
-                "Core/Models/PortalModels.swift", "Core/Models/NativeCampusService.swift", "Core/Support/JSONHelpers.swift"]]
+                "Core/Models/AssignmentTarget.swift", "Core/Models/PortalModels.swift", "Core/Models/NativeCampusService.swift", "Core/Support/JSONHelpers.swift"]]
             subprocess.run([shutil.which("swiftc"), "-swift-version", "5", "-warnings-as-errors",
                             *sources, ROOT / "Tests/AppRouting/main.swift", "-o", binary], check=True)
             subprocess.run([binary], check=True, timeout=30)

@@ -124,7 +124,11 @@ final class CampusMainTabController: UITabBarController, UITabBarControllerDeleg
     private func route(_ url: URL) {
         guard let route = CampusActivityRoute.resolve(url) else { return }
         if let tab = route.tab { navigation.selection = tab }
-        if let section = route.learningSection { environment.pendingLearningSection = section }
+        if let section = route.learningSection {
+            environment.pendingLearningPlatform = nil
+            environment.pendingAssignment = route.assignment.map { ($0, environment.session.requestEpoch) }
+            environment.pendingLearningSection = section
+        }
         let destination = route.destination
 
         if let index = AppTab.allCases.firstIndex(of: navigation.selection), selectedIndex != index {

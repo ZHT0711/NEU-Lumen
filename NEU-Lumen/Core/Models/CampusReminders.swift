@@ -77,6 +77,23 @@ struct CampusReminderCandidate: Identifiable, Codable, Equatable {
 
     var url: URL { Self.openURL(id: id, kind: kind, destination: destination) }
 
+    // Timed records have always ended in :eventSeconds:leadMinutes. Strip from
+    // the right so a platform's own ID can contain punctuation, including colons.
+    static func assignmentTarget(record: String, destination: String) -> AssignmentTarget? {
+        if destination.hasPrefix("assignment:") {
+            return AssignmentTarget(id: String(destination.dropFirst("assignment:".count)))
+        }
+        guard destination == "learning",
+              let lead = record.lastIndex(of: ":"), Int(record[record.index(after: lead)...]) != nil,
+              let time = record[..<lead].lastIndex(of: ":"), Int(record[record.index(after: time)..<lead]) != nil else { return nil }
+        return AssignmentTarget(id: String(record[..<time]))
+    }
+
+    var snoozeDestination: String {
+        guard kind == .assignment, let task = Self.assignmentTarget(record: id, destination: destination) else { return destination }
+        return "assignment:" + task.id
+    }
+
     static func openURL(id: String, kind: CampusReminderKind?, destination: String) -> URL {
         // Older notifications only stored "learning". Their ID survives history pruning;
         // snoozed reminders use a personal ID but retain the kind in history.
@@ -84,6 +101,7 @@ struct CampusReminderCandidate: Identifiable, Codable, Equatable {
         if destination == "grades" || legacyGrade {
             return URL(string: "neulumen://activity/learning?section=grades")!
         }
+        if let target = assignmentTarget(record: id, destination: destination) { return target.url }
         switch destination {
         case "mail", "affairs", "academic", "news":
             return URL(string: "neulumen://activity/services?native=" + destination)!
@@ -109,6 +127,7 @@ struct CampusReminderSnapshot: Equatable {
     var planned: [CampusReminderCandidate] = []
     var changes: [CampusReminderChange] = []
     var readySources: Set<String> = []
+    var confirmedAssignments: Set<String> = []
 }
 
 struct CampusPersonalReminder: Identifiable, Codable, Equatable {
@@ -173,10 +192,19 @@ enum CampusReminderPolicy {
         }.prefix(maximumPending).map { $0 }
     }
     static func reconciled(_ incoming: [CampusReminderCandidate], previous: [CampusReminderCandidate],
-                           readySources: Set<String>, history: [CampusReminderCandidate],
+                           readySources: Set<String>, confirmedAssignments: Set<String> = [],
+                           history: [CampusReminderCandidate],
                            preferences: CampusReminderPreferences, now: Date) -> [CampusReminderCandidate] {
         let ready = readySources.union(["personal"])
-        let retained = previous.filter { !$0.cancelled && $0.fireAt > now && !ready.contains($0.sourceKey ?? "unread") }
+        let retained = previous.filter { item in
+            guard !item.cancelled, item.fireAt > now, !ready.contains(item.sourceKey ?? "unread") else { return false }
+            // A partial platform refresh may still prove that one assignment was submitted or moved.
+            if item.kind == .assignment,
+               let target = CampusReminderCandidate.assignmentTarget(record: item.id, destination: item.destination) {
+                return !confirmedAssignments.contains(target.id)
+            }
+            return true
+        }
         let fired = Set(history.filter { !$0.cancelled && $0.fireAt <= now }.map(\.id))
         return planned((incoming + retained).filter { !fired.contains($0.id) }, preferences: preferences, now: now)
     }

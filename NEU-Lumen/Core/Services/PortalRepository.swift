@@ -1881,6 +1881,14 @@ final class PortalRepository: Sendable {
         }
     }
 
+    func assignmentOverview(at now: Date) -> AssignmentOverview {
+        var states = assignmentStates
+        states[.cg] = cgState
+        var dates = assignmentUpdatedAt
+        dates[.cg] = cgUpdatedAt
+        return AssignmentOverview(source: activityAssignments, now: now, states: states, dates: dates)
+    }
+
     private var activityAssignments: LiveActivityAssignments {
         LiveActivityAssignments(cg: cgReport, reports: assignmentReports)
     }
@@ -2262,11 +2270,8 @@ extension PortalRepository {
             }
         }
         let assignments = LiveActivityAssignments(cg: cgReport, reports: assignmentReports)
-        if let cgReport, cgReport.warnings.isEmpty,
-           cgReport.assignments.filter({ !$0.history }).allSatisfy({ $0.loaded && $0.problemCount > 0 && $0.problems.count >= $0.problemCount }) {
-            output.readySources.insert("assignment:" + LearningPlatform.cg.title)
-        }
-        for (platform, report) in assignmentReports where report.warnings.isEmpty && report.courses.allSatisfy({ report.refreshedCourseKeys.contains($0.key) }) {
+        output.confirmedAssignments = assignments.confirmedIDs
+        for platform in assignments.loadedPlatforms.subtracting(assignments.partialPlatforms) {
             output.readySources.insert("assignment:" + platform.title)
         }
         for item in assignments.pending {

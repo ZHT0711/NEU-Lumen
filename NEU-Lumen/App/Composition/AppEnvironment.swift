@@ -12,6 +12,7 @@ final class AppEnvironment {
     var pendingActivityURL: URL?
     var pendingLearningSection: String?
     var pendingLearningPlatform: LearningPlatform?
+    var pendingAssignment: (target: AssignmentTarget, epoch: UUID)?
 
     init() {
         let store = SessionStore()

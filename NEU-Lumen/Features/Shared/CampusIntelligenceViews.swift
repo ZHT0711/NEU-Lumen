@@ -22,11 +22,14 @@ struct CampusIntelligenceCoordinator: View {
 }
 
 @MainActor
-func assignmentIntelligenceSections(_ repository: PortalRepository) -> [CampusListSection] {
+func assignmentIntelligenceSections(_ repository: PortalRepository,
+                                    select: @escaping (AssignmentTarget) -> Void) -> [CampusListSection] {
     guard let digest = repository.intelligenceDigest(for: .assignments) else { return [] }
     let rows: [CampusListRow] = [.text(digest.text, icon: "sparkles")] +
         repository.intelligenceAssignments.prefix(5).map { item in
-            .text(item.title, detail: item.platform + " · 截止 " + item.deadline.formatted(date: .abbreviated, time: .shortened))
+            let action: (() -> Void)? = AssignmentTarget(id: item.id).map { target in { select(target) } }
+            return .text(item.title, detail: item.platform + " · 截止 " + item.deadline.formatted(date: .abbreviated, time: .shortened),
+                         action: action)
         }
     return [CampusListSection(title: "临期作业速览", footer: digest.caption + " · Apple 智能生成，请以原始信息为准", rows: rows)]
 }

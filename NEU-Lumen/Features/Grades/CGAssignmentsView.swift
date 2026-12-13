@@ -5,6 +5,7 @@ import UIKit
 struct CGAssignmentRows {
     let repo: PortalRepository
     let expanded: Set<CGAssignment.ID>
+    let focus: String?
     let openPlatform: () -> Void
     let toggleAssignment: (CGAssignment.ID) -> Void
     let openProblem: (URL) -> Void
@@ -20,7 +21,7 @@ struct CGAssignmentRows {
         if let warning = repo.assignmentCacheWarning {
             rows.append(.text(warning, icon: "exclamationmark.triangle", tint: .systemOrange))
         }
-        var result = assignmentIntelligenceSections(repo)
+        var result: [CampusListSection] = []
         guard let report = repo.cgReport else {
             if repo.cgState != .loading {
                 rows.append(.text("首次使用请在网页完成 CG 平台登录，再点击“同步作业到学习”。登录状态会保存在本机。"))
@@ -39,14 +40,17 @@ struct CGAssignmentRows {
 
         var assignments: [CampusListRow] = []
         for assignment in report.assignments {
+            let focused = assignment.id == focus
             let details = [
+                focused ? "已定位" : "",
                 !assignment.loaded ? "未读取" : assignment.isComplete ? "全部完成" : "\(assignment.completedCount)/\(assignment.problemCount) 完成",
                 assignment.deadlineText.isEmpty ? "截止日期未提供" : "截止 \(assignment.deadlineText)",
                 assignment.late ? "平台允许补交" : "",
                 assignment.history ? "历史作业" : ""
             ].filter { !$0.isEmpty }.joined(separator: " · ")
             let isExpanded = expanded.contains(assignment.id)
-            assignments.append(.text(assignment.title, detail: details, icon: isExpanded ? "chevron.down" : "chevron.right", action: {
+            assignments.append(.text(assignment.title, detail: details, icon: isExpanded ? "chevron.down" : "chevron.right",
+                                     identifier: focused ? "learning.focusedAssignment" : nil, action: {
                 toggleAssignment(assignment.id)
             }))
             if isExpanded {

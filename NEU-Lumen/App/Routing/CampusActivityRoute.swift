@@ -13,6 +13,7 @@ struct CampusActivityRoute: Equatable {
 
     var tab: AppTab? = nil
     var learningSection: String? = nil
+    var assignment: AssignmentTarget? = nil
     var destination: Destination? = nil
 
     /// External scene URLs pass this check. App Intents enqueue their own already-constructed URLs.
@@ -39,7 +40,10 @@ struct CampusActivityRoute: Equatable {
         case "/profile": return .init(tab: .profile)
         case "/learning":
             let section = parameters.first { $0.name == "section" }?.value
-            return .init(tab: .grades, learningSection: section == "grades" ? "成绩" : "作业")
+            if section == "grades" { return .init(tab: .grades, learningSection: "成绩") }
+            let tasks = parameters.filter { $0.name == "assignment" }
+            let task = tasks.count == 1 ? tasks[0].value.flatMap(AssignmentTarget.init(id:)) : nil
+            return .init(tab: .grades, learningSection: "作业", assignment: task)
         default: return .init()
         }
     }

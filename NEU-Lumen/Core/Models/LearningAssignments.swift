@@ -1,15 +1,6 @@
 import Foundation
 
-enum LearningPlatform: String, CaseIterable, Identifiable, Codable {
-    case cg, mooc, chaoxing
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .cg: "NEUCSECG"
-        case .mooc: "慕课"
-        case .chaoxing: "学习通"
-        }
-    }
+extension LearningPlatform {
     var entryURL: URL {
         switch self {
         case .cg: URL(string: "http://neucsecg.neu.edu.cn")!

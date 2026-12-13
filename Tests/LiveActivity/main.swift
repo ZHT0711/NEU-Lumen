@@ -109,6 +109,37 @@ let mixedSummary = LiveActivityAssignments(cg: mixedCG, reports: [.mooc: mixedMO
 precondition(mixedSummary.pendingCounts == [.cg: 1, .mooc: 1], "Count assignments, excluding history, duplicates and unread items")
 precondition(mixedSummary.pendingCounts.values.reduce(0, +) == mixedSummary.pending.count && mixedSummary.pendingText == "2+")
 precondition(LiveActivityAssignments(cg: nil, reports: [.chaoxing: report]).pendingCounts == [.chaoxing: 1])
+var retainedReport = report
+retainedReport.refreshedCourseKeys = []
+precondition(LiveActivityAssignments(cg: nil, reports: [.mooc: retainedReport]).hasUnreadData,
+             "A course kept from a previous sync is not freshly read")
+var deadlines = mixedMOOC
+func deadlineTask(_ id: String, _ seconds: Double, completed: Bool = false) -> LearningAssignment {
+    .init(id: id, courseKey: course.key, courseTitle: course.title, title: "同名作业", kind: "作业", url: url,
+          deadline: night.addingTimeInterval(seconds), deadlineText: "", statusText: completed ? "已交" : "未提交",
+          completed: completed, scoreText: "")
+}
+deadlines.assignments += [deadlineTask("old", -60), deadlineTask("now", 0), deadlineTask("soon", 3600),
+    deadlineTask("done", 120, completed: true), deadlineTask("edge", 72 * 3600), deadlineTask("later", 72 * 3600 + 1)]
+let inbox = LiveActivityAssignments(cg: mixedCG, reports: [.mooc: deadlines, .chaoxing: retainedReport])
+precondition(inbox.next(at: night)?.id == "mooc.soon", "An old overdue row must not hide the next deadline")
+let groups = inbox.groups(at: night)
+precondition(groups.soon.map(\.id) == ["mooc.soon", "chaoxing.one", "mooc.one", "mooc.edge"])
+precondition(groups.later.map(\.id) == ["mooc.later"] && groups.undated.map(\.id) == ["cg.open"])
+precondition(groups.overdue.map(\.id) == ["mooc.now", "mooc.old"])
+precondition(inbox.partialPlatforms == [.cg, .chaoxing, .mooc])
+precondition(groups.soon.map(\.retained) == [false, true, false, false])
+precondition(inbox.confirmedIDs.contains("mooc.done") && !inbox.confirmedIDs.contains("chaoxing.one"))
+precondition(inbox.coverage(.chaoxing, state: .failed("会话失效"), updatedAt: night, now: night) == .failed(hasCache: true))
+precondition(summary.coverage(.cg, state: .idle, updatedAt: nil, now: night) == .missing)
+precondition(summary.coverage(.mooc, state: .loaded, updatedAt: night, now: night) == .synced)
+precondition(inbox.coverage(.mooc, state: .loaded, updatedAt: night, now: night) == .partial)
+precondition(summary.coverage(.mooc, state: .loaded, updatedAt: night.addingTimeInterval(-3 * 86400), now: night) == .cached)
+let overview = AssignmentOverview(source: inbox, now: night, states: [.cg: .loaded, .mooc: .loaded, .chaoxing: .failed("过期")],
+                                  dates: [.mooc: night, .chaoxing: night])
+precondition(overview.platformDetail(.chaoxing).contains("同步失败，显示缓存"))
+precondition(overview.detail(groups.soon[1]).contains("上次同步数据"))
+precondition(overview.caption.contains("0/3") && overview.detail(groups.soon[0]).contains("慕课"))
 print("Live activity assignments: loaded coverage, partial versus zero, pending, overdue and progress passed")
 
 let math = GradeCourse(name: "数学", credit: 5, category: "必修", score: 92, scoreRaw: "")

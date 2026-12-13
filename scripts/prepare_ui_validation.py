@@ -114,7 +114,8 @@ extension PortalRepository {
                       GradeCourse(name: "大学英语", credit: 3, category: "必修", score: 88, scoreRaw: "")])]
         gradesState = .loaded
         cgReport = CGAssignmentReport(assignments: [CGAssignment(id: "fixture", title: "第 3 次课后作业",
-            url: nil, deadlineText: "2026-11-10 23:59:59", late: false, history: false, loaded: true,
+            url: nil, deadlineText: LiveActivityDataPolicy.dateText(Date().addingTimeInterval(-3600),
+                format: "yyyy-MM-dd HH:mm:ss", calendar: CampusReminderPolicy.calendar), late: false, history: false, loaded: true,
             problems: [CGProblem(id: "fixture.1", title: "分支与循环", url: nil, statusText: "完全正确"),
                        CGProblem(id: "fixture.2", title: "数组练习", url: nil, statusText: "还未提交")])], warnings: [])
         cgState = .loaded
@@ -136,6 +137,7 @@ extension PortalRepository {
             }
             assignmentSections[platform] = assignmentReports[platform]?.sections(for: platform)
             assignmentStates[platform] = .loaded
+            assignmentUpdatedAt[platform] = Date()
         }
         let start = Semester.weekStart(of: Semester.displayWeekNumber(containing: Date()))
         var items: [CourseOccurrence] = []
@@ -357,6 +359,9 @@ private final class FixtureSceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     guard let schedule = roots[1] as? CampusScheduleController, schedule.verifyDayNavigation() else {
         throw NetworkError(message: "Daily timetable selection, Sunday rollover or return to today failed")
+    }
+    guard let learning = roots[3] as? CampusLearningController, learning.verifyAssignmentNavigation() else {
+        throw NetworkError(message: "Assignment inbox selection, platform isolation or CG expansion failed")
     }
 }
 
@@ -1154,6 +1159,35 @@ def service_fixture(relative, signature, insertion, extension=''):
     if source.count(signature) != 1:
         raise RuntimeError(f'Native service fixture hook changed: {signature}')
     path.write_text(source.replace(signature, signature + insertion) + extension, encoding='utf-8')
+
+service_fixture('NEU-Lumen/Features/Grades/GradesView.swift', 'import Observation', '', r'''
+
+extension CampusLearningController {
+    // Exercise the real row actions on the inactive tab. No platform website is opened.
+    func verifyAssignmentNavigation() -> Bool {
+        loadViewIfNeeded()
+        guard section == .assignments, platform == nil, repo.hasCurrentLiveActivityAccount,
+              let all = platformButtons.first(where: { $0.0 == nil })?.1 else { return false }
+        let soon = repo.assignmentOverview(at: Date()).source.groups(at: Date()).soon
+        guard Set(soon.map(\.id)) == ["mooc.task.1", "chaoxing.task.1"] else { return false }
+        for (row, item) in soon.enumerated() {
+            guard list.tableView(list.tableView, numberOfRowsInSection: 0) == 2 else { return false }
+            list.tableView(list.tableView, didSelectRowAt: IndexPath(row: row, section: 0))
+            guard platform == item.source, focus == "task.1",
+                  focusedRow(in: platformSections(item.source)) != nil else { return false }
+            all.sendActions(for: .primaryActionTriggered)
+            guard platform == nil, focus == nil else { return false }
+        }
+        let last = list.numberOfSections(in: list.tableView) - 1
+        guard last > 0, list.tableView(list.tableView, numberOfRowsInSection: last) == 1 else { return false }
+        list.tableView(list.tableView, didSelectRowAt: IndexPath(row: 0, section: last))
+        guard platform == .cg, focus == "fixture", expanded == ["fixture"],
+              focusedRow(in: platformSections(.cg)) != nil else { return false }
+        all.sendActions(for: .primaryActionTriggered)
+        return platform == nil && focus == nil && expanded.isEmpty
+    }
+}
+''')
 
 service_fixture('NEU-Lumen/Features/Schedule/ScheduleView.swift', 'import EventKit', '', r'''
 

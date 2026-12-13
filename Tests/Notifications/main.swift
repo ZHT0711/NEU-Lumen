@@ -38,6 +38,15 @@ precondition(CampusReminderPolicy.planned([item("grade", midday, .grades)], pref
 let timed = CampusReminderPolicy.timed(id: "assignment", kind: .assignment, title: "合成作业", body: "", event: later.fireAt, lead: 15, destination: "learning")
 precondition(timed.fireAt == later.fireAt.addingTimeInterval(-900) && timed.eventAt == later.fireAt)
 precondition(timed.url.absoluteString == "neulumen://activity/learning")
+let legacyTask = CampusReminderPolicy.timed(id: "mooc.course.1:quiz", kind: .assignment, title: "测验", body: "",
+    event: later.fireAt, lead: 15, destination: "learning")
+let legacyLink = CampusReminderCandidate.openURL(id: legacyTask.id, kind: nil, destination: "learning")
+precondition(URLComponents(url: legacyLink, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == "mooc.course.1:quiz",
+             "A delivered deadline must retain the exact assignment even without history")
+precondition(legacyTask.url == legacyLink)
+let snoozed = CampusPersonalReminder(title: legacyTask.title, date: later.fireAt, kind: .assignment,
+                                     destination: legacyTask.snoozeDestination)
+precondition(snoozed.candidate.url == legacyLink && snoozed.candidate.id != legacyTask.id)
 let gradeURL = "neulumen://activity/learning?section=grades"
 var grade = item("change:grades:fixture", soon.fireAt, .grades)
 grade.destination = "learning"
@@ -60,6 +69,22 @@ precondition(decodedPreferences == preferences)
 var retained = soon; retained.sourceKey = "week:synthetic"
 let offline = CampusReminderPolicy.reconciled([], previous: [retained], readySources: [], history: [], preferences: preferences, now: now)
 precondition(offline == [retained], "An unread source must keep previously scheduled reminders")
+var submitted = legacyTask
+submitted.sourceKey = "assignment:慕课"
+var unread = submitted
+unread.id = "mooc.unread:1234:15"
+unread.destination = "learning"
+var otherPlatform = unread
+otherPlatform.id = "chaoxing.course.1:quiz:1234:15"
+otherPlatform.sourceKey = "assignment:学习通"
+let partial = CampusReminderPolicy.reconciled([], previous: [submitted, unread, otherPlatform], readySources: [],
+    confirmedAssignments: ["mooc.course.1:quiz"], history: [], preferences: preferences, now: now)
+precondition(Set(partial.map(\.id)) == [unread.id, otherPlatform.id], "Cancel only the item actually refreshed")
+var moved = submitted
+moved.id = "mooc.course.1:quiz:2345:15"
+let replaced = CampusReminderPolicy.reconciled([moved], previous: [submitted, unread], readySources: [],
+    confirmedAssignments: ["mooc.course.1:quiz"], history: [], preferences: preferences, now: now)
+precondition(Set(replaced.map(\.id)) == [moved.id, unread.id], "Rescheduling must not leave a stale deadline")
 let updatedSource = CampusReminderPolicy.reconciled([], previous: [retained], readySources: ["week:synthetic"], history: [], preferences: preferences, now: now)
 precondition(updatedSource.isEmpty, "A successfully read empty schedule must cancel obsolete reminders")
 var fired = soon; fired.fireAt = now.addingTimeInterval(-1)

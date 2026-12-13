@@ -26,6 +26,14 @@ check("course?Today=1", .init(tab: .schedule))
 check("learning?section=grades&section=assignments", .init(tab: .grades, learningSection: "成绩"))
 check("learning?section=assignments&section=grades", .init(tab: .grades, learningSection: "作业"))
 check("learning", .init(tab: .grades, learningSection: "作业"))
+let task = AssignmentTarget(platform: .chaoxing, itemID: "1.same&section=grades#示例")
+let taskRoute = Route(tab: .grades, learningSection: "作业", assignment: task)
+expect(Route.resolve(task.url) == taskRoute, "Do not split escaped assignment IDs into new parameters")
+expect(Route.resolve(task.url) == taskRoute, "Repeated selections must still resolve")
+for invalid in ["unknown.1", "cg.", "mooc.%0A", "cg.1&assignment=mooc.2", String(repeating: "cg.", count: 350)] {
+    check("learning?assignment=" + invalid, .init(tab: .grades, learningSection: "作业"))
+}
+check("learning?section=grades&assignment=cg.1", .init(tab: .grades, learningSection: "成绩"))
 check("settings", .init(destination: .hosted(.settings)))
 check("Settings", .init())
 let island = URL(string: "neulumen://dynamic-island/anything")!
