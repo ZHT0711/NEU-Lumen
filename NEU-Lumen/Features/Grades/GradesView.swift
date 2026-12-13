@@ -299,7 +299,7 @@ final class CampusLearningController: UIViewController {
             refreshButton.isEnabled = repo.gradesState != .loading
             webButton.accessibilityLabel = "教务网页"
         } else if !repo.hasCurrentLiveActivityAccount {
-            sections = [.init(rows: [.unavailable("正在读取作业…", spinning: true)])]
+            sections = [.init(rows: [.unavailable("正在读取作业…", symbol: "arrow.clockwise", spinning: true)])]
             refreshButton.isEnabled = false
         } else {
             let epoch = environment.session.requestEpoch
