@@ -20,6 +20,12 @@ struct ExamCalendarBatch {
         let end: Date
         let occurrence: CourseOccurrence
 
+        // Check the full term before projecting to the grid, which omits seats and seconds.
+        init?(matching rows: [AcademicExam]) {
+            guard let exam = rows.first, rows.dropFirst().allSatisfy({ $0 == exam }) else { return nil }
+            self.init(exam)
+        }
+
         init?(_ exam: AcademicExam) {
             guard !exam.id.isEmpty, let start = exam.start, let end = exam.end, start < end,
                   let occurrence = exam.timetableOccurrence, !occurrence.slot.hasUnpublishedExamEnd else { return nil }
@@ -36,12 +42,14 @@ struct ExamCalendarBatch {
 
     init(current: [AcademicExam], previous: [AcademicExam], now: Date) {
         let groups = Dictionary(grouping: current, by: \.id)
+        var checkedIDs = Set<String>()
         var items: [Entry] = []
         var unresolved = 0
-        for exam in current {
-            if let end = exam.end, end <= now { continue }
-            guard groups[exam.id]?.count == 1, let item = Entry(exam) else {
-                unresolved += 1
+        func hasNotEnded(_ exam: AcademicExam) -> Bool { exam.end.map { $0 > now } ?? true }
+        for exam in current where hasNotEnded(exam) {
+            guard checkedIDs.insert(exam.id).inserted, let rows = groups[exam.id] else { continue }
+            guard let item = Entry(matching: rows) else {
+                unresolved += rows.lazy.filter(hasNotEnded).count
                 continue
             }
             items.append(item)
@@ -57,8 +65,9 @@ struct ExamCalendarBatch {
             return Entry(exam)
         }
         previousEntries = Dictionary(uniqueKeysWithValues: previousEvents.map { ($0.exam.id, $0) })
-        // A blank, past-only or incomplete response cannot authorize removal of future exams.
-        withdrawn = items.isEmpty || unresolved > 0 ? [] : previousEvents.filter { groups[$0.exam.id] == nil }
+        // Repeated rows can confirm one write, but cannot authorize removing other exams.
+        let canWithdraw = !items.isEmpty && unresolved == 0 && items.allSatisfy { groups[$0.exam.id]?.count == 1 }
+        withdrawn = canWithdraw ? previousEvents.filter { groups[$0.exam.id] == nil } : []
     }
 }
 
@@ -83,10 +92,8 @@ struct CalendarWeekExport {
         items = selected.compactMap { occurrence in
             let slot = occurrence.slot
             if let id = slot.examID {
-                // The grid folds identical rows and only contains this week. Check the
-                // whole term for duplicates and use the original instants, including seconds.
-                guard visibleIDs[id]?.count == 1, let rows = records[id], rows.count == 1,
-                      let entry = ExamCalendarBatch.Entry(rows[0]), entry.occurrence == occurrence else { return nil }
+                guard visibleIDs[id]?.count == 1, let rows = records[id],
+                      let entry = ExamCalendarBatch.Entry(matching: rows), entry.occurrence == occurrence else { return nil }
                 return Item(occurrence: occurrence, start: entry.start, end: entry.end)
             }
             func localTime(_ minutes: Int) -> Date {

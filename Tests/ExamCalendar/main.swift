@@ -123,11 +123,34 @@ for second in [overlap[0], adjacent[0]] {
     precondition(Set(placements.map(\.lane)).count == (overlaps ? 2 : 1))
 }
 precondition([occurrence, pending[0].timetableOccurrence!].mergeConsecutive().count == 2)
-// A duplicate can also be hidden outside this week or appear twice in the service response.
-for rows in [original + original, original + next, original + overlap, original + pending] {
-    let grid = rows.compactMap(\.timetableOccurrence).mergeConsecutive()
-    precondition(ExamCalendarBatch(current: rows, previous: [], now: now).scheduled.isEmpty)
-    precondition(CalendarWeekExport(grid, start: monday, end: followingMonday, exams: rows).items.isEmpty)
+// Repeated service rows describe one exam only if the entire record agrees.
+let repeated = original + original
+let repeatedGrid = repeated.compactMap(\.timetableOccurrence).mergeConsecutive()
+let repeatedBatch = ExamCalendarBatch(current: repeated, previous: original, now: now)
+precondition(repeatedBatch.scheduled.map(\.exam) == original && repeatedBatch.unresolved == 0)
+precondition(repeatedBatch.withdrawn.isEmpty && repeatedGrid == [occurrence])
+precondition(CalendarWeekExport(repeatedGrid, start: monday, end: followingMonday, exams: repeated).items == calendarWeek.items)
+precondition(ExamCalendarBatch(current: repeated, previous: early, now: now).withdrawn.isEmpty,
+             "Repeated rows must not authorize deleting another exam")
+let stillPending = ExamCalendarBatch(current: pending + pending, previous: early, now: now)
+precondition(stillPending.scheduled.isEmpty && stillPending.unresolved == 2 && stillPending.withdrawn.isEmpty)
+let pastConflict = ExamCalendarBatch(current: original + next, previous: early, now: end)
+precondition(pastConflict.scheduled.isEmpty && pastConflict.unresolved == 1)
+
+// Seats, seconds and unpublished sittings can be invisible in the weekly grid.
+let otherSeat = try read([initial.merging(["examSeatNo": "42"]) { _, new in new }])
+let otherRoom = try read([initial.merging(["examPlace": "A101"]) { _, new in new }])
+let otherSeconds = try read([initial.merging(["startTime": "14:00:30", "endTime": "16:00"]) { _, new in new }])
+let untimed = try read([["taskId": "one", "courseDesc": "合成考试", "examDate": date]])
+precondition(otherSeconds[0].start != start && otherSeconds[0].timetableOccurrence == occurrence)
+for conflict in [next, overlap, adjacent, pending, untimed, otherSeat, otherRoom, otherSeconds, [legacy]] {
+    for rows in [original + conflict, conflict + original, repeated + conflict] {
+        let grid = rows.compactMap(\.timetableOccurrence).mergeConsecutive()
+        precondition(ExamCalendarBatch(current: rows, previous: [], now: now).scheduled.isEmpty)
+        precondition(CalendarWeekExport(grid, start: monday, end: followingMonday, exams: rows).items.isEmpty)
+        let mixed = ExamCalendarBatch(current: rows + early, previous: utcMorning, now: now)
+        precondition(mixed.scheduled.map(\.exam) == early && mixed.unresolved == rows.count && mixed.withdrawn.isEmpty)
+    }
 }
 print("Exam calendar: published clocks, school dates, term isolation, rescheduling and safe withdrawals passed")
 
@@ -158,8 +181,8 @@ func checkCalendarWrites() async throws {
     check("denied", [])
     EKEventStore.auth = .fullAccess
     bridge.setAutomaticExams(true)
-    bridge.syncExams(first)
-    check("enabled", ["event", "commit"])
+    bridge.syncExams(ExamCalendarBatch(current: initial + initial, previous: [], now: Date()))
+    check("enabled with identical rows", ["event", "commit"])
     let saved = store.eventsList.first!
     bridge.syncExams(first)
     check("repeated", [])
@@ -181,7 +204,8 @@ func checkCalendarWrites() async throws {
     await bridge.sync(empty, events: true, reminders: false, alarmMinutes: -1) { true }
     check("disabled then manual without a clock", ["commit"])
     precondition(store.eventsList.count == 1)
-    let week = CalendarWeekExport([later[0].timetableOccurrence!], start: localDay, end: localDay.addingTimeInterval(7 * 86400), exams: later)
+    let week = CalendarWeekExport([later[0].timetableOccurrence!], start: localDay,
+                                  end: localDay.addingTimeInterval(7 * 86400), exams: later + later)
     await bridge.sync(week, events: true, reminders: true, alarmMinutes: 10) { true }
     check("manual in Pacific time", ["event", "commit", "fetch", "reminder", "commit"])
     precondition(store.eventsList.count == 1 && store.remindersList.count == 1)
@@ -289,7 +313,6 @@ func checkExamSettings() async {
     precondition(repo.scheduleExam(for: occurrence)?.exam == original[0])
     repo.academicExamCache["A"] = next
     precondition(repo.scheduleExam(for: occurrence) == nil, "A stale card must not open the rescheduled sitting")
-    let otherSeat = try! read([initial.merging(["examSeatNo": "42"]) { _, new in new }])
     repo.academicExamCache["A"] = original + otherSeat
     precondition(repo.scheduleExam(for: occurrence) == nil, "Do not guess between conflicting seat numbers")
     repo.academicExamCache["A"] = original + original
