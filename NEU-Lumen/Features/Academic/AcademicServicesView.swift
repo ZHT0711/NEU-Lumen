@@ -333,6 +333,17 @@ final class AcademicExamsController: UIViewController, UISearchBarDelegate {
         var rows: [CampusListRow] = [
             .text("查询其他考试与报名业务", icon: "square.grid.2x2", action: { [weak self] in self?.openDirectory() })
         ]
+        if repo.hasCurrentLiveActivityAccount {
+            let epoch = environment.session.requestEpoch
+            rows.append(.toggle("自动写入系统日历", isOn: repo.systemCalendar.automaticExams) { [weak self] enabled in
+                Task { @MainActor [weak self] in
+                    guard let self, self.environment.session.requestEpoch == epoch else { return }
+                    await self.repo.setAutomaticExamCalendar(enabled, term: code)
+                    self.render()
+                }
+            })
+            rows.append(.text(repo.systemCalendar.examMessage ?? "完整考试自动进入课表。开启后，刷新时将未来考试写入专用日历，同一场改期会更新。"))
+        }
         if case .failed(let message) = repo.academicState(for: .terms) {
             rows.append(.text("重新读取学校学期", detail: message, icon: "exclamationmark.triangle", tint: .systemOrange,
                               action: { [weak self] in self?.loadTerms(force: true) }))
@@ -363,6 +374,11 @@ final class AcademicExamsController: UIViewController, UISearchBarDelegate {
         ]
         if !exam.seat.isEmpty { rows.append(.text("座位号", detail: exam.seat)) }
         if !exam.teachers.isEmpty { rows.append(.text("监考教师", detail: exam.teachers)) }
+        if exam.timetableClock?.end != nil {
+            rows.append(.text("已加入课表", icon: "calendar.badge.checkmark"))
+        } else if exam.start != nil {
+            rows.append(.text("课表仅显示开考时间，结束时间公布后可写入日历。"))
+        }
         if let date = exam.start {
             rows.append(.text(date > Date() ? "可在“提醒与通知”中开启考试提醒" : "此考试时间已过"))
         }

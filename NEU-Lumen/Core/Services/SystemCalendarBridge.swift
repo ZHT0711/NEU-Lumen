@@ -3,7 +3,7 @@ import EventKit
 import CryptoKit
 import Observation
 
-/// Explicit week sync, scoped to our dedicated calendars and account marker.
+/// Explicit week sync and opt-in exam sync, scoped to our dedicated calendars and account marker.
 /// Reading the system never changes the academic portal's source of truth.
 @MainActor @Observable
 final class SystemCalendarBridge {
@@ -13,6 +13,8 @@ final class SystemCalendarBridge {
     private(set) var message: String?
     private(set) var updatedAt: Date?
     private(set) var accountKey = ""
+    private(set) var automaticExams = false
+    private(set) var examMessage: String?
     var eventCalendarIDs: Set<String> = [] { didSet { if eventCalendarIDs != oldValue { invalidateAgenda() }; saveSelections() } }
     var reminderCalendarIDs: Set<String> = [] { didSet { if reminderCalendarIDs != oldValue { invalidateAgenda() }; saveSelections() } }
     private let defaults = UserDefaults.standard
@@ -28,6 +30,8 @@ final class SystemCalendarBridge {
     func activate(account: String) {
         invalidateAgenda()
         accountKey = account.isEmpty ? "" : SHA256.hash(data: Data(account.utf8)).map { String(format: "%02x", $0) }.joined()
+        automaticExams = !accountKey.isEmpty && defaults.bool(forKey: selectionKey("automaticExams"))
+        examMessage = nil
         let savedEvents = Set(defaults.stringArray(forKey: selectionKey("events")) ?? [])
         let savedReminders = Set(defaults.stringArray(forKey: selectionKey("reminders")) ?? [])
         eventCalendarIDs = savedEvents
@@ -38,12 +42,87 @@ final class SystemCalendarBridge {
     }
 
     func requestAccess(events: Bool) async {
+        let account = accountKey
         do {
             let granted: Bool
             if events { granted = try await store.requestFullAccessToEvents() }
             else { granted = try await store.requestFullAccessToReminders() }
+            guard account == accountKey else { return }
             message = granted ? "已连接，请选择要显示的日历或清单" : "未获授权，可在系统设置中开启访问权限"
-        } catch { message = error.localizedDescription }
+        } catch { if account == accountKey { message = error.localizedDescription } }
+    }
+
+    func setAutomaticExams(_ enabled: Bool) {
+        guard !accountKey.isEmpty else { return }
+        automaticExams = enabled && eventsAllowed
+        defaults.set(automaticExams, forKey: selectionKey("automaticExams"))
+        if !enabled { examMessage = "已停止自动写入，保留系统日历中的已有安排。" }
+        else if !eventsAllowed { examMessage = "未获日历完全访问权限，请在系统设置中允许后再开启。" }
+        else { examMessage = "将在成功读取考试安排后自动写入。" }
+    }
+
+    func examReadFailed() {
+        if automaticExams { examMessage = "教务考试读取失败，日历保留上次安排。下拉刷新可重试。" }
+    }
+
+    /// No permission prompts, network requests or suspension points in this transaction.
+    /// A week export commits its events before it can suspend to fetch reminders.
+    func syncExams(_ batch: ExamCalendarBatch) {
+        guard automaticExams, !accountKey.isEmpty, !Task.isCancelled else { return }
+        guard eventsAllowed else { examMessage = "日历权限已关闭，自动写入暂停。"; return }
+        let pending = batch.unresolved > 0 ? "另有 \(batch.unresolved) 场时间或编号待确认。" : ""
+        guard !batch.scheduled.isEmpty || !batch.withdrawn.isEmpty else {
+            examMessage = pending.isEmpty ? "暂无需要写入的考试。" : "\(batch.unresolved) 场考试时间或编号待确认，暂未写入。"
+            return
+        }
+        do {
+            let calendar = try exportCalendar(for: .event)
+            let now = Date()
+            let end = now.addingTimeInterval(2 * 366 * 86400)
+            let predicate = store.predicateForEvents(withStart: now, end: end, calendars: [calendar])
+            let existing = store.events(matching: predicate).filter { isCurrentAccountItem($0) }
+            var count = 0
+            var changed = false
+            for item in batch.scheduled where item.start < end && item.end > now {
+                let key = marker(for: item.occurrence)
+                var keys = Set([key, legacyMarker(for: item.occurrence)])
+                if let previous = batch.previousOccurrences[item.exam.id] { keys.insert(legacyMarker(for: previous)) }
+                let matches = existing.filter { event in event.url.map { keys.contains($0) } == true }
+                let event = matches.first ?? EKEvent(eventStore: store)
+                let notes = ["NEU-Lumen · 教务考试", item.exam.seat.isEmpty ? "" : "座位号 \(item.exam.seat)"]
+                    .filter { !$0.isEmpty }.joined(separator: "\n")
+                if event.url != key || event.startDate != item.start || event.endDate != item.end ||
+                    event.title != item.exam.title || (event.location ?? "") != item.exam.place || event.notes != notes {
+                    event.calendar = calendar
+                    event.url = key
+                    event.title = item.exam.title
+                    event.location = item.exam.place
+                    event.timeZone = TimeZone(identifier: "Asia/Shanghai")
+                    event.startDate = item.start
+                    event.endDate = item.end
+                    event.notes = notes
+                    try store.save(event, span: .thisEvent, commit: false)
+                    changed = true
+                }
+                for duplicate in matches.dropFirst() {
+                    try store.remove(duplicate, span: .thisEvent, commit: false)
+                    changed = true
+                }
+                count += 1
+            }
+            for removed in batch.withdrawn {
+                let key = marker(for: removed)
+                for event in existing where event.url == key {
+                    try store.remove(event, span: .thisEvent, commit: false)
+                    changed = true
+                }
+            }
+            if changed { try store.commit(); invalidateAgenda() }
+            examMessage = "已同步 \(count) 场考试到「NEU-Lumen 课表」。" + pending
+        } catch {
+            store.reset()
+            examMessage = "考试日历写入失败，下拉刷新可重试。" + error.localizedDescription
+        }
     }
 
     func invalidateAgenda() {
@@ -109,14 +188,16 @@ final class SystemCalendarBridge {
                     event.url = marker
                     event.title = occurrence.slot.name
                     event.location = occurrence.slot.room
-                    event.startDate = time(occurrence.date, minutes: occurrence.slot.startMinutes)
-                    event.endDate = time(occurrence.date, minutes: occurrence.slot.endMinutes)
-                    event.timeZone = Calendar.current.timeZone
-                    event.notes = "由 NEU-Lumen 同步。学校调课后请重新同步此周。"
+                    let official = occurrence.slot.examID != nil
+                    event.startDate = time(occurrence.date, minutes: occurrence.slot.startMinutes, official: official)
+                    event.endDate = time(occurrence.date, minutes: occurrence.slot.endMinutes, official: official)
+                    event.timeZone = official ? TimeZone(identifier: "Asia/Shanghai") : Calendar.current.timeZone
+                    if !official || event.notes == nil { event.notes = "由 NEU-Lumen 同步。学校调课后请重新同步此周。" }
                     event.alarms = alarmMinutes < 0 ? [] : [EKAlarm(relativeOffset: -Double(alarmMinutes * 60))]
                     try store.save(event, span: .thisEvent, commit: false)
                 }
                 for event in existing where !desired.contains(event.url?.absoluteString ?? "") {
+                    if automaticExams, event.url?.path.hasPrefix("/exam/") == true { continue }
                     try store.remove(event, span: .thisEvent, commit: false)
                 }
                 try store.commit()
@@ -126,8 +207,9 @@ final class SystemCalendarBridge {
                 let account = accountKey
                 let existing = try await fetchReminders(in: [calendar]).filter { isCurrentAccountItem($0) }
                 guard account == accountKey else { throw CancellationError() }
+                let desired = Set(courses.map { legacyMarker(for: $0).absoluteString })
                 for occurrence in courses {
-                    let marker = marker(for: occurrence)
+                    let marker = legacyMarker(for: occurrence)
                     let reminder = existing.first { $0.url == marker } ?? EKReminder(eventStore: store)
                     reminder.calendar = calendar
                     reminder.url = marker
@@ -164,6 +246,12 @@ final class SystemCalendarBridge {
     }
 
     private func marker(for occurrence: CourseOccurrence) -> URL {
+        guard let id = occurrence.slot.examID else { return legacyMarker(for: occurrence) }
+        let hash = SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
+        return URL(string: "lumen-course://\(accountKey)/exam/\(hash)")!
+    }
+
+    private func legacyMarker(for occurrence: CourseOccurrence) -> URL {
         let hash = SHA256.hash(data: Data(occurrence.id.utf8)).map { String(format: "%02x", $0) }.joined()
         return URL(string: "lumen-course://\(accountKey)/\(hash)")!
     }
@@ -200,11 +288,16 @@ final class SystemCalendarBridge {
         calendar.source = source
         try store.saveCalendar(calendar, commit: true)
         defaults.set(calendar.calendarIdentifier, forKey: key)
+        cachedExportIDs = nil
         return calendar
     }
 
-    private func time(_ date: Date, minutes: Int) -> Date {
-        Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: date)!
+    private func time(_ date: Date, minutes: Int, official: Bool = false) -> Date {
+        if official, let day = AcademicQueryPolicy.schoolDate(PortalDate.isoDay(date)) {
+            return day.addingTimeInterval(TimeInterval(minutes * 60))
+        }
+        return Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: date)
+            ?? Calendar.current.startOfDay(for: date).addingTimeInterval(TimeInterval(minutes * 60))
     }
 
     private enum BridgeError: LocalizedError {

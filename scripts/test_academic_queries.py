@@ -125,7 +125,9 @@ if __name__ == '__main__':
     if swift:
         sources = [MODELS/'AcademicQueries.swift', MODELS/'AcademicQueryParser.swift', MODELS/'AcademicPageReader.swift',
                    MODELS/'AcademicPlanPresentation.swift', MODELS/'PersonalAcademicProgram.swift', MODELS/'AcademicServices.swift', CORE/'Persistence/AcademicPlanCacheStore.swift',
-                   MODELS/'DataReliability.swift', CORE/'Support/LoadState.swift', ROOT/'Tests/Academic/main.swift']
+                   MODELS/'DataReliability.swift', CORE/'Support/LoadState.swift', CORE/'Support/JSONHelpers.swift',
+                   MODELS/'CourseModels.swift', CORE/'Services/Semester.swift', MODELS/'ExamTimetable.swift',
+                   ROOT/'Tests/Academic/main.swift']
         with tempfile.TemporaryDirectory(prefix='lumen-academic-') as tmp:
             binary = Path(tmp)/'academic-tests'
             subprocess.run([swift, '-swift-version', '5', '-warnings-as-errors', *map(str,sources), '-o',str(binary)], check=True)

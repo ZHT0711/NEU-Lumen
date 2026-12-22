@@ -84,7 +84,7 @@ final class SystemCalendarController: UIViewController {
         let eventIDs = bridge.eventCalendarIDs
         let reminderIDs = bridge.reminderCalendarIDs
         let access = CampusListSection(title: "系统授权",
-            footer: "连接时申请完全访问，用于读取所选日历和更新应用专用清单。只有点击同步才会写入。", rows: [
+            footer: "连接时申请完全访问，用于读取所选日历和更新应用专用清单。手动同步或开启考试自动写入后才会写入。", rows: [
                 .text(bridge.eventsAllowed ? "日历已连接" : "连接系统日历", icon: "calendar", action: { [weak self] in
                     self?.requestAccess(events: true)
                 }),
@@ -140,7 +140,17 @@ final class SystemCalendarController: UIViewController {
             rows.append(.text("请先成功加载完整周课表后再同步。", tint: .systemOrange))
         }
         if let message = bridge.message { rows.append(.text(message)) }
-        return [access, events, reminders, CampusListSection(title: "写入当前周",
+        let examSync = CampusListSection(title: "教务考试", footer: bridge.examMessage ??
+            "只同步起止时间已公布的未来考试。改期会更新同一条日历，不影响其他日程。", rows: [
+                .toggle("自动写入系统日历", isOn: bridge.automaticExams) { [weak self, account = bridge.accountKey] enabled in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.bridge.accountKey == account else { return }
+                        await self.repository.setAutomaticExamCalendar(enabled)
+                        self.render()
+                    }
+                }
+            ])
+        return [access, examSync, events, reminders, CampusListSection(title: "写入当前周",
             footer: "写入专用的「NEU-Lumen 课表」日历/清单；重复同步更新本周并清理已停课条目，保留提醒事项的完成状态。课表、调课或提醒时间变化后请重新同步。系统日程可在应用内编辑，修改不会回写学校教务。",
             rows: rows)]
     }

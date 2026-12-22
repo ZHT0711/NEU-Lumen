@@ -42,6 +42,57 @@ for schoolDay in ["2026/12/01", "2026年12月01日", "2026年12月1日", "2026/1
 
 precondition(AcademicServiceParser.examDate(day: "2026-12-01", time: "24:00") == nil)
 precondition(AcademicServiceParser.examDate(day: "2026-02-30", time: "14:00") == nil)
+let variedTimes = try AcademicServiceParser.exams(["code": 0, "datas": [
+    ["courseDesc": "带场次", "examDate": "2026-12-01（星期二）", "examTimeDescription": "第 3 场（14：00－16：00）"],
+    ["courseDesc": "完整日期", "examTimeDescription": "2026年12月1日 星期二 14:00 — 16:00 （120分钟）"],
+    ["courseDesc": "日期与时间", "examDate": "20261201", "startTime": "2026-12-01 14:00:00", "endTime": "2026-12-01 16:00:00"],
+    ["courseDesc": "紧凑时间", "examDate": "2026.12.01", "startTime": "1400", "endTime": "1600"],
+    ["courseDesc": "日期时间戳", "examDate": 1796054400000, "examTimeDescription": "下午 14:00 至 16:00"],
+    ["courseDesc": "时间藏在日期列", "examDate": "2026/12/1 14:00~16:00"],
+    ["courseDesc": "时间戳", "startTime": 1796104800000, "endTime": 1796112000],
+    ["courseDesc": "完整起止", "examTimeDescription": "2026-12-01 14:00—2026-12-01 16:00"],
+    ["courseDesc": "带节次编号", "examDate": "2026-12-1", "startTime": "14:00", "examTimeDescription": "第5-6节 14:00--16:00"]
+]], term: "synthetic")
+for row in variedTimes {
+    guard row.start == exams[0].start, row.end == exams[0].end, row.timetableClock?.day == "2026-12-01" else {
+        print("Incomplete exam projection: \(row.title)"); exit(1)
+    }
+}
+let unsafeTimes = try AcademicServiceParser.exams(["code": 0, "datas": [
+    ["courseDesc": "日期未公布", "examTimeDescription": "14:00-16:00"],
+    ["courseDesc": "只有日期", "examDate": "2026-12-01 00:00:00", "examTimeDescription": "时间待定"],
+    ["courseDesc": "无效分钟", "examDate": "2026-12-01", "examTimeDescription": "13:75-16:00"],
+    ["courseDesc": "与开考时间冲突", "examDate": "2026-12-01", "startTime": "14:00", "examTimeDescription": "09:00-16:00"],
+    ["courseDesc": "日期不一致", "examDate": "2026-12-01", "startTime": "2026-12-02 14:00:00", "endTime": "2026-12-02 16:00:00"],
+    ["courseDesc": "指引含多个时间", "examDate": "2026-12-01", "examTimeDescription": "13:30 入场，14:00 至 16:00"]
+]], term: "synthetic")
+precondition(unsafeTimes.prefix(3).allSatisfy { $0.start == nil && $0.end == nil })
+precondition(unsafeTimes[3].start == exams[0].start && unsafeTimes[3].end == nil)
+precondition(unsafeTimes[4].start == nil && unsafeTimes[4].end == nil)
+precondition(unsafeTimes[5].start == exams[0].start && unsafeTimes[5].end == exams[0].end)
+let reordered = try AcademicServiceParser.exams(["code": 0, "datas": [
+    ["courseDesc": "时间范围", "examDate": "2026-12-02", "examTimeDescription": "15:00–17:00"],
+    ["courseDesc": "跨日期", "examTimeDescription": "2026-12-01 14:00—2026-12-02 16:00"]
+]], term: "synthetic")
+precondition(reordered[0].id == incompleteExam[1].id && reordered[1].end == nil)
+let beforeExams = AcademicQueryPolicy.schoolDate("2026-11-30")!
+let laterExam = try AcademicServiceParser.exams(["code": 0, "datas": [
+    ["courseDesc": "合成高等数学", "taskId": "synthetic-exam", "examDate": "2026-12-06", "examTimeDescription": "20:30—22:00"]
+]], term: "synthetic")
+let changedBatch = ExamCalendarBatch(current: laterExam, previous: exams, now: beforeExams)
+precondition(changedBatch.scheduled.count == 1 && changedBatch.withdrawn.isEmpty)
+precondition(changedBatch.previousOccurrences[laterExam[0].id] == exams[0].timetableOccurrence)
+let moved = changedBatch.scheduled[0]
+precondition(moved.occurrence.slot.examID == exams[0].id && moved.occurrence.slot.weekday == 7)
+precondition(moved.end.timeIntervalSince(moved.start) == 90 * 60)
+precondition(TimetablePlacement.layout([moved.occurrence], on: moved.occurrence.date).first?.lastPeriod == TimetableClock.periodEnds.count)
+let partialBatch = ExamCalendarBatch(current: incompleteExam, previous: exams, now: beforeExams)
+precondition(partialBatch.unresolved == 2 && partialBatch.scheduled.count == 1 && partialBatch.withdrawn.isEmpty)
+precondition(incompleteExam[0].timetableOccurrence?.slot.hasUnpublishedExamEnd == true)
+precondition(ExamCalendarBatch(current: [], previous: exams, now: beforeExams).withdrawn.isEmpty)
+precondition(ExamCalendarBatch(current: exams + exams, previous: [], now: beforeExams).scheduled.isEmpty)
+precondition(ExamCalendarBatch(current: exams, previous: [], now: moved.start).scheduled.isEmpty)
+precondition(ExamCalendarBatch(current: [incompleteExam[1]], previous: exams, now: beforeExams).withdrawn.count == 1)
 print("Academic directory/exams: full role tree, original ports/fragments, safe protocols, seat fields and strict school clocks passed")
 
 var checks = 0

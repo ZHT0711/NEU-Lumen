@@ -921,13 +921,8 @@ final class PortalRepository: Sendable {
 
     private func timetableOccurrences(from first: Date, to end: Date, includeExamsWithoutEnd: Bool = false) -> [CourseOccurrence] {
         let portal = effectivePortalOccurrences(from: first, to: end)
-        let exams = academicExamCache.values.flatMap { $0 }.compactMap { exam -> CourseOccurrence? in
-            guard let clock = exam.timetableClock, let date = PortalDate.day(clock.day), date >= first, date < end,
-                  includeExamsWithoutEnd || clock.end != nil else { return nil }
-            let slot = CourseSlot(weekday: PlannerEvent.mondayBasedWeekday(date), startMinutes: clock.start,
-                endMinutes: clock.end ?? clock.start, name: exam.title, room: exam.place, teacher: exam.teachers,
-                kind: "exam", examID: exam.id)
-            return CourseOccurrence(date: date, slot: slot)
+        let exams = academicExamCache.values.flatMap { $0 }.compactMap(\.timetableOccurrence).filter {
+            $0.date >= first && $0.date < end && (includeExamsWithoutEnd || !$0.slot.hasUnpublishedExamEnd)
         }
         func examKey(_ item: CourseOccurrence) -> String {
             let name = item.slot.name.replacingOccurrences(of: "考试", with: "")
@@ -2196,6 +2191,18 @@ extension PortalRepository {
         await loadAcademicExams(term: term.code, force: force)
     }
 
+    func setAutomaticExamCalendar(_ enabled: Bool, term: String? = nil) async {
+        guard let context = requestContext else { return }
+        if enabled && !systemCalendar.eventsAllowed {
+            await systemCalendar.requestAccess(events: true)
+        }
+        guard isCurrent(context), !Task.isCancelled else { return }
+        systemCalendar.setAutomaticExams(enabled)
+        guard enabled, systemCalendar.automaticExams else { return }
+        if let term, !term.isEmpty { await loadAcademicExams(term: term, force: true) }
+        else { await loadScheduleExams(force: true) }
+    }
+
     func loadAcademicExams(term: String, force: Bool = false) async {
         await ensureLoadedForCurrentUser()
         guard let context = requestContext, let account = session.user?.sid, !account.isEmpty, !term.isEmpty, !Task.isCancelled else { return }
@@ -2219,6 +2226,7 @@ extension PortalRepository {
             }
             guard isCurrent(context), academicExamRequests[term] == token, !Task.isCancelled else { return }
             let updated = Date()
+            let previous = academicExamCache[term] ?? []
             if academicExamCache[term] != result { academicExamRevision &+= 1 }
             academicExamCache[term] = result; academicExamStates[term] = .loaded; academicExamDates[term] = updated
             savedTimetable.exams[term] = .init(updatedAt: updated, entries: result)
@@ -2227,6 +2235,10 @@ extension PortalRepository {
                 savedTimetable.exams.removeValue(forKey: entry.key)
             }
             persistTimetable()
+            if systemCalendar.automaticExams {
+                systemCalendar.syncExams(ExamCalendarBatch(current: result, previous: previous, now: updated))
+            }
+            enqueueWidgetSnapshotPublication()
             if #available(iOS 26.0, *) {
                 AcademicExamAlarmStore.shared.reconcile(exams: result, term: term, owner: CampusReminderStore.key(context.account))
             }
@@ -2235,6 +2247,7 @@ extension PortalRepository {
             if NetworkError.isCancellation(error) { academicExamStates[term] = academicExamCache[term] == nil ? .idle : .loaded; return }
             let message = NetworkError.from(error).message
             academicExamErrors[term] = message
+            systemCalendar.examReadFailed()
             academicExamStates[term] = academicExamCache[term] == nil ? .failed(message) : .loaded
         }
     }

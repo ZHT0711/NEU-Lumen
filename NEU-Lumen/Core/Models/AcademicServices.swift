@@ -87,39 +87,92 @@ enum AcademicServiceParser {
     static func exams(_ raw: Any, term: String) throws -> [AcademicExam] {
         let data = try AcademicQueryParser.payload(raw, title: "考试安排")
         guard let rows = data as? [[String: Any]], rows.count <= 3000 else { throw AcademicQueryError.invalid("考试安排") }
-        return try rows.enumerated().map { index, row in
+        return try rows.map { row in
             guard let title = AcademicQueryParser.scalar(row["courseDesc"]), !title.isEmpty else { throw AcademicQueryError.invalid("考试安排") }
             let rawDate = AcademicQueryParser.scalar(row["examDate"]) ?? ""
-            let date = normalizedExamDay(rawDate)
             let time = AcademicQueryParser.scalar(row["startTime"]) ?? ""
-            let description = AcademicQueryParser.scalar(row["examTimeDescription"]) ?? time
-            let range = description.components(separatedBy: CharacterSet(charactersIn: "-–—~～至"))
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            let start = examDate(day: date, time: time) ?? examDate(day: date, time: range[0])
-            let explicitEnd = AcademicQueryParser.scalar(row["endTime"]).flatMap { examDate(day: date, time: $0) }
-            let rangeEnd = range.count == 2 && examDate(day: date, time: range[0]) == start
-                ? examDate(day: date, time: range[1]) : nil
+            let finish = AcademicQueryParser.scalar(row["endTime"]) ?? ""
+            let description = AcademicQueryParser.scalar(row["examTimeDescription"]) ?? ""
+            let date = examDay(in: rawDate) ?? examDay(in: description) ?? examDay(in: time) ?? rawDate
+            let range = [description, time, rawDate].lazy.compactMap { clockRange($0, on: date) }.first
+            let start = fieldDate(time, on: date) ?? range?.0 ?? examDate(day: date, time: description)
+            let explicitEnd = fieldDate(finish, on: date)
+            let rangeEnd = range?.0 == start ? range?.1 : nil
             let end = [explicitEnd, rangeEnd].compactMap { $0 }.first { candidate in
                 start.map { candidate > $0 } == true
             }
-            return AcademicExam(id: term + ":" + (AcademicQueryParser.scalar(row["taskId"]) ?? String(index)), title: title,
-                dateText: date, timeText: description, place: AcademicQueryParser.scalar(row["examPlace"]) ?? "",
+            let display = description.isEmpty ? [time, finish].filter { !$0.isEmpty }.joined(separator: "–") : description
+            // Row positions change as new exams are published. A fallback must survive
+            // reordering and rescheduling. Ambiguous matches are withheld from Calendar.
+            let type = AcademicQueryParser.scalar(row["examType"]) ?? ""
+            let course = AcademicQueryParser.scalar(row["courseCode"]) ?? title
+            let identity = ["taskId", "examId"].compactMap { AcademicQueryParser.scalar(row[$0]) }.first { !$0.isEmpty }
+                ?? "course:\(course.utf8.count):\(course):\(type)"
+            return AcademicExam(id: term + ":" + identity, title: title,
+                dateText: date, timeText: display.isEmpty && range != nil ? rawDate : display,
+                place: AcademicQueryParser.scalar(row["examPlace"]) ?? "",
                 teachers: AcademicQueryParser.scalar(row["teachers"]) ?? "", seat: AcademicQueryParser.scalar(row["examSeatNo"]) ?? "",
-                type: AcademicQueryParser.scalar(row["examType"]) ?? "", start: start, end: end)
+                type: type, start: start, end: end)
         }
     }
-    private static func normalizedExamDay(_ raw: String) -> String {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let separated = text.replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: "年", with: "-")
-            .replacingOccurrences(of: "月", with: "-")
-            .replacingOccurrences(of: "日", with: "")
-        let prefix = separated.prefix { $0.isNumber || $0 == "-" }
-        let parts = prefix.split(separator: "-", omittingEmptySubsequences: false)
-        guard parts.count == 3, parts[0].count == 4,
-              (1...2).contains(parts[1].count), (1...2).contains(parts[2].count),
-              let month = Int(parts[1]), let day = Int(parts[2]) else { return text }
-        return String(parts[0]) + String(format: "-%02d-%02d", month, day)
+    private static let dayPattern = try! NSRegularExpression(
+        pattern: #"(?<![0-9])([12][0-9]{3})\s*[-./年]\s*([0-9]{1,2})\s*[-./月]\s*([0-9]{1,2})(?![0-9])日?"#)
+    private static let rangePattern = try! NSRegularExpression(
+        pattern: #"(?<![\d:])(\d{1,2}:\d{2}(?::\d{2})?)\s*(?:-{1,2}|–|—|~|至|到)\s*(\d{1,2}:\d{2}(?::\d{2})?)(?![\d:])"#)
+
+    private static func normalized(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: .widthInsensitive, locale: Locale(identifier: "zh_CN"))
+            .replacingOccurrences(of: "：", with: ":").replacingOccurrences(of: "～", with: "~")
+            .replacingOccurrences(of: "－", with: "-")
+    }
+
+    private static func examDay(in raw: String) -> String? {
+        let text = normalized(raw)
+        if text.utf8.allSatisfy({ (48...57).contains($0) }) {
+            if text.count == 8 { return "\(text.prefix(4))-\(text.dropFirst(4).prefix(2))-\(text.suffix(2))" }
+            if [10, 13].contains(text.count), let value = Double(text) {
+                return AcademicQueryPolicy.schoolDay(Date(timeIntervalSince1970: value / (text.count == 13 ? 1000 : 1)))
+            }
+        }
+        let ns = text as NSString
+        guard let match = dayPattern.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              let month = Int(ns.substring(with: match.range(at: 2))),
+              let day = Int(ns.substring(with: match.range(at: 3))) else { return nil }
+        return ns.substring(with: match.range(at: 1)) + String(format: "-%02d-%02d", month, day)
+    }
+
+    // An explicit field can be a clock or a full local timestamp. Never attach a different
+    // day's clock, an entry time in prose or a period number to the selected exam.
+    private static func fieldDate(_ raw: String, on day: String) -> Date? {
+        guard !raw.isEmpty else { return nil }
+        var text = normalized(raw)
+        if let embedded = examDay(in: text) {
+            guard embedded == day else { return nil }
+            if [10, 13].contains(text.count), text.allSatisfy(\.isNumber), let value = Double(text) {
+                return Date(timeIntervalSince1970: value / (text.count == 13 ? 1000 : 1))
+            }
+            guard let match = dayPattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  match.range.location == 0 else { return nil }
+            text = (text as NSString).substring(from: NSMaxRange(match.range))
+                .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "T")))
+        }
+        if text.count == 4 && text.allSatisfy(\.isNumber) { text.insert(":", at: text.index(text.startIndex, offsetBy: 2)) }
+        return examDate(day: day, time: text)
+    }
+
+    private static func clockRange(_ raw: String, on day: String) -> (Date, Date?)? {
+        let source = normalized(raw)
+        let bounds = NSRange(source.startIndex..., in: source)
+        let days = dayPattern.matches(in: source, range: bounds)
+        guard days.allSatisfy({ examDay(in: (source as NSString).substring(with: $0.range)) == day }) else { return nil }
+        let text = dayPattern.stringByReplacingMatches(in: source, range: bounds, withTemplate: " ")
+            .replacingOccurrences(of: " T", with: " ")
+        let ns = text as NSString
+        let matches = rangePattern.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard matches.count == 1, let match = matches.first,
+              let start = examDate(day: day, time: ns.substring(with: match.range(at: 1))) else { return nil }
+        return (start, examDate(day: day, time: ns.substring(with: match.range(at: 2))))
     }
 
     static func examDate(day: String, time: String) -> Date? {

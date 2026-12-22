@@ -157,9 +157,12 @@ extension PortalRepository {
            let examDay = Calendar.current.date(byAdding: .day, value: 3, to: start) {
             let date = PortalDate.isoDay(examDay)
             academicExamCache["fixture-timetable"] = try? AcademicServiceParser.exams(["code": 0, "datas": [
-                ["taskId": "exam", "courseDesc": "合成期末考试", "examDate": date, "examTimeDescription": "13:30–15:40", "examPlace": "合成考场"],
+                ["taskId": "exam", "courseDesc": "合成期末考试", "examDate": date, "examTimeDescription": "第 3 场（13：30－15：40）", "examPlace": "合成考场"],
                 ["taskId": "start-only", "courseDesc": "合成开考提醒", "examDate": date, "examTimeDescription": "16:00", "examPlace": "合成考场"]
             ]], term: "fixture-timetable")
+            precondition(academicExamCache["fixture-timetable"]?.first?.timetableOccurrence?.slot.endMinutes == 940)
+            items.append(CourseOccurrence(date: examDay, slot: CourseSlot(weekday: PlannerEvent.mondayBasedWeekday(examDay),
+                startMinutes: 1250, endMinutes: 1320, name: "合成晚课", room: "合成教室 B201")))
             academicExamRevision &+= 1
         }
         weekCache[start] = items
