@@ -2,7 +2,9 @@
 
 应用图标使用内置 imagegen 生成，设计为深蓝圆章、光束 L 字、山峰与书页水纹，导出为 1024 像素 RGB PNG。
 
-校园建筑由 SwiftUI Shape 绘制；外观参考学校公开照片，位置为视觉编排。校徽及学院图片仅作界面展示。
+首页校园建筑由 SwiftUI Shape 绘制，外观参考学校公开照片，位置为视觉编排。校徽及学院图片仅作界面展示。
+
+3D 校园使用 [© OpenStreetMap 贡献者](https://www.openstreetmap.org/copyright) 的轮廓和道路，数据按 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 提供。浑南校区的局部坐标来自 [NEU-Hunnan-3D](https://github.com/stephenzhang0529/NEU-Hunnan-3D)，南湖校区取自 OSM API。可下载[数据、Sculta 参数脚本与复现说明](../data/campus-3d/README.md)。楼高为示意值，楼内图与路线按 Pathly 的点位绘制，跨层连线仅表示换层关系。
 
 首页书法校名使用 README 同一份学校原版标识，界面裁出校名部分并保留原始比例，不用系统字体仿写。来源：[学校官网标识](https://www.neu.edu.cn/images/libpic/logo.png)、[东大标识](https://www.neu.edu.cn/xygk/ddbs.htm)。
 
