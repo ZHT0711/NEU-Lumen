@@ -360,6 +360,9 @@ private final class FixtureSceneDelegate: UIResponder, UIWindowSceneDelegate {
           rootTypes == expectedRoots else {
         throw NetworkError(message: "UIKit tabs: selected=\(result.selectedIndex), count=\(tabs.count), titles=\(titles), roots=\(rootTypes)")
     }
+    guard let home = roots[0] as? CampusHomeController, home.verifyHomeHeader() else {
+        throw NetworkError(message: "Home header lost a host, its appearance or the portal gesture")
+    }
     guard let schedule = roots[1] as? CampusScheduleController, schedule.verifyDayNavigation() else {
         throw NetworkError(message: "Daily timetable selection, Sunday rollover or return to today failed")
     }
@@ -1165,12 +1168,47 @@ def service_fixture(relative, signature, insertion, extension=''):
         raise RuntimeError(f'Native service fixture hook changed: {signature}')
     path.write_text(source.replace(signature, signature + insertion) + extension, encoding='utf-8')
 
+service_fixture('NEU-Lumen/Features/Home/HomeView.swift', 'import Observation', '', r'''
+
+extension CampusHomeController {
+    func verifyHomeHeader() -> Bool {
+        loadViewIfNeeded()
+        guard let row = sections(at: Date()).first?.rows.first, case .custom(true, let make) = row,
+              let first = make() as? CampusHomeHeader, let next = make() as? CampusHomeHeader,
+              let gestures = navigationItem.titleView?.gestureRecognizers,
+              gestures.contains(where: { ($0 as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 }) else { return false }
+        let outgoing = UIView(), incoming = UIView()
+        outgoing.addSubview(first)
+        incoming.addSubview(next)
+        guard first.superview === outgoing, next.superview === incoming else { return false }
+        for style in [UIUserInterfaceStyle.dark, .light, .dark] {
+            next.overrideUserInterfaceStyle = style
+            next.frame = CGRect(x: 0, y: 0, width: 350, height: 178)
+            next.setNeedsLayout()
+            next.layoutIfNeeded()
+            if !next.verifyPalette() { return false }
+        }
+        return first.accessibilityIdentifier == "home.ecode"
+    }
+}
+
+extension CampusHomeHeader {
+    func verifyPalette() -> Bool {
+        guard let colors = cardSurface.gradient.colors as? [CGColor] else { return false }
+        return colors == AppTheme.brandCardColors(for: traitCollection) && !cardSurface.bounds.isEmpty
+    }
+}
+''')
+
 service_fixture('NEU-Lumen/Features/Grades/GradesView.swift', 'import Observation', '', r'''
 
 extension CampusLearningController {
     // Exercise the real row actions on the inactive tab. No platform website is opened.
     func verifyAssignmentNavigation() -> Bool {
         loadViewIfNeeded()
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 780)
+        view.layoutIfNeeded()
+        guard abs(list.view.bounds.width - view.safeAreaLayoutGuide.layoutFrame.width) < 1 else { return false }
         guard section == .assignments, platform == nil, repo.hasCurrentLiveActivityAccount,
               let all = platformButtons.first(where: { $0.0 == nil })?.1 else { return false }
         let soon = repo.assignmentOverview(at: Date()).source.groups(at: Date()).soon

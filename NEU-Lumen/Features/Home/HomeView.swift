@@ -13,10 +13,6 @@ final class CampusHomeController: CampusListController {
     private let showToday: @MainActor () -> Void
     private let tabBarRequest: @MainActor (Bool, UUID) -> Void
     private let favoritesGrid = CampusHomeFavoritesGrid()
-    private lazy var headerCard = CampusHomeHeader(
-        openPortal: { [weak self] in self?.openCodePortal() },
-        openCode: { [weak self] in self?.open(.ecode) }
-    )
     private var showsCampusData = false
     private var accountEpoch: UUID?
     private var renderedQuickCount = 4
@@ -67,6 +63,23 @@ final class CampusHomeController: CampusListController {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.title = "东大 · Lumen"
+        let titleLabel = UILabel()
+        titleLabel.text = navigationItem.title
+        titleLabel.font = AppTheme.font(.headline, weight: .semibold)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.adjustsFontSizeToFitWidth = true
+        titleLabel.minimumScaleFactor = 0.8
+        titleLabel.textAlignment = .center
+        titleLabel.accessibilityTraits = .header
+        titleLabel.isUserInteractionEnabled = true
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(openUniversityPortal))
+        doubleTap.numberOfTapsRequired = 2
+        titleLabel.addGestureRecognizer(doubleTap)
+        titleLabel.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "打开学校门户") { [weak self] _ in
+            self?.openUniversityPortal()
+            return self != nil
+        }]
+        navigationItem.titleView = titleLabel
         navigationItem.largeTitleDisplayMode = .never
         remindersButton.accessibilityLabel = "提醒与通知"
         refreshButton.accessibilityLabel = "刷新首页"
@@ -182,6 +195,12 @@ final class CampusHomeController: CampusListController {
 
     private func openCodePortal() { open(.web(repo.ecodeEntryURL)) }
 
+    @objc private func openUniversityPortal() {
+        guard navigationController?.topViewController === self, presentedViewController == nil,
+              accountEpoch == environment.session.requestEpoch, let portal = URL(string: CampusPortalOrigin.base) else { return }
+        open(.web(portal))
+    }
+
     private func editFavorites() {
         let favorites = FavoritesController(repository: repo) { [weak self] in
             self?.presentedViewController?.dismiss(animated: true)
@@ -214,10 +233,17 @@ final class CampusHomeController: CampusListController {
         else { semester = Semester.isExamWeek(week) ? "第 \(week) 周 · 考试周" : "第 \(week) 教学周" }
         let calendarDate = date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).month().day().weekday(.wide))
         let campus = repo.campus
-        let ink = campusInk
-        headerCard.update(campus: campus, ink: ink, greeting: greeting, date: calendarDate, semester: semester)
-
-        var sections = [CampusListSection(rows: [.customView(headerCard, plainBackground: true)])]
+        // During a transition both the outgoing and incoming cell can be visible.
+        // Give each cell its own surface so mounting one never empties the other.
+        let header: CampusListRow = .custom(plainBackground: true) { [weak self] in
+            let card = CampusHomeHeader(
+                openPortal: { [weak self] in self?.openCodePortal() },
+                openCode: { [weak self] in self?.open(.ecode) }
+            )
+            card.update(campus: campus, greeting: greeting, date: calendarDate, semester: semester)
+            return card
+        }
+        var sections = [CampusListSection(rows: [header])]
         if repo.usedOfflineFallback {
             sections.append(CampusListSection(rows: [
                 .text("门户接口不可用，以下为离线演示数据", icon: "wifi.slash", tint: .systemOrange)
@@ -398,10 +424,14 @@ final class CampusHomeController: CampusListController {
 }
 
 /// 还原原版 SwiftUI 首页顶部品牌问候卡（26pt 连续圆角、柔和斜向底纹、书法字标与校训留白）。
+private final class CampusHomeCardSurface: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+    var gradient: CAGradientLayer { layer as! CAGradientLayer }
+}
+
 private final class CampusHomeHeader: UIView {
     private let shadowContainer = UIView()
-    private let cardSurface = UIView()
-    private let cardGradient = CAGradientLayer()
+    private let cardSurface = CampusHomeCardSurface()
     private let borderLayer = CALayer()
     private let landmark = CAShapeLayer()
     private let emblemView = UIImageView()
@@ -435,9 +465,11 @@ private final class CampusHomeHeader: UIView {
         cardSurface.translatesAutoresizingMaskIntoConstraints = false
         shadowContainer.addSubview(cardSurface)
 
-        cardGradient.startPoint = CGPoint(x: 0, y: 0)
-        cardGradient.endPoint = CGPoint(x: 1, y: 1)
-        cardSurface.layer.addSublayer(cardGradient)
+        cardSurface.gradient.startPoint = CGPoint(x: 0, y: 0)
+        cardSurface.gradient.endPoint = CGPoint(x: 1, y: 1)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (header: CampusHomeHeader, _) in
+            header.applyPalette()
+        }
 
         landmark.fillColor = UIColor.clear.cgColor
         landmark.lineCap = .round
@@ -565,11 +597,32 @@ private final class CampusHomeHeader: UIView {
 
     required init?(coder: NSCoder) { nil }
 
-    func update(campus: Campus, ink: UIColor, greeting: String, date: String, semester: String) {
+    func update(campus: Campus, greeting: String, date: String, semester: String) {
         currentCampus = campus
+        headlineLabel.text = greeting
+        dateLabel.text = date
+        semesterLabel.text = semester
+        accessibilityLabel = "东北大学，\(campus.title)，e码通"
+        accessibilityValue = [greeting, date, semester].joined(separator: "，")
+        applyPalette()
+        setNeedsLayout()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { applyPalette() }
+    }
+
+    private func applyPalette() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let ink = AppTheme.interactiveTint.resolvedColor(with: traitCollection)
         let dark = traitCollection.userInterfaceStyle == .dark
         let highContrast = traitCollection.accessibilityContrast == .high
-        cardGradient.colors = AppTheme.brandCardColors(for: traitCollection)
+        let colors = AppTheme.brandCardColors(for: traitCollection)
+        cardSurface.backgroundColor = UIColor(cgColor: colors[1])
+        cardSurface.gradient.colors = colors
         borderLayer.borderColor = ink.withAlphaComponent(dark ? (highContrast ? 0.36 : 0.24) : (highContrast ? 0.24 : 0.14)).cgColor
         shadowContainer.layer.shadowOpacity = dark ? 0 : 0.055
         landmark.strokeColor = ink.withAlphaComponent(dark ? 0.20 : 0.14).cgColor
@@ -587,13 +640,6 @@ private final class CampusHomeHeader: UIView {
         )
         mottoView.tintColor = ink.withAlphaComponent(0.76)
 
-        headlineLabel.text = greeting
-        dateLabel.text = date
-        semesterLabel.text = semester
-
-        accessibilityLabel = "东北大学，\(campus.title)，e码通"
-        accessibilityValue = [greeting, date, semester].joined(separator: "，")
-        setNeedsLayout()
     }
 
     override func layoutSubviews() {
@@ -601,7 +647,6 @@ private final class CampusHomeHeader: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let b = cardSurface.bounds
-        cardGradient.frame = b
         borderLayer.frame = b
         shadowContainer.layer.shadowPath = UIBezierPath(roundedRect: shadowContainer.bounds, cornerRadius: 26).cgPath
         let art = CGRect(

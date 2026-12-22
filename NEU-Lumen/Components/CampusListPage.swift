@@ -80,7 +80,7 @@ enum CampusListRow {
               selectedID: String, change: (String) -> Void)
     case unavailable(String, detail: String? = nil, symbol: String, spinning: Bool = false)
     case customView(UIView, plainBackground: Bool = false)
-    case custom(() -> UIView)
+    case custom(plainBackground: Bool = false, () -> UIView)
 
     static func toggle(_ title: String, icon: String? = nil, isOn: Bool,
                        change: @escaping (Bool) -> Void) -> Self {
@@ -292,11 +292,11 @@ class CampusListController: UITableViewController {
             }
             cell.mount(child, plainBackground: plainBackground)
             return cell
-        case .custom(let make):
+        case .custom(let plainBackground, let make):
             guard let cell = tableView.dequeueReusableCell(withIdentifier: "Host", for: indexPath) as? CampusHostCell else {
                 return UITableViewCell()
             }
-            cell.mount(make(), plainBackground: false)
+            cell.mount(make(), plainBackground: plainBackground)
             return cell
         case let .unavailable(title, detail, symbol, spinning):
             let cell = tableView.dequeueReusableCell(withIdentifier: "Unavailable", for: indexPath)
