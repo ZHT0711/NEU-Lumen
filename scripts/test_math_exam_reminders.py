@@ -31,9 +31,9 @@ class MathExamTests(unittest.TestCase):
             return store[first:store.index(end, first)]
 
         fixture = (HERE / "ScheduleTests.swift").read_text(encoding="utf-8")
+        fixture += "\n" + (HERE / "AuthorizationTests.swift").read_text(encoding="utf-8")
         fields = block("    static let prefix", "    init(center:")
-        methods = (block("    private var storageKey:", "    func setEnabled(") +
-                   block("    func apply(", "    func recordMail(") +
+        methods = (block("    private var storageKey:", "    func recordMail(") +
                    block("    private func persist()", "\n}\n\nprivate final class CampusReminderDelegate"))
         self.run_swift(fixture.replace("    // Store fields", fields).replace("    // Store methods", methods))
 

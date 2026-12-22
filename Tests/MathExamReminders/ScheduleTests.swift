@@ -6,7 +6,7 @@ private final class UserDefaults {
     func set(_ value: Data, forKey key: String) { values[key] = value }
     func data(forKey key: String) -> Data? { values[key] }
 }
-private enum UNAuthorizationStatus { case notDetermined, authorized, provisional, ephemeral }
+private enum UNAuthorizationStatus { case notDetermined, authorized, denied, provisional, ephemeral }
 private struct UNCalendarNotificationTrigger {
     let dateMatching: DateComponents
     let repeats: Bool
@@ -25,13 +25,29 @@ private struct UNNotificationRequest {
 }
 @MainActor private final class UNUserNotificationCenter {
     struct Delivered { let request: UNNotificationRequest }
-    struct Settings { let authorizationStatus: UNAuthorizationStatus = .authorized }
+    struct Settings { let authorizationStatus: UNAuthorizationStatus }
+    enum Option { case alert, badge, sound }
+    var status: UNAuthorizationStatus = .authorized
+    var duringPrompt: (() async throws -> Void)?
+    var afterSettings: (() async -> Void)?
     var pending: [String: UNNotificationRequest] = [:]
     var actions: [String] = []
     var beforeAdd: (() async throws -> Void)?
     var afterAdd: (() async -> Void)?
     var afterRead: (() async -> Void)?
-    func notificationSettings() async -> Settings { Settings() }
+    func requestAuthorization(options: [Option]) async throws -> Bool {
+        let hook = duringPrompt
+        duringPrompt = nil
+        try await hook?()
+        return status == .authorized
+    }
+    func notificationSettings() async -> Settings {
+        let result = Settings(authorizationStatus: status)
+        let hook = afterSettings
+        afterSettings = nil
+        await hook?()
+        return result
+    }
     func deliveredNotifications() async -> [Delivered] { [] }
     func removeDeliveredNotifications(withIdentifiers ids: [String]) {}
     func pendingNotificationRequests() async -> [UNNotificationRequest] {
@@ -214,6 +230,7 @@ private struct UNNotificationRequest {
         let source = MathExamReminderSource(kind: .booked, date: minute.addingTimeInterval(7200))
         var exam = CampusPersonalReminder(id: "math.test", title: "线代", date: minute.addingTimeInterval(900),
                                           destination: MathExamPortal.destination, mathExam: source)
+        await checkAuthorization(exam)
         await checkLateWrites(exam)
         store.add(exam)
         await store.refreshPersonalSchedule()

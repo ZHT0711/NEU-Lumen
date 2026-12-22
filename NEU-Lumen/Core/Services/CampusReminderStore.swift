@@ -8,6 +8,7 @@ final class CampusReminderStore {
     static let shared = CampusReminderStore()
     static let prefix = "neu.reminder."
     static let category = "NEU_CAMPUS_REMINDER"
+    private static let deniedMessage = "通知尚未获准，请在系统设置中允许 NEU-Lumen 发送通知。"
     var preferences = CampusReminderPreferences() { didSet { request = UUID(); persist() } }
     private(set) var personal: [CampusPersonalReminder] = []
     private(set) var upcoming: [CampusReminderCandidate] = []
@@ -27,7 +28,8 @@ final class CampusReminderStore {
     private var generation = UUID()
     private var request = UUID()
     private var queueRevision = UUID()
-    private var authorizationRead = UUID()
+    private var authorizationRead: UUID?
+    private var enableRequest = UUID()
     private var pendingOpen: (String, String, String)?
     private var restoring = false
     private var activated = false
@@ -95,6 +97,7 @@ final class CampusReminderStore {
             $0.hasPrefix(Self.prefix) && !($0.hasPrefix(Self.prefix + key + ".") && !key.isEmpty)
         })
         await refreshAuthorization()
+        guard generation == token else { return }
         if let pendingOpen, !key.isEmpty {
             self.pendingOpen = nil
             handle(account: pendingOpen.0, record: pendingOpen.1, destination: pendingOpen.2, action: "OPEN")
@@ -102,22 +105,44 @@ final class CampusReminderStore {
     }
 
     func refreshAuthorization() async {
-        let read = UUID(), epoch = generation
+        guard !Task.isCancelled else { return }
+        let epoch = generation
+        var read = UUID()
         authorizationRead = read
-        let status = await center.notificationSettings().authorizationStatus
-        guard generation == epoch, authorizationRead == read, !Task.isCancelled else { return }
-        authorization = status
+        while true {
+            let status = await center.notificationSettings().authorizationStatus
+            guard generation == epoch, !Task.isCancelled, let latest = authorizationRead else { return }
+            // A newer read may still be suspended or cancelled. Sample again for that
+            // read without invalidating it. The first current result resolves both callers.
+            if read != latest { read = latest; continue }
+            authorizationRead = nil
+            authorization = status
+            if authorized, message == Self.deniedMessage { message = nil }
+            if !authorized, !accountKey.isEmpty {
+                // Invalidate suspended reads and route late writes through reconciliation.
+                request = UUID()
+                await cancelPending()
+            }
+            return
+        }
     }
     func setEnabled(_ enabled: Bool) async {
-        if enabled {
-            let owner = accountKey, epoch = generation
-            do { _ = try await center.requestAuthorization(options: [.alert, .badge, .sound]) }
-            catch { if accountKey == owner, generation == epoch { message = error.localizedDescription } }
-            await refreshAuthorization()
-            guard accountKey == owner, generation == epoch, !Task.isCancelled else { return }
-            preferences.enabled = authorized
-            if !authorized { message = "通知尚未获准，请在系统设置中允许 NEU-Lumen 发送通知。" }
-        } else { preferences.enabled = false; await cancelPending() }
+        guard !Task.isCancelled else { return }
+        let owner = accountKey, epoch = generation, token = UUID()
+        enableRequest = token
+        guard enabled else { preferences.enabled = false; await cancelPending(); return }
+        func current() -> Bool {
+            accountKey == owner && generation == epoch && enableRequest == token && !Task.isCancelled
+        }
+        var promptError: String?
+        do { _ = try await center.requestAuthorization(options: [.alert, .badge, .sound]) }
+        catch { promptError = error.localizedDescription }
+        guard current() else { return }
+        await refreshAuthorization()
+        guard current() else { return }
+        preferences.enabled = authorized
+        if !authorized { message = Self.deniedMessage }
+        else if let promptError { message = promptError }
     }
 
     func apply(_ snapshot: CampusReminderSnapshot, now: Date = Date()) async {
