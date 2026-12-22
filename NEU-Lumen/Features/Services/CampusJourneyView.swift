@@ -26,7 +26,10 @@ final class CampusJourneyStore {
     private(set) var destination = CampusJourneyEndpoint()
     private(set) var originDoor: JourneyDoor?
     private(set) var destinationDoor: JourneyDoor?
-    var preference = IndoorRoutePreference.shortest
+    var preference = IndoorRoutePreference.shortest {
+        didSet { if preference != oldValue { invalidateSelection() } }
+    }
+    private(set) var selectionRevision = 0
     private(set) var departure: IndoorRoute?
     private(set) var arrival: IndoorRoute?
     private(set) var outdoor: MKRoute?
@@ -61,20 +64,27 @@ final class CampusJourneyStore {
             catalog = loaded
             entranceCatalog = entrances
             let local = buildings.filter { $0.campus == campus }
-            let named = buildings.filter { target.contains($0.name) }.max { $0.name.count < $1.name.count }
-            let end = named ?? local.dropFirst().first ?? buildings.last
-            let start = local.first(where: { $0.id != end?.id }) ?? buildings.first
+            let course = loaded.courseDestination(target, campus: campus)
+            let endID: String?
+            if let course { endID = course.buildingID }
+            else { endID = local.dropFirst().first?.id ?? buildings.last?.id }
+            let start = local.first(where: { $0.id != endID }) ?? buildings.first
             if let start { selectBuilding(start.id, start: true) }
-            if let end {
-                selectBuilding(end.id, start: false)
-                let matches = end.matchingRooms(target)
-                if matches.count == 1 { selectRoom(matches[0].id, start: false) }
+            if let endID {
+                selectBuilding(endID, start: false)
+                if let room = course?.roomID { selectRoom(room, start: false) }
             }
         } catch { self.error = IndoorNavigationError.catalog.localizedDescription }
     }
     func selectBuilding(_ id: String, start: Bool) {
-        clear()
         guard let building = buildings.first(where: { $0.id == id }) else { return }
+        let current = start ? origin : destination
+        if current.buildingID == id {
+            // Reload a changed saved location without resetting the room or gate.
+            updateDoor(door(for: current), start: start)
+            return
+        }
+        invalidateSelection()
         let point = CampusJourneyEndpoint(buildingID: id, roomID: "", gateID: building.gates.first?.id ?? "")
         if start { origin = point; originDoor = door(for: point) } else { destination = point; destinationDoor = door(for: point) }
     }
@@ -90,18 +100,23 @@ final class CampusJourneyStore {
         selectRoom(entrance.gateID, start: false)
     }
     func selectRoom(_ id: String, start: Bool) {
-        clear()
+        guard (start ? origin : destination).roomID != id, building(start)?.room(id) != nil else { return }
+        invalidateSelection()
         if start { origin.roomID = id } else { destination.roomID = id }
     }
     func selectGate(_ id: String, start: Bool) {
-        clear()
+        guard (start ? origin : destination).gateID != id, building(start)?.room(id)?.isGate == true else { return }
+        invalidateSelection()
         if start { origin.gateID = id; originDoor = door(for: origin) }
         else { destination.gateID = id; destinationDoor = door(for: destination) }
     }
+    private func updateDoor(_ door: JourneyDoor?, start: Bool) {
+        if (start ? originDoor : destinationDoor)?.key != door?.key { invalidateSelection() }
+        if start { originDoor = door } else { destinationDoor = door }
+    }
     func setDoor(_ door: JourneyDoor, start: Bool) {
         guard CLLocationCoordinate2DIsValid(door.coordinate) else { return }
-        clear()
-        if start { originDoor = door } else { destinationDoor = door }
+        updateDoor(door, start: start)
         let point = start ? origin : destination
         let saved: [String: Any] = ["latitude": door.coordinate.latitude, "longitude": door.coordinate.longitude,
                                     "coordinateSystem": projection.datum.rawValue]
@@ -122,15 +137,13 @@ final class CampusJourneyStore {
         building.gates.compactMap { presetDoor(for: CampusJourneyEndpoint(buildingID: building.id, gateID: $0.id)) }
     }
     func resetDoor(start: Bool) {
-        clear()
         let point = start ? origin : destination
         defaults.removeObject(forKey: doorKey(point))
-        if start { originDoor = presetDoor(for: point) } else { destinationDoor = presetDoor(for: point) }
+        updateDoor(presetDoor(for: point), start: start)
     }
     func refreshDoorCoordinates() {
-        clear()
-        originDoor = door(for: origin)
-        destinationDoor = door(for: destination)
+        updateDoor(door(for: origin), start: true)
+        updateDoor(door(for: destination), start: false)
     }
     private func savedDoor(for point: CampusJourneyEndpoint) -> JourneyDoor? {
         guard let saved = defaults.dictionary(forKey: doorKey(point)), let latitude = saved["latitude"] as? Double,
@@ -153,16 +166,23 @@ final class CampusJourneyStore {
         return JourneyDoor(name: building.name + " · " + gate.title, coordinate: coordinate)
     }
     func swap() {
-        clear()
+        invalidateSelection()
         let point = origin, door = originDoor
         origin = destination; originDoor = destinationDoor
         destination = point; destinationDoor = door
     }
     func cancel() { request = UUID(); directions?.cancel(); directions = nil; loading = false }
     func clear() { cancel(); departure = nil; arrival = nil; outdoor = nil; error = nil }
+    private func invalidateSelection() {
+        // Two edits can coalesce into the same selectionKey after the old route was cleared.
+        selectionRevision &+= 1
+        clear()
+    }
     func plan() async {
-        let previousDatum = projection.datum
+        guard !Task.isCancelled, canPlan else { return }
+        let pending = request, previousDatum = projection.datum
         await projection.resolve()
+        guard !Task.isCancelled, request == pending else { return }
         if projection.datum != previousDatum { refreshDoorCoordinates() }
         guard canPlan, let first = building(true), let last = building(false),
               let from = originDoor, let to = destinationDoor else { return }
@@ -246,6 +266,7 @@ final class CampusJourneyController: CampusListController {
     private var prepareTask: Task<Void, Never>?
     private var planTask: Task<Void, Never>?
     private var lastKey: String?
+    private var lastRevision = 0
     private var digestKey: DigestKey?
     private var datum = CampusMapProjection.shared.datum
     private var visible = false
@@ -295,17 +316,19 @@ final class CampusJourneyController: CampusListController {
     }
 
     private func observe() {
-        let (nextDatum, key, sections) = withObservationTracking {
-            (CampusMapProjection.shared.datum, store.selectionKey, makeSections())
+        let (nextDatum, revision, key, sections) = withObservationTracking {
+            (CampusMapProjection.shared.datum, store.selectionRevision, store.selectionKey, makeSections())
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observe() }
         }
         if datum != nextDatum {
             datum = nextDatum
             store.refreshDoorCoordinates()
+            if store.selectionRevision != revision { return }
         }
-        if lastKey != key {
+        if lastKey != key || lastRevision != revision {
             lastKey = key
+            lastRevision = revision
             plan()
         }
         updateDigest()
@@ -380,7 +403,9 @@ final class CampusJourneyController: CampusListController {
             .value(start ? "出发地点" : "目的地", value: building?.room(endpoint.roomID)?.title ?? "选择教室或楼门",
                    icon: "mappin.circle", monospaced: false, action: selectRoom),
             optionRow(start ? "离开建筑的出口" : "进入建筑的入口", icon: "door.left.hand.open", options: gateChoices, value: endpoint.gateID) {
-                [store] in store.selectGate($0, start: start)
+                [store] in
+                guard store.building(start)?.id == endpoint.buildingID else { return }
+                store.selectGate($0, start: start)
             },
             .text(doorTitle, icon: "mappin.and.ellipse", action: selectDoor)
         ]
@@ -472,6 +497,7 @@ final class CampusJourneyController: CampusListController {
         guard let building = store.building(start) else { return }
         let endpoint = start ? store.origin : store.destination
         let page = IndoorPointPickerController(building: building, selected: endpoint.roomID, forStart: start) { [store] in
+            guard store.building(start)?.id == building.id else { return }
             store.selectRoom($0.id, start: start)
         }
         present(UINavigationController(rootViewController: page), animated: true)

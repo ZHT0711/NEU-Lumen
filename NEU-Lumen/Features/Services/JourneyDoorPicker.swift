@@ -59,10 +59,7 @@ final class JourneyDoorPickerController: UIViewController, UISearchBarDelegate, 
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        request = UUID()
-        task?.cancel()
-        operation?.cancel()
-        loading = false
+        cancelSearch()
         render()
     }
 
@@ -130,6 +127,14 @@ final class JourneyDoorPickerController: UIViewController, UISearchBarDelegate, 
         startSearch()
     }
 
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        guard loading || !results.isEmpty || error != nil else { return }
+        cancelSearch()
+        results = []
+        error = nil
+        render()
+    }
+
     @objc private func mapTapped(_ gesture: UITapGestureRecognizer) {
         let coordinate = map.convert(gesture.location(in: map), toCoordinateFrom: map)
         guard CLLocationCoordinate2DIsValid(coordinate) else { return }
@@ -172,11 +177,9 @@ final class JourneyDoorPickerController: UIViewController, UISearchBarDelegate, 
                                approximateAccuracyMeters: preset.approximateAccuracyMeters)
         }
         datum = newest
-        request = UUID()
-        task?.cancel()
-        operation?.cancel()
-        loading = false
+        cancelSearch()
         results = []
+        error = nil
         region = nil
         render()
     }
@@ -236,21 +239,33 @@ final class JourneyDoorPickerController: UIViewController, UISearchBarDelegate, 
     }
 
     private func startSearch() {
-        task?.cancel()
-        operation?.cancel()
-        task = Task { [weak self] in await self?.search() }
+        cancelSearch()
+        let term = (searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        results = []
+        error = nil
+        loading = !term.isEmpty
+        render()
+        guard !term.isEmpty else { return }
+        let token = request
+        task = Task { [weak self] in await self?.search(term, token: token) }
     }
 
-    @MainActor private func search() async {
-        let token = UUID(); request = token
-        let term = (searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return }
-        loading = true; error = nil; results = []
-        render()
+    private func cancelSearch() {
+        request = UUID()
+        task?.cancel()
+        task = nil
+        operation?.cancel()
+        operation = nil
+        loading = false
+    }
+
+    @MainActor private func search(_ term: String, token: UUID) async {
+        guard request == token, !Task.isCancelled else { return }
         defer {
             if request == token {
                 loading = false
                 operation = nil
+                task = nil
                 render()
             }
         }

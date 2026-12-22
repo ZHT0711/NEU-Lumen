@@ -37,14 +37,14 @@ final class CampusMapStore {
         operation?.cancel()
         operation = nil
         loading = false
+        error = nil
+        places = []
     }
 
     func search(campus: Campus, keyword: String) async {
         cancel()
         let token = request
         loading = true
-        error = nil
-        places = []
         defer { if request == token { loading = false } }
         do {
             let anchor: MKMapItem
@@ -145,6 +145,7 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
     private var entranceError: String?
     private var annotations: [String: CampusMapAnnotation] = [:]
     private var displayKey: [String] = []
+    private var selectedDoorID: String?
     private var expanded = false
     var openIndoor: (() -> Void)?
     var openJourney: (() -> Void)?
@@ -201,9 +202,9 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
     }
 
     private func observe() {
-        let (epoch, places) = withObservationTracking {
-            _ = (store.loading, store.error, projection.datum)
-            return (environment.session.requestEpoch, store.places)
+        let epoch = withObservationTracking {
+            _ = (store.loading, store.error, store.places, projection.datum)
+            return environment.session.requestEpoch
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observe() }
         }
@@ -212,26 +213,36 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
             campus = initialCampus ?? environment.repository.campus
             search.text = nil
             campusSwitch.selectedSegmentIndex = Campus.allCases.firstIndex(of: campus) ?? 0
-            address.text = campus.address
-            updateChipAppearance()
+            renderSelectedDoor(nil)
+            for pin in map.selectedAnnotations { map.deselectAnnotation(pin, animated: false) }
             load()
+            return
         }
-        refreshAnnotations(places)
+        refreshAnnotations(store.places)
+        renderResults()
+    }
+
+    private func resetSearch() {
+        searchTask?.cancel()
+        store.cancel()
+        updateChipAppearance()
+        refreshAnnotations(store.places)
         renderResults()
     }
 
     private func load() {
+        address.text = campus.address
+        if initialCampus != nil { navigationItem.title = campus.title }
+        // Invalidate the old buttons before the shared resolver can suspend.
+        if isActive && visible { loadEntrances() }
+        resetSearch()
         guard isActive, visible else { return }
         search.resignFirstResponder()
-        updateChipAppearance()
         let target = campus, keyword = search.text ?? ""
-        searchTask?.cancel()
         searchTask = Task { [weak self, store, projection] in
+            guard !Task.isCancelled else { return }
             await projection.resolve()
-            guard let self, !Task.isCancelled else { return }
-            self.loadEntrances()
-            self.refreshAnnotations(store.places)
-            self.renderResults()
+            guard !Task.isCancelled, self?.canInteract == true else { return }
             await store.search(campus: target, keyword: keyword)
         }
     }
@@ -253,9 +264,7 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { load() }
 
     func searchBar(_ searchBar: UISearchBar, textDidChange text: String) {
-        updateChipAppearance()
-        refreshAnnotations(store.places)
-        renderResults()
+        resetSearch()
     }
 
     private func buildContent() {
@@ -272,9 +281,8 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
         ])
 
         campusSwitch.onSelect = { [weak self] index in
-            guard let self, Campus.allCases.indices.contains(index) else { return }
+            guard let self, Campus.allCases.indices.contains(index), self.campus != Campus.allCases[index] else { return }
             self.campus = Campus.allCases[index]
-            self.address.text = self.campus.address
             self.load()
         }
 
@@ -513,18 +521,34 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
         }
         let key = points.map { "\($0.id)|\($0.coordinate.latitude)|\($0.coordinate.longitude)" }
         guard key != displayKey else { return }
+        // A late place result must not detach the user's selected door or its callout.
+        let previous = annotations
+        let previousKeys = Set(displayKey)
         displayKey = key
-        map.removeAnnotations(Array(annotations.values))
-        annotations = Dictionary(points.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        map.addAnnotations(Array(annotations.values))
+        annotations = Dictionary(zip(points, key).map { point, identity in
+            let retained = previousKeys.contains(identity) ? previous[point.id] : nil
+            return (point.id, retained ?? point)
+        }, uniquingKeysWith: { first, _ in first })
+        map.removeAnnotations(previous.values.filter { annotations[$0.id] !== $0 })
+        map.addAnnotations(annotations.values.filter { previous[$0.id] !== $0 })
+        if let selectedDoorID, let door = annotations[selectedDoorID], door.isDoor {
+            if previous[selectedDoorID] !== door { map.selectAnnotation(door, animated: false) }
+            return
+        }
         if points.count == 1, let point = points.first {
             map.setRegion(MKCoordinateRegion(center: point.coordinate, latitudinalMeters: 650, longitudinalMeters: 650), animated: false)
         } else if !points.isEmpty { map.showAnnotations(Array(annotations.values), animated: false) }
         renderSelectedDoor(nil)
     }
 
+    private var canInteract: Bool { visible && isActive && account == environment.session.requestEpoch }
+
+    private func isCurrent(_ place: CampusMapPlace) -> Bool {
+        canInteract && store.places.contains { $0.item === place.item }
+    }
+
     private func focus(_ id: String) {
-        guard let annotation = annotations[id] else { return }
+        guard canInteract, let annotation = annotations[id] else { return }
         map.setRegion(MKCoordinateRegion(center: annotation.coordinate, latitudinalMeters: 500, longitudinalMeters: 500), animated: true)
         map.selectAnnotation(annotation, animated: true)
         renderSelectedDoor(annotation.isDoor ? id : nil)
@@ -543,24 +567,31 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
     }
 
     func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
-        if let point = view.annotation as? CampusMapAnnotation { renderSelectedDoor(point.isDoor ? point.id : nil) }
+        guard canInteract, let point = view.annotation as? CampusMapAnnotation, annotations[point.id] === point else { return }
+        renderSelectedDoor(point.isDoor ? point.id : nil)
     }
 
     func mapView(_ mapView: MKMapView, didDeselect view: MKAnnotationView) {
+        guard let point = view.annotation as? CampusMapAnnotation, annotations[point.id] === point,
+              point.id == selectedDoorID else { return }
         let selected = mapView.selectedAnnotations.first as? CampusMapAnnotation
         renderSelectedDoor(selected?.isDoor == true ? selected?.id : nil)
     }
 
     private func renderSelectedDoor(_ id: String?) {
         detail.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        selectedDoorID = nil
         guard let id, let place = visibleEntrances.first(where: { $0.id == id }) else { detail.isHidden = true; return }
+        selectedDoorID = id
         detail.isHidden = false
         detail.addArrangedSubview(cardContainer(rows: [
-            cardActionRow(title: place.title, subtitle: "预置入口 · 点按在 Apple 地图开启步行导航", symbol: "figure.walk") {
+            cardActionRow(title: place.title, subtitle: "预置入口 · 点按在 Apple 地图开启步行导航", symbol: "figure.walk") { [weak self] in
+                guard let self, self.canInteract, self.selectedDoorID == id else { return }
                 place.door.mapItem.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
             },
             cardActionRow(title: "在 3D 校园查看此入口", symbol: "cube") { [weak self] in
-                self?.openModel(entry: id)
+                guard let self, self.canInteract, self.selectedDoorID == id else { return }
+                self.openModel(entry: id)
             }
         ]))
     }
@@ -602,13 +633,16 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
             var placeRows: [UIView] = []
             for place in store.places {
                 placeRows.append(cardActionRow(title: place.item.name ?? "校园地点", subtitle: "定位到地图中心", symbol: "mappin.and.ellipse") { [weak self] in
-                    self?.focus(place.id)
+                    guard let self, self.isCurrent(place) else { return }
+                    self.focus(place.id)
                 })
-                placeRows.append(cardActionRow(title: "步行导航 · " + (place.item.name ?? "校园地点"), symbol: "figure.walk", chevron: "arrow.up.right") {
+                placeRows.append(cardActionRow(title: "步行导航 · " + (place.item.name ?? "校园地点"), symbol: "figure.walk", chevron: "arrow.up.right") { [weak self] in
+                    guard self?.isCurrent(place) == true else { return }
                     place.item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
                 })
                 if let url = place.item.url {
-                    placeRows.append(cardActionRow(title: "地点网站", symbol: "link", chevron: "arrow.up.right") {
+                    placeRows.append(cardActionRow(title: "地点网站", symbol: "link", chevron: "arrow.up.right") { [weak self] in
+                        guard self?.isCurrent(place) == true else { return }
                         UIApplication.shared.open(url)
                     })
                 }

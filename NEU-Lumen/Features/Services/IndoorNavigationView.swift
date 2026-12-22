@@ -9,11 +9,13 @@ final class IndoorNavigationStore {
     private(set) var buildingID = ""
     private(set) var startID = ""
     private(set) var endID = ""
-    var preference = IndoorRoutePreference.shortest
+    var preference = IndoorRoutePreference.shortest {
+        didSet { if preference != oldValue { clearRoute() } }
+    }
     private(set) var route: IndoorRoute?
     private(set) var loading = false
     private(set) var error: String?
-    private var destination = ""
+    private var course: IndoorCatalog.CourseDestination?
     private var request = UUID()
     private var prepared = false
     private let client = PathlyClient.shared
@@ -27,12 +29,13 @@ final class IndoorNavigationStore {
 
     func prepare(destination: String, campus: String) {
         guard !prepared else { return }
-        self.destination = destination
         do {
-            catalog = try IndoorCatalog.bundled()
-            self.campus = destination.contains("南湖") ? "main" : destination.contains("浑南") ? "south" : campus
+            let loaded = try IndoorCatalog.bundled()
+            catalog = loaded
+            course = loaded.courseDestination(destination, campus: campus)
+            self.campus = course?.campus ?? campus
             let saved = defaults.string(forKey: "lumen.pathly.building." + self.campus)
-            let named = buildings.filter { destination.contains($0.name) || destination.contains($0.name.replacingOccurrences(of: "楼", with: "教学楼")) }.max { $0.name.count < $1.name.count }
+            let named = buildings.first { $0.id == course?.buildingID }
             if let selected = named ?? buildings.first(where: { $0.id == saved }) ?? buildings.first { selectBuilding(selected.id) }
             prepared = true
         } catch { self.error = IndoorNavigationError.catalog.localizedDescription }
@@ -49,23 +52,22 @@ final class IndoorNavigationStore {
         campus = target.campus
         selectBuilding(target.id)
         select(gate, forStart: true)
-        endID = ""
+        if !endID.isEmpty { clearRoute(); endID = "" }
     }
     func selectBuilding(_ value: String) {
-        cancel(); route = nil; error = nil
+        guard buildingID != value, let building = buildings.first(where: { $0.id == value }) else { return }
+        clearRoute()
         buildingID = value; startID = ""; endID = ""
-        guard let building else { return }
         defaults.set(building.id, forKey: "lumen.pathly.building." + campus)
         let savedStart = defaults.string(forKey: "lumen.pathly.start." + building.id) ?? ""
         let savedEnd = defaults.string(forKey: "lumen.pathly.end." + building.id) ?? ""
         if building.room(savedStart) != nil { startID = savedStart }
-        let matches = building.matchingRooms(destination)
-        if !destination.isEmpty {
-            if matches.count == 1 { endID = matches[0].id }
+        if let course {
+            if course.buildingID == building.id { endID = course.roomID ?? "" }
         } else if building.room(savedEnd) != nil { endID = savedEnd }
     }
     func select(_ room: IndoorRoom, forStart: Bool) {
-        guard building?.room(room.id) != nil else { return }
+        guard (forStart ? startID : endID) != room.id, building?.room(room.id) != nil else { return }
         clearRoute()
         if forStart { startID = room.id } else { endID = room.id }
     }
@@ -73,6 +75,7 @@ final class IndoorNavigationStore {
     func cancel() { request = UUID(); loading = false }
     func clearRoute() { cancel(); route = nil; error = nil }
     func search() async {
+        guard !Task.isCancelled else { return }
         guard let building, canSearch else { error = IndoorNavigationError.endpoints.localizedDescription; return }
         let token = UUID(); request = token
         let start = startID, end = endID, selected = preference
@@ -179,14 +182,12 @@ final class IndoorNavigationController: CampusListController {
             .custom { [weak self] in self?.campusControl(campus) ?? UIView() },
             .menu("教学楼", icon: "building.2", value: building?.name ?? "请选择",
                   options: buildings.map { ($0.id, $0.name) }, selectedID: building?.id ?? "") { [weak self] id in
-                self?.searchTask?.cancel()
-                self?.store.selectBuilding(id)
+                self?.updateSelection { $0.selectBuilding(id) }
             }
         ]))
         let canSwap = store.start != nil || store.end != nil
         let swap: (() -> Void)? = canSwap ? { [weak self] in
-            self?.searchTask?.cancel()
-            self?.store.swap()
+            self?.updateSelection { $0.swap() }
         } : nil
         var points = [pointRow(forStart: true), pointRow(forStart: false),
                       .text("交换起终点", icon: "arrow.up.arrow.down", action: swap)]
@@ -240,8 +241,7 @@ final class IndoorNavigationController: CampusListController {
         let picker = CampusSegmentedControl(titles: ["南湖校区", "浑南校区"], label: "校区")
         picker.selectedSegmentIndex = campus == "main" ? 0 : 1
         picker.onSelect = { [weak self] index in
-            self?.searchTask?.cancel()
-            self?.store.selectCampus(index == 0 ? "main" : "south")
+            self?.updateSelection { $0.selectCampus(index == 0 ? "main" : "south") }
         }
         return padded(picker)
     }
@@ -252,9 +252,7 @@ final class IndoorNavigationController: CampusListController {
         picker.selectedSegmentIndex = choices.firstIndex(of: current) ?? 0
         picker.onSelect = { [weak self] index in
             guard let self, choices.indices.contains(index) else { return }
-            self.searchTask?.cancel()
-            self.store.preference = choices[index]
-            self.store.clearRoute()
+            self.updateSelection { $0.preference = choices[index] }
         }
         return padded(picker)
     }
@@ -277,6 +275,12 @@ final class IndoorNavigationController: CampusListController {
                       icon: forStart ? "location.circle" : "mappin.circle", monospaced: false, action: action)
     }
 
+    private func updateSelection(_ change: (IndoorNavigationStore) -> Void) {
+        let previous = store.selectionKey
+        change(store)
+        if previous != store.selectionKey { searchTask?.cancel() }
+    }
+
     private func startSearch() {
         searchTask?.cancel()
         searchTask = Task { [store] in await store.search() }
@@ -286,8 +290,8 @@ final class IndoorNavigationController: CampusListController {
         guard let building = store.building else { return }
         let page = IndoorPointPickerController(building: building, selected: forStart ? store.startID : store.endID, forStart: forStart) {
             [weak self] room in
-            self?.searchTask?.cancel()
-            self?.store.select(room, forStart: forStart)
+            guard self?.store.buildingID == building.id else { return }
+            self?.updateSelection { $0.select(room, forStart: forStart) }
         }
         present(UINavigationController(rootViewController: page), animated: true)
     }
@@ -359,6 +363,7 @@ final class IndoorPointPickerController: UIViewController, UISearchBarDelegate {
                 })
             ]))
         }
+        let referenceCount = sections.count
         let query = (search.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         for level in building.floors where floor == nil || level.id == floor {
             let rooms = level.uniqueRooms.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
@@ -374,7 +379,9 @@ final class IndoorPointPickerController: UIViewController, UISearchBarDelegate {
             }
             sections.append(CampusListSection(title: level.name, rows: rows))
         }
-        if sections.isEmpty { sections = [CampusListSection(rows: [.text("暂无匹配地点", icon: "magnifyingglass")])] }
+        if sections.count == referenceCount {
+            sections.append(CampusListSection(rows: [.text("暂无匹配地点", icon: "magnifyingglass")]))
+        }
         list.apply(sections: sections, refresh: nil, scrollActivity: nil)
     }
 

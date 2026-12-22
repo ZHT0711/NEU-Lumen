@@ -165,6 +165,37 @@ struct IndoorCatalog: Decodable {
     let version: Int
     let importedAt: String
     let buildings: [IndoorBuilding]
+
+    struct CourseDestination {
+        let campus: String
+        let buildingID: String?
+        let roomID: String?
+    }
+
+    /// Resolve the building before matching a room. Different campuses share building names,
+    /// and a room number alone does not identify a building.
+    func courseDestination(_ location: String, campus fallback: String) -> CourseDestination? {
+        let text = (location.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? location)
+            .filter { !$0.isWhitespace }
+            .replacingOccurrences(of: "教学楼", with: "楼")
+        guard !text.isEmpty else { return nil }
+        let explicit = text.contains("南湖") ? "main" : text.contains("浑南") ? "south" : nil
+        let matches = buildings.filter { building in
+            if let explicit, building.campus != explicit { return false }
+            if building.name == "一号楼" {
+                return text.range(of: #"(?<![0-9零〇一二三四五六七八九十百千万两])[一1]号楼"#, options: .regularExpression) != nil
+            }
+            return text.localizedCaseInsensitiveContains(building.name)
+        }
+        let longest = matches.map { $0.name.count }.max()
+        let candidates = matches.filter { $0.name.count == longest }
+        let local = candidates.filter { $0.campus == fallback }
+        let building = candidates.count == 1 ? candidates.first : local.count == 1 ? local.first : nil
+        let rooms = building?.matchingRooms(location) ?? []
+        return CourseDestination(campus: building?.campus ?? explicit ?? fallback, buildingID: building?.id,
+                                 roomID: rooms.count == 1 ? rooms[0].id : nil)
+    }
+
     static func load(data: Data) throws -> Self {
         let result = try JSONDecoder().decode(Self.self, from: data)
         guard result.version == 1, !result.buildings.isEmpty,

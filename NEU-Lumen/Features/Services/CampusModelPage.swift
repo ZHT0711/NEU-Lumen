@@ -52,7 +52,7 @@ struct CampusModelPage: View {
     @State private var campus: Campus
     @State private var selected: String?
     @State private var sharedBuildings: [CampusEntranceMapPlace] = []
-    @State private var walkingID: String?
+    @State private var walkingID: UUID?
     let entries: [CampusEntranceMapPlace]
     private let models: [Campus: CampusMesh]
     private let resolveMap: @MainActor () async -> Void
@@ -76,6 +76,25 @@ struct CampusModelPage: View {
         return local.filter { seen.insert($0.building.id).inserted }
     }
 
+    private func select(_ id: String?) {
+        guard id == nil || local.contains(where: { $0.id == id }) else { return }
+        sharedBuildings = []
+        guard selected != id else { return }
+        walkingID = nil
+        selected = id
+    }
+
+    private func selectBuilding(_ place: CampusEntranceMapPlace) {
+        guard local.first(where: { $0.id == selected })?.building.id != place.building.id else { return }
+        select(place.id)
+    }
+
+    private func requestWalk(to entry: CampusEntranceMapPlace) {
+        guard walkingID == nil, sharedBuildings.isEmpty, selected == entry.id,
+              local.contains(where: { $0.id == entry.id }) else { return }
+        walkingID = UUID()
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -84,20 +103,23 @@ struct CampusModelPage: View {
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
-                .onChange(of: campus) { _, _ in selected = nil; walkingID = nil; sharedBuildings = [] }
+                .onChange(of: campus) { _, _ in select(nil) }
                 ModelLayout {
                     VStack(spacing: 5) {
                         if let mesh = models[campus], !local.isEmpty {
                             CampusViewport(mesh: mesh, scene: .site(campus, local, selected)) { keys in
-                                if keys.count == 1 { selected = keys.first }
-                                else { sharedBuildings = local.filter { keys.contains($0.id) } }
+                                if keys.count == 1 { select(keys.first) }
+                                else {
+                                    walkingID = nil
+                                    sharedBuildings = local.filter { keys.contains($0.id) }
+                                }
                             }
                             .id(campus)
                             .confirmationDialog("此处有多座教学楼，请选择", isPresented: Binding(
                                 get: { !sharedBuildings.isEmpty }, set: { if !$0 { sharedBuildings = [] } }
                             ), titleVisibility: .visible) {
                                 ForEach(sharedBuildings) { place in
-                                    Button(place.building.name) { selected = place.id }
+                                    Button(place.building.name) { select(place.id) }
                                 }
                             }
                         } else {
@@ -116,14 +138,16 @@ struct CampusModelPage: View {
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("3D 校园")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-            .task(id: walkingID) {
-                guard let walkingID else { return }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { walkingID = nil; dismiss() } } }
+            .onDisappear { walkingID = nil }
+            .task(id: walkingID) { [request = walkingID] in
+                guard let request, walkingID == request else { return }
+                // Returning to the same door must never revive a previous tap.
+                defer { if walkingID == request { walkingID = nil } }
+                guard !Task.isCancelled, let entry = selected else { return }
                 await resolveMap()
-                guard !Task.isCancelled else { return }
-                guard walkingID == selected,
-                      let place = local.first(where: { $0.id == walkingID }) else { self.walkingID = nil; return }
-                self.walkingID = nil
+                guard !Task.isCancelled, walkingID == request, selected == entry,
+                      let place = local.first(where: { $0.id == entry }) else { return }
                 place.door.mapItem.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
             }
         }
@@ -133,9 +157,9 @@ struct CampusModelPage: View {
         let entry = local.first { $0.id == selected }
         HStack {
             Menu {
-                Button("全校区") { selected = nil }
+                Button("全校区") { select(nil) }
                 ForEach(buildings) { place in
-                    Button(place.building.name) { selected = place.id }
+                    Button(place.building.name) { selectBuilding(place) }
                 }
             } label: {
                 Label(entry?.building.name ?? "选择教学楼", systemImage: "building.2")
@@ -143,13 +167,13 @@ struct CampusModelPage: View {
             if let entry {
                 Menu {
                     ForEach(local.filter { $0.building.id == entry.building.id }) { gate in
-                        Button(gate.building.room(gate.entrance.gateID)?.title ?? "入口") { selected = gate.id }
+                        Button(gate.building.room(gate.entrance.gateID)?.title ?? "入口") { select(gate.id) }
                     }
                 } label: {
                     Label(entry.building.room(entry.entrance.gateID)?.title ?? "入口", systemImage: "door.left.hand.open")
                 }
                 Spacer()
-                Button("全景") { selected = nil }
+                Button("全景") { select(nil) }
             }
         }
         .buttonStyle(.bordered)
@@ -169,7 +193,7 @@ struct CampusModelPage: View {
                 }
                 .buttonStyle(.borderedProminent)
                 HStack {
-                    Button { walkingID = entry.id } label: {
+                    Button { requestWalk(to: entry) } label: {
                         Label("步行到此门", systemImage: "figure.walk")
                     }.disabled(walkingID != nil)
                     Spacer()
