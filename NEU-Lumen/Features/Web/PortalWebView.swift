@@ -471,9 +471,11 @@ final class PortalBrowserController: UIViewController, UIAdaptivePresentationCon
             try validateSync(epoch)
             repo.applyAssignments(report, platform: platform)
         } else if request.cgMode {
+            await repo.ensureLoadedForCurrentUser()
+            try validateSync(epoch)
             let report = try await browser.syncCGAssignments()
             try validateSync(epoch)
-            repo.applyCGReport(report)
+            guard repo.applyCGReport(report) else { throw NetworkError(message: "账号状态已更新，请重新打开 CG 平台同步。") }
         } else if request.cardMode {
             let generation = environment.session.client.sessionGeneration
             let balance = try await browser.syncCardBalance()

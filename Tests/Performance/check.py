@@ -34,16 +34,18 @@ class PerformanceContracts(unittest.TestCase):
         expected = {
             "scoreRegex": r"得分\s*[:：]\s*([\d.]+)",
             "submittedAtRegex": r"最后一次提交时间\s*[:：]\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?)",
-            "testResultsRegex": r"测试数据\s*\d+\s*[^测]+?(?=测试数据\s*\d+|详细|$)",
-            "testCountRegex": r"共有测试数据\s*[:：]\s*(\d+)",
+            "testResultsRegex": r"(?<!共有)测试数据\s*(\d+)[\s\S]*?(?=共有测试数据|测试数据\s*\d+|详细|$)",
+            "testCountRegex": r"共有测试数据\s*[:：]?\s*(\d+)",
         }
         for name, pattern in expected.items():
             self.assertEqual(literal(CG, name), pattern)
             self.assertIn("private static let " + name, CG)
         status = CG.split("var status: Status {", 1)[1].split("var statusLabel", 1)[0]
-        self.assertEqual(status.count("testResults"), 1)
-        self.assertIn("let results = testResults", status)
-        self.assertIn("count > results.count", status)
+        self.assertEqual(CG.count("Self.testResultsRegex.matches("), 1)
+        self.assertEqual(len(re.findall(r"\btests\b", status)), 1)
+        self.assertNotIn("testResults", status)
+        self.assertIn("let results = tests", status)
+        self.assertIn(r"count > Set(results.map(\.number)).count", status)
         self.assertIn("results.allSatisfy", status)
         capture = CG.split("private func capture(", 1)[1].split("var status:", 1)[0]
         self.assertIn("_ regex: NSRegularExpression", capture)
@@ -77,6 +79,15 @@ class PerformanceContracts(unittest.TestCase):
         self.assertEqual(patterns["testCountRegex"].search(text)[1], "2")
         self.assertEqual([m[0].strip() for m in patterns["testResultsRegex"].finditer(text)],
                          ["测试数据1 完全正确", "测试数据2 答案错误"])
+        repeated = "测试数据1 完全正确\n测试数据1 完全正确\n测试数据2 等待测评\n测试数据3"
+        matches = [(m[1], m[0].strip()) for m in patterns["testResultsRegex"].finditer(repeated)]
+        self.assertEqual(matches, [("1", "测试数据1 完全正确"), ("1", "测试数据1 完全正确"),
+                                   ("2", "测试数据2 等待测评"), ("3", "测试数据3")])
+        for summary in ["共有测试数据2", "共有测试数据 2", "共有测试数据：2"]:
+            for sample in [summary + "\n测试数据 01 完全正确", "测试数据 01 完全正确\n" + summary]:
+                self.assertEqual(patterns["testCountRegex"].search(sample)[1], "2")
+                self.assertEqual([m[0].strip() for m in patterns["testResultsRegex"].finditer(sample)],
+                                 ["测试数据 01 完全正确"])
         self.assertIsNone(patterns["scoreRegex"].search("未提交"))
 
     def test_card_field_regex_fixture_equivalence(self):

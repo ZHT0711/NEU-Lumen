@@ -94,6 +94,10 @@ class CampusReminderTests(unittest.TestCase):
         scheduler = (core / 'Services/CampusBackgroundRefresh.swift').read_text(encoding='utf-8')
         repository = (core / 'Services/PortalRepository.swift').read_text(encoding='utf-8')
         fixture = (ROOT / 'Tests/BackgroundRefresh/RefreshTests.swift').read_text(encoding='utf-8')
+        lifecycle = (ROOT / 'Tests/BackgroundRefresh/Lifecycle.swift').read_text(encoding='utf-8')
+        session = (core / 'Services/SessionStore.swift').read_text(encoding='utf-8')
+        wait = session.index('    func waitForRecovery() async {')
+        fixture = fixture.replace('// Session recovery wait', session[wait:session.index('\n    }', wait) + 6])
 
         def section(start, end):
             first = repository.index(start)
@@ -113,7 +117,7 @@ class CampusReminderTests(unittest.TestCase):
             learning = (core / 'Models/LearningAssignments.swift').read_text(encoding='utf-8')
             activity = (core / 'Models/LiveActivityData.swift').read_text(encoding='utf-8')
             assignments = activity[activity.index('struct LiveActivityAssignments {'):activity.index('struct LiveActivityAcademic {')]
-            source.write_text('\n'.join([fixture, learning, assignments, scheduler[scheduler.index('/// Registration'):]]), encoding='utf-8')
+            source.write_text('\n'.join([fixture, lifecycle, learning, assignments, scheduler[scheduler.index('/// Registration'):]]), encoding='utf-8')
             models = ['AssignmentTarget', 'AssignmentOverview', 'CampusReminders', 'CGAssignments']
             subprocess.run([swift, '-swift-version', '5', '-warnings-as-errors', '-parse-as-library',
                             core / 'Networking/NetworkError.swift', core / 'Support/LoadState.swift',

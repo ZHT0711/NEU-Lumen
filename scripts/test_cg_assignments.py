@@ -14,9 +14,17 @@ class CGAssignmentTests(unittest.TestCase):
     def test_partial_and_failed_reports(self):
         with tempfile.TemporaryDirectory(prefix='lumen-cg-') as directory:
             executable = Path(directory) / 'cg-reports'
+            core = ROOT / 'NEU-Lumen/Core'
+            # Use the actual assignment summary without importing the rest of the app.
+            activity = (core / 'Models/LiveActivityData.swift').read_text(encoding='utf-8')
+            assignments = activity[activity.index('struct LiveActivityAssignments {'):activity.index('struct LiveActivityAcademic {')]
+            learning = (core / 'Models/LearningAssignments.swift').read_text(encoding='utf-8')
+            source = Path(directory) / 'Summary.swift'
+            source.write_text('#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n'
+                              + learning + '\n' + assignments, encoding='utf-8')
             subprocess.run(['swiftc', '-swift-version', '5', '-warnings-as-errors',
-                            ROOT / 'NEU-Lumen/Core/Networking/NetworkError.swift',
-                            ROOT / 'NEU-Lumen/Core/Models/CGAssignments.swift',
+                            core / 'Networking/NetworkError.swift', core / 'Support/LoadState.swift',
+                            core / 'Models/CGAssignments.swift', core / 'Models/AssignmentTarget.swift', source,
                             ROOT / 'Tests/Learning/CGAssignments/main.swift',
                             '-o', executable], check=True)
             subprocess.run([executable], check=True, timeout=30)

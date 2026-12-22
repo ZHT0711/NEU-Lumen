@@ -6,17 +6,21 @@ struct CGProblem: Identifiable, Hashable, Codable {
     let title: String
     let url: URL?
     let statusText: String
+    // proNum can restart at 1 after the instructor replaces questions.
+    var detailID: String? = nil
     private static let scoreRegex = try! NSRegularExpression(pattern: #"得分\s*[:：]\s*([\d.]+)"#)
     private static let submittedAtRegex = try! NSRegularExpression(pattern: #"最后一次提交时间\s*[:：]\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?)"#)
-    private static let testResultsRegex = try! NSRegularExpression(pattern: #"测试数据\s*\d+\s*[^测]+?(?=测试数据\s*\d+|详细|$)"#)
-    private static let testCountRegex = try! NSRegularExpression(pattern: #"共有测试数据\s*[:：]\s*(\d+)"#)
+    private static let testResultsRegex = try! NSRegularExpression(pattern: #"(?<!共有)测试数据\s*(\d+)[\s\S]*?(?=共有测试数据|测试数据\s*\d+|详细|$)"#)
+    private static let testCountRegex = try! NSRegularExpression(pattern: #"共有测试数据\s*[:：]?\s*(\d+)"#)
 
     var scoreText: String { capture(Self.scoreRegex) }
     var submittedAt: String { capture(Self.submittedAtRegex) }
-    var testResults: [String] {
-        return Self.testResultsRegex.matches(in: statusText, range: NSRange(statusText.startIndex..., in: statusText)).compactMap {
-            guard let range = Range($0.range, in: statusText) else { return nil }
-            return String(statusText[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+    var testResults: [String] { tests.map(\.text) }
+    private var tests: [(number: String, text: String)] {
+        Self.testResultsRegex.matches(in: statusText, range: NSRange(statusText.startIndex..., in: statusText)).compactMap {
+            guard let range = Range($0.range, in: statusText), let number = Range($0.range(at: 1), in: statusText) else { return nil }
+            let digits = statusText[number].drop(while: { $0 == "0" })
+            return (digits.isEmpty ? "0" : String(digits), String(statusText[range]).trimmingCharacters(in: .whitespacesAndNewlines))
         }
     }
 
@@ -28,11 +32,16 @@ struct CGProblem: Identifiable, Hashable, Codable {
 
     var status: Status {
         if ["还未提交", "尚未提交", "未提交"].contains(where: statusText.contains) { return .notSubmitted }
-        if ["未通过", "错误", "部分正确", "超时", "超限", "异常", "失败"].contains(where: statusText.contains) { return .needsWork }
-        let results = testResults
+        if ["未通过", "错误", "部分正确", "未完全正确", "不完全正确", "超时", "超限", "异常", "失败"].contains(where: statusText.contains) { return .needsWork }
+        if ["待公布", "待评判", "评测中", "等待测评"].contains(where: statusText.contains) { return .submitted }
+        let results = tests
+        let countText = capture(Self.testCountRegex)
+        if !countText.isEmpty {
+            guard let count = Int(countText) else { return .submitted }
+            if count > Set(results.map(\.number)).count { return .submitted }
+        }
         if !results.isEmpty {
-            if let count = Int(capture(Self.testCountRegex)), count > results.count { return .submitted }
-            return results.allSatisfy { $0.contains("完全正确") } ? .complete : .submitted
+            return results.allSatisfy { $0.text.contains("完全正确") } ? .complete : .submitted
         }
         if statusText.contains("完全正确") { return .complete }
         return .submitted
@@ -51,27 +60,59 @@ struct CGAssignment: Identifiable, Hashable, Codable {
     let id: String
     let title: String
     let url: URL?
-    let deadlineText: String
+    var deadlineText: String
     let late: Bool
     let history: Bool
-    let loaded: Bool
+    var loaded: Bool
     let problems: [CGProblem]
     var expectedProblemCount: Int? = nil
     // Older cache entries have no marker. Only a previously verified detail page can be retained.
     var retained: Bool? = nil
+    // A partial read can update a deadline without proving all earlier work was submitted.
+    var previouslyPending: Bool? = nil
 
     var completedCount: Int { problems.filter { $0.status == .complete }.count }
     var problemCount: Int { max(problems.count, expectedProblemCount ?? 0) }
     // Older snapshots can mark a page loaded after finding just its first question.
     var hasAllProblems: Bool {
-        loaded && problems.count == problemCount && (!problems.isEmpty || expectedProblemCount == 0)
+        guard loaded, Set(problems.map(\.id)).count == problems.count else { return false }
+        if let expectedProblemCount { return problems.count == expectedProblemCount }
+        return !problems.isEmpty
     }
     var isComplete: Bool { hasAllProblems && !problems.isEmpty && completedCount == problemCount }
+    var hasPendingEvidence: Bool {
+        if previouslyPending == true { return true }
+        if retained == true || hasAllProblems { return completedCount < problems.count }
+        // A legacy page that claims to be loaded despite mismatched counts isn't reliable.
+        return !loaded && problems.contains { [.notSubmitted, .needsWork].contains($0.status) }
+    }
+
+    func preservingCoverage(from old: Self) -> Self {
+        guard !history, !old.history, old.id == id, !old.loaded || old.hasAllProblems || old.retained == true else { return self }
+        let priorCount = old.expectedProblemCount ?? old.problems.count
+        let shortened = expectedProblemCount == nil && problems.count < priorCount
+        guard shortened || !hasAllProblems else { return self }
+        let deadline = deadlineText.isEmpty ? old.deadlineText : deadlineText
+        // Compare the entire question, including the detail ID and the latest answer.
+        // A new title or a reopened question must remain visible even on a short page.
+        let unchanged = shortened && Set(problems).isSubset(of: Set(old.problems))
+        if (problems.isEmpty || unchanged), (old.hasAllProblems || old.retained == true), !old.problems.isEmpty {
+            return Self(id: id, title: title, url: url, deadlineText: deadline, late: late, history: history,
+                        loaded: old.loaded, problems: old.problems,
+                        expectedProblemCount: expectedProblemCount ?? old.expectedProblemCount, retained: true)
+        }
+        var partial = self
+        partial.loaded = false
+        partial.deadlineText = deadline
+        if shortened { partial.expectedProblemCount = priorCount }
+        if !partial.hasPendingEvidence && old.hasPendingEvidence { partial.previouslyPending = true }
+        return partial
+    }
     var deadline: Date? {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        formatter.dateFormat = deadlineText.count == 16 ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd HH:mm:ss"
+        formatter.dateFormat = deadlineText.filter { $0 == ":" }.count == 1 ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd HH:mm:ss"
         return formatter.date(from: deadlineText)
     }
 }
@@ -88,15 +129,18 @@ struct CGAssignmentReport: Codable {
         }
         let assignments = rows.compactMap { row -> CGAssignment? in
             guard let id = row["id"] as? String, !id.isEmpty else { return nil }
-            let problems = (row["problems"] as? [[String: Any]] ?? []).compactMap { item -> CGProblem? in
-                guard let number = item["id"] as? String else { return nil }
+            let entries = row["problems"] as? [[String: Any]] ?? []
+            let problems = entries.compactMap { item -> CGProblem? in
+                guard let number = (item["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !number.isEmpty else { return nil }
                 return CGProblem(id: id + "." + number, title: item["title"] as? String ?? "第 \(number) 题",
-                    url: webURL(item["url"]), statusText: item["statusText"] as? String ?? "")
+                    url: webURL(item["url"]), statusText: item["statusText"] as? String ?? "",
+                    detailID: item["detailID"] as? String)
             }
             return CGAssignment(id: id, title: row["title"] as? String ?? "作业 \(id)",
                 url: webURL(row["url"]), deadlineText: row["deadline"] as? String ?? "",
                 late: row["late"] as? Bool ?? false, history: row["history"] as? Bool ?? false,
-                loaded: row["loaded"] as? Bool ?? false, problems: problems, expectedProblemCount: row["expectedCount"] as? Int)
+                loaded: row["loaded"] as? Bool == true && entries.count == problems.count,
+                problems: problems, expectedProblemCount: row["expectedCount"] as? Int)
         }
         let warnings = payload["warnings"] as? [String] ?? []
         // A sidebar alone must not replace the saved report when all question reads failed.
@@ -145,7 +189,7 @@ struct CGAssignmentReport: Codable {
     const original = new URL(originalRootURL);
     const prefix = root.pathname.slice(0, root.pathname.indexOf('/assignment/'));
     const assignments = new Map(), aliases = new Map(), failures = new Map();
-    const visited = new Set(), warnings = [];
+    const visited = new Set(), repeated = new Set(), detailLinks = new WeakMap(), warnings = [];
     const clean = value => (value || '').replace(/\s+/g, ' ').trim();
     const field = (url, name) => {
       for (const [key, value] of url.searchParams) {
@@ -199,10 +243,21 @@ struct CGAssignmentReport: Codable {
       }
       return assignments.get(id);
     }
-    const generic = /^(?:第 .* 题|查看|详情|题目内容)$/;
+    const generic = /^(?:第 .* 题|查看|查看详情|题目详情|详情|题目内容)$/;
+    function oneProblem(entries, pageID) {
+      if (entries.length === 1) return true;
+      const names = entries.map(e => e.name).filter(name => name && !generic.test(name));
+      const keys = entries.flatMap(e => e.keys);
+      return new Set(names).size <= 1 && new Set(entries.map(e => e.position).filter(Boolean)).size <= 1 &&
+        new Set(entries.map(e => e.id || pageID)).size === 1 &&
+        ['pronum:', 'problemid:'].every(prefix => new Set(keys.filter(k => k.startsWith(prefix))).size <= 1);
+    }
     function mergeDetails(problem, name, state) {
       if (name && generic.test(problem.title)) problem.title = name;
-      if (state.length > problem.statusText.length) problem.statusText = state;
+      // Keep conflicting evidence for the native status rules, regardless of page order.
+      if (!problem.statusText.includes(state)) {
+        problem.statusText = state.includes(problem.statusText) ? state : problem.statusText + ' ' + state;
+      }
     }
     async function get(url) {
       const controller = new AbortController();
@@ -249,12 +304,14 @@ struct CGAssignmentReport: Codable {
               const value = field(url, key);
               return value ? [key + ':' + value] : [];
             });
-            if (!keys.length) continue;
+            if (!keys.length && ![...url.searchParams.keys()].some(key => /^(pronum|problemid)$/i.test(key))) continue;
             if (id) ids.add(id);
             const row = el.closest('tr,.problem-item,.list-group-item') || el;
             if (!rows.has(row)) rows.set(row, []);
-            const name = clean(el.textContent || el.getAttribute('title')).replace(/^\d+[.、]\s*/, '');
-            rows.get(row).push({el, url, keys, id, name});
+            const caption = clean(el.textContent || el.getAttribute('title'));
+            const label = caption.match(/^(\d+)[.、]\s*/);
+            rows.get(row).push({el, url, keys, id, cell: el.closest('td'), position: label?.[1],
+              name: label ? caption.slice(label[0].length) : caption});
           }
         }
       }
@@ -275,42 +332,77 @@ struct CGAssignmentReport: Codable {
         if (time) item.deadline = time[1];
         if (count) item.expectedCount = Math.max(item.expectedCount || 0, Number(count[1]));
       }
-      let found = false;
+      let found = false, added = false;
       for (const [row, rowLinks] of rows) {
-        const entries = rowLinks.filter(e => !pageID || !e.id || e.id === pageID);
-        if (!entries.length) continue;
+        const local = rowLinks.filter(e => !pageID || !e.id || e.id === pageID);
+        const entries = local.filter(e => e.keys.length);
+        if (!entries.length) {
+          if (local.length && pageID) failures.set(pageID, '题目链接缺少编号');
+          continue;
+        }
         const cells = [...row.children].filter(el => el.tagName === 'TD');
         const statuses = new Map(), rowControls = new Set(rowLinks.map(e => e.el));
-        for (const cell of cells) {
-          let text = cell.textContent;
-          for (const el of rowControls) {
-            if (cell.contains(el)) text = text.replace(el.textContent, '');
+        // Titles can themselves contain “未提交” or “完全正确”. Collect every
+        // result without including a problem control or counting nested spans twice.
+        const stateText = element => {
+          const walker = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+          const parts = [];
+          for (let node; (node = walker.nextNode());) {
+            let parent = node.parentElement;
+            while (parent && parent !== row && !rowControls.has(parent)) parent = parent.parentElement;
+            if (!rowControls.has(parent)) parts.push(node.nodeValue);
           }
-          if (/提交|得分|正确|错误|失败|通过|测试数据|超时|超限|异常|待公布/.test(text)) statuses.set(cell, clean(text));
+          return clean(parts.join(' '));
+        };
+        for (const cell of cells) {
+          const text = stateText(cell);
+          if (/提交|得分|正确|错误|失败|通过|测试数据|超时|超限|异常|待公布|待评判|评测中|等待测评/.test(text)) statuses.set(cell, text);
         }
         // One row can have both the older proNum link and an opaque AI-panel
         // problemID. Group aliases only when the row identifies one problem.
-        const names = new Set(entries.map(e => e.name).filter(name => name && !generic.test(name)));
-        const single = names.size <= 1 && new Set(entries.map(e => e.id || pageID)).size === 1 &&
-          ['pronum:', 'problemid:'].every(prefix =>
-            new Set(entries.flatMap(e => e.keys).filter(k => k.startsWith(prefix))).size <= 1);
-        const status = [...statuses.values()].join(' ') || clean(row.querySelector('.status,.result')?.textContent);
+        const gradedCells = new Set(entries.map(e => e.cell).filter(cell => statuses.has(cell)));
+        const single = gradedCells.size <= 1 && oneProblem(entries, pageID);
+        const status = [...statuses.values()].join(' ') || [...row.querySelectorAll('.status,.result')]
+          .filter(el => !row.contains(el.parentElement.closest('.status,.result')))
+          .map(stateText).filter(Boolean).join(' ');
         for (const entry of entries) {
           const id = entry.id || pageID;
           if (!id) continue;
           found = true;
           const item = assignment(id, title, pageURL), index = aliases.get(id);
-          const keys = single ? entries.flatMap(e => e.keys) : entry.keys;
-          const number = entry.keys[0].split(':').slice(1).join(':');
+          const group = single ? entries : entries.filter(e => e.cell === entry.cell);
+          const paired = single || (entry.cell && oneProblem(group, pageID));
+          let keys = paired ? group.flatMap(e => e.keys) : entry.keys;
+          const ordinal = keys.find(k => k.startsWith('pronum:'));
+          const detail = keys.find(k => k.startsWith('problemid:'));
+          // Some pages restart numbering. Once two detail IDs claim an ordinal,
+          // it can no longer be used alone to join or open either question.
+          const prior = index.get(ordinal), link = detailLinks.get(prior);
+          if (detail && link && link.key !== detail) {
+            prior.url = link.url;
+            index.set(ordinal, null);
+          }
+          if (!detail && prior && entry.name && !generic.test(entry.name) && !generic.test(prior.title) && prior.title !== entry.name) {
+            failures.set(id, '同一编号对应不同题目');
+            continue;
+          }
+          if (ordinal && index.get(ordinal) === null) {
+            if (!detail) { failures.set(id, '题目编号重复'); continue; }
+            keys = [detail];
+          }
+          const primary = keys.includes(ordinal) ? ordinal : keys[0];
+          const number = primary.slice(primary.indexOf(':') + 1);
           const name = entry.name;
-          const state = single ? status : statuses.get(entry.el.closest('td')) || '';
+          const state = single ? status : paired ? statuses.get(entry.cell) || '' : '';
           const matches = new Set(keys.map(key => index.get(key)).filter(Boolean));
           let problem = matches.values().next().value;
           if (!problem) {
             const collision = item.problems.some(p => p.id === number);
-            problem = {id: collision ? entry.keys[0] : number, title: name || ('第 ' + number + ' 题'),
-              url: entry.url.href, statusText: state};
+            const source = entry.keys.includes(primary) ? entry : group.find(e => e.keys.includes(primary));
+            problem = {id: collision ? primary : number, title: name || ('第 ' + number + ' 题'),
+              url: source.url.href, statusText: state};
             item.problems.push(problem);
+            added = true;
           } else {
             // A later page may be the first to tie two previously separate keys together.
             if (matches.size > 1) {
@@ -321,11 +413,16 @@ struct CGAssignmentReport: Codable {
             }
             mergeDetails(problem, name, state);
           }
+          if (detail && entry.keys.includes(detail)) {
+            problem.detailID = detail.slice('problemid:'.length);
+            if (!assignmentID(new URL(problem.url))) problem.url = entry.url.href;
+            detailLinks.set(problem, {key: detail, url: entry.url.href});
+          }
           keys.forEach(key => index.set(key, problem));
         }
       }
       const next = [...pages.values()].filter(url => pageID && (!assignmentID(url) || assignmentID(url) === pageID));
-      return {id: pageID, next, found};
+      return {id: pageID, next, found, added};
     }
     let remaining = 100;
     const key = (url, id) => {
@@ -345,6 +442,9 @@ struct CGAssignmentReport: Codable {
           const page = await get(url.href);
           const parsed = parse(page.doc, page.url, id);
           if (!parsed.found) failures.set(id, '分页未读取到题目');
+          else if (!parsed.added && [...url.searchParams].some(([name, value]) => pagerField.test(name) && Number(value) > 1)) {
+            repeated.add(id);
+          }
           queue.push(...parsed.next);
         } catch (error) { failures.set(id, error.message); }
       }
@@ -372,7 +472,9 @@ struct CGAssignmentReport: Codable {
       if (!assignments.size) return {error: '未读取到 CG 作业，请打开平台登录后同步'};
       for (const item of assignments.values()) {
         const count = item.problems.length, expected = item.expectedCount;
-        item.loaded = !failures.has(item.id) && (count > 0 || expected === 0) && count >= (expected || 0);
+        if (expected === undefined && repeated.has(item.id)) failures.set(item.id, '分页重复，无法确认题目总数');
+        if (count > expected) failures.set(item.id, '读取题数与公布数量不符');
+        item.loaded = !failures.has(item.id) && (expected === undefined ? count > 0 : count === expected);
         if (!item.loaded) {
           const message = failures.get(item.id) || (expected ? '已读取 ' + count + ' / ' + expected + ' 题' :
             remaining ? '未读取到题目' : '达到本次读取上限');

@@ -95,6 +95,10 @@ let incomplete = CGAssignment(id: "partial", title: "未读全题目的作业", 
     history: false, loaded: true, problems: [CGProblem(id: "p1", title: "题目", url: nil, statusText: "完全正确")], expectedProblemCount: 2)
 let incompleteReport = CGAssignmentReport(assignments: [incomplete], warnings: [])
 precondition(LiveActivityAssignments(cg: incompleteReport, reports: [:]).pendingText == nil)
+let onlyCompleted = LearningAssignmentReport(courses: [course], assignments: [assignments[1]], warnings: [], refreshedCourseKeys: [course.key])
+let partialDone = LiveActivityAssignments(cg: incompleteReport, reports: [.mooc: onlyCompleted])
+precondition(partialDone.pendingText == nil && partialDone.completedCount == 1 && partialDone.progress == nil,
+             "Do not report all assignments finished while another platform is incomplete")
 let openProblems = (1...3).map { CGProblem(id: String($0), title: "待交题目", url: nil, statusText: "未提交") }
 let openCG = CGAssignment(id: "open", title: "本次作业", url: nil, deadlineText: "", late: false,
     history: false, loaded: true, problems: openProblems)

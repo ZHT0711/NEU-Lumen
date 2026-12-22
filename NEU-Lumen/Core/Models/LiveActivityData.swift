@@ -196,6 +196,7 @@ struct LiveActivityAssignments {
         let completed: Bool
         var courseTitle = ""
         var retained = false
+        var incomplete = false
     }
 
     struct Groups {
@@ -211,15 +212,17 @@ struct LiveActivityAssignments {
     var hasLoadedData: Bool { !loadedPlatforms.isEmpty }
     var hasUnreadData: Bool { !partialPlatforms.isEmpty }
     var loadedPlatformCount: Int { loadedPlatforms.count }
-    var confirmedIDs: Set<String> { Set(items.lazy.filter { !$0.retained }.map(\.id)) }
+    var confirmedIDs: Set<String> { Set(items.lazy.filter { !$0.retained && !$0.incomplete }.map(\.id)) }
     var pending: [Item] { items.filter { !$0.completed } }
     var pendingCounts: [LearningPlatform: Int] {
         pending.reduce(into: [:]) { counts, item in counts[item.source, default: 0] += 1 }
     }
     var completedCount: Int { items.filter(\.completed).count }
     var pendingText: String? {
-        guard hasLoadedData, !items.isEmpty || !hasUnreadData else { return nil }
-        return "\(pending.count)" + (hasUnreadData ? "+" : "")
+        guard hasLoadedData else { return nil }
+        let count = pending.count
+        guard count > 0 || !hasUnreadData else { return nil }
+        return "\(count)" + (hasUnreadData ? "+" : "")
     }
     var progress: Double? {
         guard !hasUnreadData, !items.isEmpty else { return nil }
@@ -277,12 +280,16 @@ struct LiveActivityAssignments {
             if !cg.warnings.isEmpty { partial.insert(.cg) }
             var seen = Set<String>()
             for assignment in cg.assignments where !assignment.history {
-                guard assignment.hasAllProblems, assignment.problemCount > 0 else { partial.insert(.cg); continue }
+                let incomplete = !assignment.hasAllProblems || assignment.problemCount == 0
+                let retained = assignment.retained == true || assignment.previouslyPending == true
+                if retained || incomplete {
+                    partial.insert(.cg)
+                    guard assignment.hasPendingEvidence else { continue }
+                }
                 guard seen.insert(assignment.id).inserted else { continue }
-                let retained = assignment.retained == true
-                if retained { partial.insert(.cg) }
                 rows.append(.init(target: .init(platform: .cg, itemID: assignment.id), title: assignment.title,
-                                  deadline: assignment.deadline, completed: assignment.isComplete, retained: retained))
+                                  deadline: assignment.deadline, completed: assignment.isComplete,
+                                  retained: retained, incomplete: incomplete))
             }
         }
         for platform in [LearningPlatform.mooc, .chaoxing] {

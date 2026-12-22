@@ -523,6 +523,13 @@ let cgStatusFixtures: [(String, CGProblem.Status, String, String, Int)] = [
     ("完全正确 答案错误", .needsWork, "", "", 0),
     ("共有测试数据：2 测试数据1 完全正确 测试数据2 完全正确 详细", .complete, "", "", 2),
     ("共有测试数据：3 测试数据1 完全正确 测试数据2 完全正确", .submitted, "", "", 2),
+    ("共有测试数据：2 测试数据1 完全正确 测试数据1 完全正确", .submitted, "", "", 2),
+    ("共有测试数据2\n测试数据 1 完全正确", .submitted, "", "", 1),
+    ("测试数据01 完全正确\n测试数据1 完全正确\n共有测试数据 2", .submitted, "", "", 2),
+    ("测试数据1 完全正确\n测试数据2 完全正确\n共有测试数据 2", .complete, "", "", 2),
+    ("测试数据1 完全正确\n测试数据2", .submitted, "", "", 2),
+    ("测试数据1 完全正确\n测试数据2 等待测评", .submitted, "", "", 2),
+    ("测试数据1 未完全正确", .needsWork, "", "", 1),
     ("共有测试数据：0 测试数据1 完全正确", .complete, "", "", 1),
     ("得分:100 测试数据1 结果待公布", .submitted, "100", "", 1),
     ("😀 得分：10.50 最后一次提交时间：2026-11-02 12:13 测试数据 1 完全正确", .complete, "10.50", "2026-11-02 12:13", 1),
@@ -541,7 +548,7 @@ for _ in 0..<20 {
         precondition(Set(object.keys) == Set(["id", "title", "statusText"]), "只读正则不得改变历史缓存格式")
     }
 }
-print("CG parsing performance regression: 200 repeated status/detail/Codable checks passed")
+print("CG parsing performance regression: \(20 * cgStatusFixtures.count) repeated status/detail/Codable checks passed")
 let partialAssignment = CGAssignment(id: "partial", title: "作业", url: nil, deadlineText: "", late: false,
     history: false, loaded: true, problems: [CGProblem(id: "1", title: "已读题", url: nil, statusText: "完全正确")], expectedProblemCount: 2)
 precondition(!partialAssignment.isComplete && partialAssignment.problemCount == 2)

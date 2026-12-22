@@ -117,6 +117,76 @@ try {
     assert.deepEqual(overlap.result.assignments[0].problems.map(p => p.title), ["排序", "循环"]);
     checkOrder(overlap, ["", "index.jsp?assignID=A&page=2"]);
 
+    const active = '<a class="active" href="index.jsp?assignID=A">实验一</a>';
+    const cards = await run({ '': active + '<p>共 3 题</p>' +
+      '<div class="problem-item"><a href="programList.jsp?proNum=1">排序</a>' +
+      '<span class="result">测试数据1 完全正确</span><span class="result">测试数据2 答案错误</span></div>' +
+      '<div class="problem-item"><div class="status"><a href="programList.jsp?proNum=2">未提交数据处理</a>' +
+      '<span class="result">完全正确</span></div></div>' +
+      '<div class="list-group-item"><a href="problemContent.jsp?problemID=d">详情</a>' +
+      '<a href="programList.jsp?proNum=3">完全正确的定义</a><span class="status">评测中</span></div>' });
+    const [cardList] = cards.result.assignments;
+    assert.equal(cardList.loaded, true);
+    assert.deepEqual(cardList.problems.map(p => p.statusText), ['测试数据1 完全正确 测试数据2 答案错误', '完全正确', '评测中']);
+    assert.equal(cardList.problems[2].title, '完全正确的定义');
+    assert.equal(cardList.problems[2].detailID, 'd');
+    assert.match(cardList.problems[2].url, /problemID=d/);
+    assert.equal(a.problems[0].detailID, 'abc');
+    const more = '<a href="?page=2">下一页</a>';
+    const solved = '得分：100 完全正确';
+    const question = (number, detail, state, label = '详情') =>
+      '<table><tr><td><a href="programList.jsp?proNum=' + number + '">排序</a></td><td>' + state +
+      ' <button data-url="problemContent.jsp?problemID=' + detail + '">' + label + '</button></td></tr></table>';
+    // A page-local ordinal is weaker than two distinct detail IDs, even for identical titles.
+    const sameName = await run({
+      '': active + question(1, 'a', solved) + more,
+      '?page=2': question(1, 'b', '未提交') + '<a href="?page=3">3</a>',
+      '?page=3': question(1, 'b', '未提交') + question(2, 'c', solved, '查看详情')
+    });
+    checkOrder(sameName, ['', '?page=2', '?page=3']);
+    const [same] = sameName.result.assignments;
+    assert.equal(same.loaded, true);
+    assert.deepEqual(same.problems.map(p => [p.title, p.statusText]), [['排序', solved], ['排序', '未提交'], ['排序', solved]]);
+    assert.equal(new Set(same.problems.map(p => p.id)).size, 3);
+    assert.deepEqual(same.problems.map(p => p.detailID), ['a', 'b', 'c']);
+    assert.match(same.problems[0].url, /problemID=a/);
+    assert.match(same.problems[1].url, /problemID=b/);
+
+    const sideBySide = await run({ '': active + '<table><tr>' +
+      '<td><a href="programList.jsp?proNum=1">1. 排序</a><span class="status">完全正确</span></td>' +
+      '<td><a href="problemContent.jsp?problemID=b">2. 排序</a><span class="status">未提交</span></td></tr></table>' });
+    assert.deepEqual(sideBySide.result.assignments[0].problems.map(p => p.statusText), ['完全正确', '未提交']);
+    const paired = await run({ '': active + '共2题<table><tr>' +
+      '<td><a href="programList.jsp?proNum=1">1. 排序</a>完全正确<a href="problemContent.jsp?problemID=a">详情</a></td>' +
+      '<td><a href="programList.jsp?proNum=2">2. 排序</a>未提交<a href="problemContent.jsp?problemID=b">详情</a></td></tr></table>' });
+    assert.equal(paired.result.assignments[0].loaded, true);
+    assert.deepEqual(paired.result.assignments[0].problems.map(p => p.statusText), ['完全正确', '未提交']);
+    const ungraded = await run({ '': active + '<table><tr>' +
+      '<td><a href="programList.jsp?proNum=1">1. 排序</a>完全正确</td>' +
+      '<td><a href="problemContent.jsp?problemID=b">2. 排序</a></td></tr></table>' });
+    assert.deepEqual(ungraded.result.assignments[0].problems.map(p => p.statusText), ['完全正确', '']);
+    for (const [first, second] of [[solved, '未提交'], ['未提交', solved]]) {
+      const conflict = await run({ '': active + question(1, 'a', first) + more,
+        '?page=2': question(1, 'a', second) + question(2, 'b', solved) });
+      assert.equal(conflict.result.assignments[0].problems.length, 2);
+      assert.match(conflict.result.assignments[0].problems[0].statusText, /未提交/);
+    }
+    const firstPage = active + question(1, 'a', solved);
+    for (const input of [
+      { '': firstPage + more, '?page=2': firstPage },
+      { '': firstPage + more, '?page=2': '<a href="programList.jsp?proNum=1">查找</a>' + question(2, 'b', solved) },
+      { '': firstPage + '<a href="problemContent.jsp?problemID=">查找</a>' },
+      { '': firstPage + '共1题' + question(2, 'b', solved) }
+    ]) {
+      const { result } = await run(input);
+      assert.equal(result.assignments[0].loaded, false);
+      assert.equal(result.warnings.length, 1);
+    }
+    const back = await run({ '': firstPage + more, '?page=2': question(2, 'b', solved) + '<a href="?page=1">1</a>',
+      '?page=1': firstPage + more });
+    checkOrder(back, ['', '?page=2', '?page=1']);
+    assert.equal(back.result.assignments[0].loaded, true);
+
     // On the landing page the pager can be the only indication of the selected assignment.
     const paged = await run({
       "": '<h4>实验一</h4><p>共2题</p><a href="problemContent.jsp?problemId=x">排序</a>' +

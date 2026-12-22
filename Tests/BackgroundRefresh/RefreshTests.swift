@@ -4,14 +4,34 @@ import FoundationNetworking
 #endif
 
 // Only synthetic sessions. No Apple frameworks, Keychain, web views or network calls.
-private var events: [String] = []
-private var failures: [String] = []
-private func check(_ valid: Bool, _ message: String) {
+// The system may expire a task off the main actor. Keep synchronous event order.
+private final class EventLog: Sequence, @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String] = []
+    func append(_ event: String) { lock.withLock { entries.append(event) } }
+    func removeAll() { lock.withLock { entries.removeAll() } }
+    func makeIterator() -> IndexingIterator<[String]> { lock.withLock { entries.makeIterator() } }
+}
+private let events = EventLog()
+@MainActor private var failures: [String] = []
+@MainActor private func check(_ valid: Bool, _ message: String) {
     if !valid { failures.append(message + " | " + events.joined(separator: " → ")) }
 }
 
+// Model an outstanding system callback that doesn't resume just because its caller is cancelled.
+@MainActor final class Callback {
+    var skip = 0
+    private(set) var waiting: CheckedContinuation<Void, Never>?
+    func suspend() async {
+        if skip > 0 { skip -= 1; return }
+        guard waiting == nil else { return }
+        await withCheckedContinuation { waiting = $0 }
+    }
+    func resume() { waiting?.resume(); waiting = nil }
+}
+
 @MainActor protocol UIApplicationDelegate {}
-final class UIApplication {
+@MainActor final class UIApplication {
     typealias LaunchOptionsKey = String
     enum State { case active, background }
     static let shared = UIApplication()
@@ -24,15 +44,15 @@ class BGTaskRequest {
 }
 final class BGAppRefreshTaskRequest: BGTaskRequest {}
 class BGTask {
-    var expirationHandler: (() -> Void)?
+    var expirationHandler: (@Sendable () -> Void)?
     func setTaskCompleted(success: Bool) { events.append("finish-\(success)") }
 }
 final class BGAppRefreshTask: BGTask {}
 @MainActor final class BGTaskScheduler {
     static let shared = BGTaskScheduler()
-    var deliver: ((BGTask) -> Void)?
+    var deliver: (@Sendable (BGTask) -> Void)?
     var requests = [BGTaskRequest]()
-    func register(forTaskWithIdentifier: String, using: DispatchQueue?, handler: @escaping (BGTask) -> Void) -> Bool {
+    func register(forTaskWithIdentifier: String, using: DispatchQueue?, handler: @escaping @Sendable (BGTask) -> Void) -> Bool {
         deliver = handler
         return true
     }
@@ -62,7 +82,7 @@ struct PortalUser {
     let sid: String
     func isSameAccount(as other: PortalUser) -> Bool { sid == other.sid }
 }
-struct KeychainWebSessionStore {
+@MainActor struct KeychainWebSessionStore {
     let account: String
     static var owner = PortalUser(sid: "A")
     static var sources: [LearningPlatform] = [.cg]
@@ -85,6 +105,10 @@ struct AssignmentCacheStore {
     enum Phase { case booting, loggedIn, loggedOut }
     var phase = Phase.loggedIn, requestEpoch = UUID(), user: PortalUser? = .init(sid: "A")
     var networkAvailable = true
+    var networkRevision = 0
+    var startupValidationTask: Task<Void, Never>?
+    var recoveryTask: Task<Bool, Never>?
+    // Session recovery wait
     var client: SessionStore { self }
     var sessionGeneration: UUID { requestEpoch }
     let browserUserAgent = "fixture"
@@ -99,9 +123,11 @@ struct AssignmentCacheStore {
 @MainActor final class CampusReminderStore {
     var preferences = CampusReminderPreferences(), authorized = false, syncing = false
     var accountKey = "", lastBackgroundAttempt: Date?, lastMailRefreshAt: Date?, message: String?
+    var activation, publication: Callback?
     static func key(_ account: String) -> String { account }
     func activate(account: String) async {
         if accountKey != account { accountKey = account; syncing = false; lastBackgroundAttempt = nil; message = nil }
+        await activation?.suspend()
     }
     func setSyncing(_ value: Bool) { syncing = value }
     func recordBackground(started: Bool, success: Bool = false, message: String? = nil, manual: Bool = false, foreground: Bool = false) {
@@ -109,7 +135,10 @@ struct AssignmentCacheStore {
         self.message = message
         if success { events.append("success-" + accountKey) }
     }
-    func apply(_ snapshot: CampusReminderSnapshot) async { events.append("publish-" + accountKey) }
+    func apply(_ snapshot: CampusReminderSnapshot) async {
+        await publication?.suspend()
+        if !Task.isCancelled { events.append("publish-" + accountKey) }
+    }
 }
 @MainActor final class LearningWebReader {
     static func hasMOOCSessionCookie(in cookies: [HTTPCookie]) -> Bool { cookies.contains(where: LearningPlatform.mooc.ownsCookie) }
@@ -176,12 +205,96 @@ struct AssignmentCacheStore {
         }
         check(false, "event missing")
     }
-    static func row(_ id: String, loaded: Bool = true, completed: Bool = false) -> CGAssignment {
+    static func row(_ id: String, loaded: Bool = true, completed: Bool = false, deadline: String = "") -> CGAssignment {
         let problem = CGProblem(id: id, title: id, url: nil, statusText: completed ? "完全正确" : "未提交")
-        return .init(id: id, title: id, url: nil, deadlineText: "", late: false, history: false,
+        return .init(id: id, title: id, url: nil, deadlineText: deadline, late: false, history: false,
                      loaded: loaded, problems: loaded ? [problem] : [])
     }
+    static func checkCachedDetails() async {
+        let repo = PortalRepository()
+        let previous = row("same", deadline: "2027-05-01 18:00")
+        let saved = CGAssignmentReport(assignments: [previous], warnings: [])
+        let mixed = CGAssignmentReport(assignments: [row("same", loaded: false), row("other")], warnings: ["unread"])
+        for background in [true, false] {
+            repo.applyCGReport(saved)
+            PortalBrowser.cg = mixed
+            check(await repo.loadCGAssignments(force: true, background: background), "new verified rows should be saved")
+            let cached = repo.cgReport?.assignments.first
+            check(cached?.deadline == previous.deadline && cached?.problems == previous.problems && cached?.retained == true,
+                  "missing details should keep the last verified deadline and questions, background=\(background)")
+        }
+        repo.applyCGReport(saved)
+        repo.applyCGReport(mixed)
+        check(repo.cgReport?.assignments.first?.deadline == previous.deadline && repo.cgReport?.assignments.first?.retained == true,
+              "browser sync and automatic refresh must use the same cache rules")
+        repo.resetForNewAccount()
+        repo.applyCGReport(mixed)
+        check(repo.cgReport?.assignments == mixed.assignments, "account change must discard previously retained rows")
+        repo.applyCGReport(saved)
+        repo.applyCGReport(.init(assignments: [row("other")], warnings: []))
+        check(repo.cgReport?.assignments == [row("other")], "a row missing from the new sidebar cannot be resurrected")
+        let one = row("one", completed: true).problems[0], two = row("two").problems[0]
+        func report(_ questions: [CGProblem], total: Int?, deadline: String = "") -> CGAssignmentReport {
+            let assignment = CGAssignment(id: "experiment", title: "实验", url: nil, deadlineText: deadline,
+                late: false, history: false, loaded: total.map { $0 == questions.count } ?? !questions.isEmpty,
+                problems: questions, expectedProblemCount: total)
+            return .init(assignments: [assignment], warnings: [])
+        }
+        repo.applyCGReport(report([one, two], total: 2, deadline: previous.deadlineText))
+        let verifiedAt = repo.cgUpdatedAt
+        for background in [false, true] {
+            PortalBrowser.cg = report([one], total: nil)
+            check(await repo.loadCGAssignments(force: true, background: background), "truncated page can be inspected")
+            let source = repo.assignmentOverview(at: Date()).source
+            check(source.confirmedIDs.isEmpty && source.pendingText == "1+" && source.pending.first?.retained == true,
+                  "omitting a pending question cannot confirm submission or drop the reminder")
+            check(repo.cgUpdatedAt == verifiedAt && repo.cgReport?.assignments.first?.problems == [one, two],
+                  "a shortened page without a new total cannot replace the verified read")
+        }
+        for _ in 0..<2 {
+            repo.applyCGReport(report([], total: 3))
+            let cache = repo.cgReport?.assignments.first
+            check(cache?.problems == [one, two] && cache?.deadline == previous.deadline && cache?.problemCount == 3,
+                  "consecutive incomplete reads must preserve the last known questions, deadline and new total")
+            check(repo.assignmentOverview(at: Date()).source.confirmedIDs.isEmpty, "new totals cannot confirm old answers")
+        }
+        repo.applyCGReport(report([one], total: 1))
+        check(repo.assignmentOverview(at: Date()).source.confirmedIDs == ["cg.experiment"] &&
+              repo.cgReport?.assignments.first?.retained != true, "a new explicit total must permit a legitimate reduction")
+        let moved = "2027-04-28 17:00"
+        let changed = CGProblem(id: one.id, title: "新题", url: nil, statusText: "未提交")
+        let other = row("two", completed: true).problems[0]
+        for replacement in [changed, row("one").problems[0]] {
+            repo.applyCGReport(report([one, other], total: 2, deadline: previous.deadlineText))
+            repo.applyCGReport(report([replacement], total: nil, deadline: moved))
+            let summary = repo.assignmentOverview(at: Date()).source
+            check(repo.cgReport?.assignments.first?.problems == [replacement] && summary.confirmedIDs.isEmpty &&
+                  summary.pendingText == "1+", "reused question numbers and changed answers must not restore an old success")
+        }
+        for questions in [[], [one]] {
+            repo.applyCGReport(report([one, two], total: 2, deadline: previous.deadlineText))
+            repo.applyCGReport(report(questions, total: 3, deadline: moved))
+            for _ in 0..<2 {
+                let source = repo.assignmentOverview(at: Date()).source
+                check(source.confirmedIDs.isEmpty && source.pending.first?.deadline == row("moved", deadline: moved).deadline,
+                      "a partial read must replan previously pending work against the updated deadline")
+                let bytes = try! JSONEncoder().encode(repo.cgReport!)
+                repo.resetForNewAccount()
+                repo.applyCGReport(try! JSONDecoder().decode(CGAssignmentReport.self, from: bytes))
+                repo.applyCGReport(report([], total: nil))
+            }
+            repo.applyCGReport(report([one, other], total: nil))
+            let partial = repo.assignmentOverview(at: Date()).source
+            check(repo.cgReport?.assignments.first?.problemCount == 3 && partial.confirmedIDs.isEmpty &&
+                  partial.pending.first?.deadline == row("moved", deadline: moved).deadline,
+                  "a missing details page cannot erase the published total or the last known deadline")
+            repo.applyCGReport(report([one, other], total: 2))
+            check(repo.assignmentOverview(at: Date()).source.pendingText == "0", "a verified new total closes the task")
+        }
+        events.removeAll()
+    }
     static func main() async {
+        await checkCachedDetails()
         let scheduler = CampusBackgroundRefresh.shared, os = BGTaskScheduler.shared
         let context = Context(), store = context.reminders, repo = context.repository
         scheduler.configure(environment: context)
@@ -381,6 +494,7 @@ struct AssignmentCacheStore {
         scheduler.schedule()
         await until { os.requests.isEmpty }
         check(events.suffix(2) == ["submit", "unschedule"], "logout withdraws the next background request")
+        await checkLifecycle()
         if !failures.isEmpty { failures.forEach { print("FAIL", $0) }; exit(1) }
         print("Refresh events passed: cold launch, scheduling, partial reads, cancellation, session switching and opt-outs")
     }

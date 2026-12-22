@@ -58,8 +58,12 @@ final class CampusBackgroundRefresh {
         let manual: Bool
         var learning: [Task<Void, Never>] = []
         var requests: [Task<Void, Never>] = []
+        var learningDone: AsyncStream<Void>.Continuation?
+        var foregroundWaiter: AsyncStream<Void>.Continuation?
     }
     private var running: Run?
+    // A cancelled read can retry immediately. Failures cool down only within the same login and network.
+    private var learningRetry: (account: String, epoch: UUID, failedNetwork: Int?)?
     private var scheduleTask: Task<Void, Never>?
 
     func configure(environment: any CampusBackgroundContext) {
@@ -88,13 +92,18 @@ final class CampusBackgroundRefresh {
                 return
             }
             run.learning.forEach { $0.cancel() }
+            run.learningDone?.finish()
+            learningRetry = (run.account, run.epoch, nil)
         }
     }
 
     private func cancelRun(_ id: UUID) {
         guard let run = running, run.id == id else { return }
         running = nil
+        if !run.learning.isEmpty { learningRetry = (run.account, run.epoch, nil) }
         run.requests.forEach { $0.cancel() }
+        run.learningDone?.finish()
+        run.foregroundWaiter?.finish()
         if let store = environment?.reminders, store.accountKey == CampusReminderStore.key(run.account) {
             store.setSyncing(false)
         }
@@ -146,41 +155,78 @@ final class CampusBackgroundRefresh {
     }
 
     func run(manual: Bool = false, foreground: Bool = false) async -> Bool {
-        guard !Task.isCancelled, let environment else { return false }
+        guard !Task.isCancelled else {
+            // Delivery can expire before this main-actor task starts.
+            if !manual && !foreground { schedule() }
+            return false
+        }
+        guard let environment else { return false }
         let session = environment.session
-        let repository = environment.repository
         if session.phase == .booting { await session.restoreSession(validatePortal: manual) }
         cancelObsoleteWork()
+        guard let account = environment.liveActivityAccount, !Task.isCancelled else { return false }
+        let epoch = session.requestEpoch
+        if foreground, running != nil {
+            // The scene may already be active when iOS expires a background reader.
+            // Only the latest, still-active scene task should recheck stale sources.
+            let waiter = AsyncStream<Void>.makeStream()
+            running?.foregroundWaiter?.finish()
+            running?.foregroundWaiter = waiter.continuation
+            for await _ in waiter.stream {}
+            guard !Task.isCancelled, session.requestEpoch == epoch, environment.liveActivityAccount == account else { return false }
+        }
         guard running == nil else {
             if !manual && !foreground { await updateSchedule() }
             return false
         }
-        guard let account = environment.liveActivityAccount, let user = session.user, !Task.isCancelled else { return false }
-        let epoch = session.requestEpoch
         let run = Run(account: account, epoch: epoch, manual: manual)
         running = run
         defer {
             if running?.id == run.id {
+                if Task.isCancelled { cancelRun(run.id) }
+                running?.foregroundWaiter?.finish()
                 running = nil
                 schedule()
             }
         }
+        return await withTaskCancellationHandler {
+            await perform(run, foreground: foreground, environment: environment)
+        } onCancel: {
+            // Notification callbacks and session recovery can also outlive the OS lease.
+            Task { @MainActor [weak self] in self?.cancelRun(run.id) }
+        }
+    }
+
+    private func perform(_ run: Run, foreground: Bool, environment: any CampusBackgroundContext) async -> Bool {
+        let account = run.account, epoch = run.epoch, manual = run.manual
+        let session = environment.session, repository = environment.repository
         let store = environment.reminders
         let owner = CampusReminderStore.key(account)
         let isCurrent: @MainActor () -> Bool = {
             !Task.isCancelled && session.requestEpoch == epoch && environment.liveActivityAccount == account
                 && store.accountKey == owner && self.running?.id == run.id
         }
+        // activate installs the account and preferences synchronously, then awaits
+        // notification settings. Renew the consumed request during that wait.
+        let renewal = manual || foreground ? nil : Task { await self.updateSchedule() }
+        let wasAuthorized = store.authorized
         await store.activate(account: account)
         guard isCurrent() else { return false }
-        // A delivered request has been consumed. Queue the next one while the OS
-        // still grants execution time, even if a platform reader later hangs.
-        if !manual && !foreground { await updateSchedule() }
+        await renewal?.value
+        if renewal != nil, wasAuthorized != store.authorized { await updateSchedule() }
         guard isCurrent() else { return false }
-        if foreground && (!store.preferences.background || !store.preferences.backgroundLearning || !session.networkAvailable ||
-            Date().timeIntervalSince(store.lastBackgroundAttempt ?? .distantPast) < 5 * 60) { return false }
+        if foreground {
+            guard store.preferences.background, store.preferences.backgroundLearning, session.networkAvailable else { return false }
+            let elapsed = Date().timeIntervalSince(store.lastBackgroundAttempt ?? .distantPast)
+            let retry = learningRetry.map {
+                $0.account == account && ($0.epoch != epoch || $0.failedNetwork != session.networkRevision)
+            } ?? false
+            if !retry, elapsed >= 0, elapsed < 5 * 60 { return false }
+        }
+        await session.waitForRecovery()
+        guard isCurrent(), !foreground || session.networkAvailable else { return false }
         await repository.ensureLoadedForCurrentUser()
-        guard isCurrent() else { return false }
+        guard isCurrent(), let user = session.user else { return false }
         let retainedCookies = session.client.browserCookies().filter { cookie in
             !LearningPlatform.allCases.contains { $0.ownsCookie(cookie) }
         }
@@ -210,7 +256,9 @@ final class CampusBackgroundRefresh {
             }
             return false
         }
+        let network = session.networkRevision
         if syncsReminders {
+            if !plan.platforms.isEmpty { learningRetry = nil }
             store.setSyncing(true)
             store.recordBackground(started: true, manual: manual, foreground: foreground)
         }
@@ -250,14 +298,18 @@ final class CampusBackgroundRefresh {
         var freshLearning = Set<LearningPlatform>()
         let previousCGUpdate = repository.cgUpdatedAt
         var cgReadNotice: String?
+        let completion = AsyncStream<Void>.makeStream()
+        running?.learningDone = completion.continuation
+        defer { completion.continuation.finish() }
         for platform in plan.platforms {
             let reader = Task { @MainActor in
+                defer { completion.continuation.yield(()) }
                 guard isCurrent(), store.preferences.backgroundLearning,
                       manual || store.preferences.background else { return }
                 let updated = await repository.loadAssignments(platform, force: true, background: true)
                 guard isCurrent(), store.preferences.backgroundLearning, manual || store.preferences.background else { return }
                 if updated, platform == .cg, repository.cgUpdatedAt == previousCGUpdate {
-                    let partial = repository.cgReport?.assignments.contains { !$0.history && !$0.hasAllProblems } == true
+                    let partial = repository.cgReport?.assignments.contains { !$0.history && ($0.retained == true || !$0.hasAllProblems) } == true
                     cgReadNotice = partial ? "CG 题目未读全，请在学习页核对。" : "CG 当前作业共 0 题，暂无可确认的进度。"
                 } else if updated {
                     freshLearning.insert(platform)
@@ -271,7 +323,6 @@ final class CampusBackgroundRefresh {
                 await applyAvailable()
             }
             running?.learning.append(reader)
-            jobs.append(reader)
         }
         if remindersEnabled, preferences.backgroundMail, preferences.allows(.mail) {
             jobs.append(Task { @MainActor in
@@ -281,14 +332,15 @@ final class CampusBackgroundRefresh {
                 _ = await reader.readInBackground(session: session, apps: repository.apps)
             })
         }
-        let requests = jobs
+        let requests = jobs + (running?.learning ?? [])
         running?.requests = requests
         await withTaskCancellationHandler {
-            for task in requests { await task.value }
+            for task in jobs { await task.value }
+            // A cancelled WebKit call can stay suspended. Stop waiting for those
+            // readers on opt-out without discarding independent reminder results.
+            for await _ in completion.stream.prefix(plan.platforms.count) {}
         } onCancel: {
             requests.forEach { $0.cancel() }
-            // WebKit may resume a cancelled JavaScript call well after the OS lease ends.
-            Task { @MainActor [weak self] in self?.cancelRun(run.id) }
         }
         guard isCurrent() else { return false }
         guard syncsReminders else { return activityUpdated }
@@ -300,9 +352,15 @@ final class CampusBackgroundRefresh {
         let publishReminders = remindersEnabled && store.preferences.enabled && store.authorized && (manual || store.preferences.background)
         let fresh = !freshLearning.isEmpty || (publishReminders && reminderUpdates.contains { $0.map { $0 >= started } == true })
         let learningStopped = !plan.platforms.isEmpty && (!store.preferences.backgroundLearning || (!manual && !store.preferences.background))
+        let learningCancelled = running?.learning.contains(where: { $0.isCancelled }) == true
+        if !learningCancelled, freshLearning.count < plan.platforms.count {
+            learningRetry = (account, epoch, network)
+        }
         var message: String
         if learningStopped {
             message = "作业自动刷新已关闭。"
+        } else if learningCancelled {
+            message = "本次作业刷新已取消。"
         } else if let cgReadNotice {
             let others = LearningRefreshPlan(preferences: preferences, sessions: Set(plan.platforms).subtracting([.cg]), manual: manual)
             message = cgReadNotice + others.summary(fresh: freshLearning)

@@ -1268,9 +1268,7 @@ final class PortalRepository: Sendable {
             if background, !report.assignments.contains(where: { !$0.history && ($0.hasAllProblems || !$0.problems.isEmpty) }) {
                 throw NetworkError(message: "当前作业未读全，已保留之前的 CG 作业。")
             }
-            let verified = report.assignments.contains { !$0.history && $0.hasAllProblems && !$0.problems.isEmpty }
-            applyCGReport(background ? retainingUnreadAssignments(in: report) : report, updateTimestamp: !background || verified)
-            return true
+            return applyCGReport(report)
         } catch {
             guard isCurrent(context), request == cgRequestID else { return false }
             cgState = Task.isCancelled || NetworkError.isCancellation(error)
@@ -1281,18 +1279,19 @@ final class PortalRepository: Sendable {
     }
 
     private func retainingUnreadAssignments(in report: CGAssignmentReport) -> CGAssignmentReport {
-        guard let previous = cgReport, report.assignments.contains(where: { !$0.hasAllProblems && !$0.history }) else { return report }
-        // Retain a verified row only when this list still contains its ID and its detail page failed.
-        let saved = Dictionary(previous.assignments.filter { $0.hasAllProblems && !$0.problems.isEmpty && !$0.history }.map { ($0.id, $0) },
+        guard let previous = cgReport else { return report }
+        let saved = Dictionary(previous.assignments.filter { !$0.history }.map { ($0.id, $0) },
                                uniquingKeysWith: { first, _ in first })
         var warnings = report.warnings
         let rows = report.assignments.map { item -> CGAssignment in
-            guard !item.hasAllProblems, item.problems.isEmpty, !item.history, let old = saved[item.id] else { return item }
-            warnings.append("\(item.title) 未读全，已保留上次结果。")
-            // Cached questions are available for inspection but must not confirm submission or cancel an existing alert.
-            return CGAssignment(id: item.id, title: item.title, url: item.url, deadlineText: item.deadlineText,
-                                late: item.late, history: item.history, loaded: old.loaded, problems: old.problems,
-                                expectedProblemCount: item.expectedProblemCount ?? old.expectedProblemCount, retained: true)
+            guard let old = saved[item.id] else { return item }
+            let merged = item.preservingCoverage(from: old)
+            if merged.retained == true {
+                warnings.append("\(item.title) 未读全，已保留上次结果。")
+            } else if merged.expectedProblemCount != item.expectedProblemCount {
+                warnings.append("\(item.title) 题数少于上次同步，请在网页核对。")
+            }
+            return merged
         }
         return .init(assignments: rows, warnings: warnings)
     }
@@ -1315,16 +1314,23 @@ final class PortalRepository: Sendable {
         savedSessionReads.remove(platform)
     }
 
-    func applyCGReport(_ report: CGAssignmentReport, updateTimestamp: Bool = true) {
+    @discardableResult
+    func applyCGReport(_ report: CGAssignmentReport) -> Bool {
+        guard requestContext != nil, !Task.isCancelled else { return false }
         savedSessionReads.remove(.cg)
         cgRequestID = UUID()
         cgBrowser?.webView.stopLoading()
         cgBrowser = nil
-        cgReport = report
+        // Web sync, foreground retries and automatic reads share the same account-scoped fallback.
+        let merged = retainingUnreadAssignments(in: report)
+        cgReport = merged
         cgState = .loaded
-        if updateTimestamp { cgUpdatedAt = Date() }
+        if merged.assignments.contains(where: { !$0.history && $0.retained != true && $0.hasAllProblems && !$0.problems.isEmpty }) {
+            cgUpdatedAt = Date()
+        }
         saveAssignmentCache()
         session.persistWebSession()
+        return true
     }
 
     /// True only when this request wrote a report. A partial CG list may leave the progress timestamp unchanged.
