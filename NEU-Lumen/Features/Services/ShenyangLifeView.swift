@@ -3,10 +3,13 @@ import SwiftUI
 struct ShenyangLifeView: View {
     @Environment(\.openURL) private var openURL
     @State private var origin: Campus?
-    @State private var search = ""
+    @State private var search: String
     @State private var error = false
 
-    init(campus: Campus) { _origin = State(initialValue: campus) }
+    init(campus: Campus, search: String) {
+        _origin = State(initialValue: campus)
+        _search = State(initialValue: search)
+    }
 
     private var word: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var unifiedMaps: Bool {
@@ -17,7 +20,7 @@ struct ShenyangLifeView: View {
     var body: some View {
         let matches = ShenyangLife.matches(word)
         let nearby = ShenyangLife.conveniences.filter { word.isEmpty || $0.localizedCaseInsensitiveContains(word) }
-        let transit = ShenyangLife.resources.filter { word.isEmpty || $0.name.localizedCaseInsensitiveContains(word) }
+        let transit = ShenyangLife.matchingResources(word)
         List {
             Section {
                 Picker("出发地", selection: $origin) {

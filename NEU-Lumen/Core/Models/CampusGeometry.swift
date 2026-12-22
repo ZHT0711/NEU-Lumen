@@ -17,6 +17,17 @@ struct CampusMesh {
         let bounds: CGRect
 
         var center: CGPoint { CampusMesh.center(of: bounds) }
+
+        /// A roof can belong to more than one department. Only a door or a
+        /// building label identifies a single destination in that case.
+        func entranceChoices(in gates: [CampusEntrance], selected: String?) -> [CampusEntrance] {
+            owners.compactMap { owner in
+                if let selected, let active = gates.first(where: { $0.buildingID == owner && $0.id == selected }) {
+                    return active
+                }
+                return gates.first { $0.buildingID == owner }
+            }
+        }
     }
 
     // Foundation provides scalar coordinates on all supported platforms. Keep

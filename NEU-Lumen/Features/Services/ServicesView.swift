@@ -20,7 +20,7 @@ struct ServicesView: UIViewControllerRepresentable {
 }
 
 final class ServiceDirectoryController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate, UISearchResultsUpdating {
-    private enum Command { case favorites, directory, resetCategory, smartSearch, retry, mathExams, city }
+    private enum Command { case favorites, directory, resetCategory, smartSearch, retry, mathExams, city(String) }
     private enum Item {
         case service(NativeCampusService), app(PortalApp), action(String, String, Command), info(String)
     }
@@ -286,10 +286,8 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
             if word.isEmpty || "数学机考预约提醒 选考 高数 线性代数".localizedCaseInsensitiveContains(word) {
                 more.append(.action("数学机考预约提醒", "calendar.badge.clock", .mathExams))
             }
-            if word.isEmpty || "沈阳生活 城市出行 地铁 公交".localizedCaseInsensitiveContains(word) ||
-                !ShenyangLife.matches(word).isEmpty ||
-                ShenyangLife.conveniences.contains(where: { $0.localizedCaseInsensitiveContains(word) }) {
-                more.append(.action("沈阳生活", "building.2", .city))
+            if let query = ShenyangLife.directoryQuery(word) {
+                more.append(.action("沈阳生活", "building.2", .city(query)))
             }
             if !more.isEmpty { display.append(Section(title: "校园与生活", layout: .single, items: more)) }
         }
@@ -471,9 +469,9 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         case .action(_, _, let command):
             switch command {
             case .mathExams: environment.pendingActivityURL = MathExamPortal.route
-            case .city:
+            case .city(let query):
                 (navigationController as? CampusNavigationController)?.pushHosted(
-                    ShenyangLifeView(campus: repository.campus), environment: environment,
+                    ShenyangLifeView(campus: repository.campus, search: query), environment: environment,
                     sceneState: sceneState, tabBarRequest: tabBarRequest)
             case .favorites: editFavorites()
             case .directory: setDirectory(true)

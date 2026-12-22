@@ -25,6 +25,17 @@ for campus in Campus.allCases {
     if campus == .hunnan {
         require(mesh.blocks.contains { $0[0].owners == ["XinXi"] && $0[0].rings.count == 3 }, "preserve courtyards")
     }
+    for base in mesh.blocks.map({ $0[0] }) where !base.owners.isEmpty {
+        let available = entrances.entrances.filter { base.owners.contains($0.buildingID) }
+        let choices = base.entranceChoices(in: entrances.entrances, selected: nil)
+        require(choices.count == base.owners.count, "offer one entry for each building sharing this footprint")
+        require(choices.map(\.buildingID) == base.owners, "do not silently route to the first co-owner")
+        for door in available {
+            let current = base.entranceChoices(in: entrances.entrances, selected: door.id)
+            require(current.contains(door), "tapping a roof must preserve the selected gate " + door.id)
+        }
+        require(base.entranceChoices(in: [], selected: nil).isEmpty, "never invent a missing door")
+    }
     for building in buildings {
         let gates = entrances.entrances.filter { $0.buildingID == building.id }
         let center = mesh.anchor(for: building.id, gates: gates, campus: campus)!

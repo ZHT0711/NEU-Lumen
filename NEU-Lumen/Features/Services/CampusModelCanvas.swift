@@ -11,9 +11,9 @@ final class CampusModelCanvas: UIView, UIGestureRecognizerDelegate {
     private let mesh: CampusMesh
     private var scene: Scene
     private var camera = CampusCamera()
-    private var hits: [(path: CGPath, key: String)] = []
+    private var hits: [(path: CGPath, keys: [String])] = []
     private var focus: String?
-    var select: ((String) -> Void)?
+    var select: (([String]) -> Void)?
 
     init(mesh: CampusMesh, scene: Scene) {
         self.mesh = mesh
@@ -152,7 +152,7 @@ final class CampusModelCanvas: UIView, UIGestureRecognizerDelegate {
     @objc private func pick(_ gesture: UITapGestureRecognizer) {
         let point = gesture.location(in: self)
         if let hit = hits.last(where: { $0.path.contains(point, using: .evenOdd) }) {
-            select?(hit.key)
+            select?(hit.keys)
         }
     }
 
@@ -175,11 +175,12 @@ final class CampusModelCanvas: UIView, UIGestureRecognizerDelegate {
     private func drawCampus(_ campus: Campus, entries: [CampusEntranceMapPlace], selected: String?,
                             view: CampusCamera.Projection, context: CGContext) {
         let active = entries.first { $0.id == selected }
+        let entrances = entries.map(\.entrance)
         for part in mesh.ground { solid(part, view: view, context: context) }
         let blocks = mesh.blocks.sorted { view.depth($0[0].center) > view.depth($1[0].center) }
         for block in blocks {
             let base = block[0]
-            let key = entries.first { base.owners.contains($0.building.id) }?.id
+            let keys = base.entranceChoices(in: entrances, selected: selected).map(\.id)
             let highlighted = active.map { base.owners.contains($0.building.id) } ?? false
             let shade = outline(base, view: view, height: 0, aspect: 1)
             context.saveGState()
@@ -189,7 +190,7 @@ final class CampusModelCanvas: UIView, UIGestureRecognizerDelegate {
             context.fillPath(using: .evenOdd)
             context.restoreGState()
             for part in block {
-                solid(part, view: view, context: context, highlighted: highlighted, key: key)
+                solid(part, view: view, context: context, highlighted: highlighted, keys: keys)
             }
         }
         var occupied: [CGRect] = []
@@ -203,7 +204,7 @@ final class CampusModelCanvas: UIView, UIGestureRecognizerDelegate {
                 if let rect = badge(title, near: point, color: current ? .systemRed : .systemBlue,
                                     avoiding: occupied, context: context) {
                     occupied.append(rect)
-                    hits.append((CGPath(rect: rect, transform: nil), entry.id))
+                    hits.append((CGPath(rect: rect, transform: nil), [entry.id]))
                 }
             }
         }
@@ -211,13 +212,13 @@ final class CampusModelCanvas: UIView, UIGestureRecognizerDelegate {
         for entry in entries where seen.insert(entry.building.id).inserted {
             let id = entry.building.id
             guard id != active?.building.id,
-                  let center = mesh.anchor(for: id, gates: entries.map(\.entrance), campus: campus) else { continue }
+                  let center = mesh.anchor(for: id, gates: entrances, campus: campus) else { continue }
             let point = view.screen(center, height: id == "CaiLiao" ? 3 : 27)
             if id == "CaiLiao" { marker(point, color: .systemBlue, key: entry.id, context: context) }
             if let rect = badge(entry.building.name, near: point, color: UIColor(red: 0.10, green: 0.28, blue: 0.44, alpha: 1),
                                 avoiding: occupied, context: context) {
                 occupied.append(rect)
-                hits.append((CGPath(rect: rect, transform: nil), entry.id))
+                hits.append((CGPath(rect: rect, transform: nil), [entry.id]))
             }
         }
         let north = CGPoint(x: 30 - view.sine * 16, y: 32 - view.cosine * 16)
@@ -242,7 +243,7 @@ final class CampusModelCanvas: UIView, UIGestureRecognizerDelegate {
     }
 
     private func solid(_ part: CampusMesh.Solid, view: CampusCamera.Projection, context: CGContext,
-                       highlighted: Bool = false, key: String? = nil, altitude: CGFloat = 0, aspect: CGFloat = 1) {
+                       highlighted: Bool = false, keys: [String] = [], altitude: CGFloat = 0, aspect: CGFloat = 1) {
         let bottom = part.bottom + altitude, top = part.top + altitude
         let cap = outline(part, view: view, height: top, aspect: aspect)
         let box = cap.boundingBoxOfPath.insetBy(dx: -1, dy: -(top - bottom) * view.scale)
@@ -264,19 +265,19 @@ final class CampusModelCanvas: UIView, UIGestureRecognizerDelegate {
                     context.addPath(path)
                     context.setFillColor(UIColor.black.withAlphaComponent(shade).cgColor)
                     context.fillPath()
-                    if let key { hits.append((path, key)) }
+                    if !keys.isEmpty { hits.append((path, keys)) }
                 }
             }
         }
         context.addPath(cap)
         context.setFillColor(color.cgColor)
         context.fillPath(using: .evenOdd)
-        if let key {
+        if !keys.isEmpty {
             context.addPath(cap)
             context.setStrokeColor(UIColor.white.withAlphaComponent(0.88).cgColor)
             context.setLineWidth(highlighted ? 1.4 : 0.65)
             context.strokePath()
-            hits.append((cap, key))
+            hits.append((cap, keys))
         }
     }
 
@@ -373,7 +374,7 @@ private extension CampusModelCanvas {
             let title = "\(plan.id + 1) · " + plan.title
             if let rect = badge(title, near: anchor, color: .systemIndigo, avoiding: occupied, context: context) {
                 occupied.append(rect)
-                hits.append((CGPath(rect: rect, transform: nil), String(plan.id)))
+                hits.append((CGPath(rect: rect, transform: nil), [String(plan.id)]))
             }
         }
     }
@@ -393,7 +394,7 @@ private extension CampusModelCanvas {
         context.setStrokeColor(UIColor.white.cgColor)
         context.setLineWidth(2)
         context.strokeEllipse(in: rect)
-        if let key { hits.append((CGPath(ellipseIn: rect.insetBy(dx: -8, dy: -8), transform: nil), key)) }
+        if let key { hits.append((CGPath(ellipseIn: rect.insetBy(dx: -8, dy: -8), transform: nil), [key])) }
     }
 
     func badge(_ title: String, near point: CGPoint, color: UIColor, avoiding occupied: [CGRect],

@@ -79,6 +79,20 @@ enum ShenyangLife {
         }
     }
 
+    static func matchingResources(_ word: String) -> [Resource] {
+        resources.filter { word.isEmpty || $0.name.localizedCaseInsensitiveContains(word) }
+    }
+
+    /// Specific matches survive the transition from the service directory. General
+    /// queries open the full list so that the route options remain discoverable.
+    static func directoryQuery(_ search: String) -> String? {
+        let word = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if word.isEmpty { return "" }
+        if !matchingResources(word).isEmpty || !matches(word).isEmpty ||
+            conveniences.contains(where: { $0.localizedCaseInsensitiveContains(word) }) { return word }
+        return "沈阳生活 城市出行 公交".localizedCaseInsensitiveContains(word) ? "" : nil
+    }
+
     static func nearby(_ keyword: String, campus: Campus?) -> URL {
         let prefix = campus.map { "沈阳市东北大学" + $0.title + "附近 " } ?? ""
         return map(path: "/", items: [URLQueryItem(name: "q", value: prefix + keyword)])

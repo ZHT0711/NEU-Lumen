@@ -4,7 +4,7 @@ import SwiftUI
 private struct CampusViewport: UIViewRepresentable {
     let mesh: CampusMesh
     let scene: CampusModelCanvas.Scene
-    let select: (String) -> Void
+    let select: ([String]) -> Void
 
     func makeUIView(context: Context) -> CampusModelCanvas {
         CampusModelCanvas(mesh: mesh, scene: scene)
@@ -51,6 +51,7 @@ struct CampusModelPage: View {
     @Environment(\.dismiss) private var dismiss
     @State private var campus: Campus
     @State private var selected: String?
+    @State private var sharedBuildings: [CampusEntranceMapPlace] = []
     @State private var walkingID: String?
     let entries: [CampusEntranceMapPlace]
     private let models: [Campus: CampusMesh]
@@ -83,12 +84,22 @@ struct CampusModelPage: View {
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
-                .onChange(of: campus) { _, _ in selected = nil; walkingID = nil }
+                .onChange(of: campus) { _, _ in selected = nil; walkingID = nil; sharedBuildings = [] }
                 ModelLayout {
                     VStack(spacing: 5) {
                         if let mesh = models[campus], !local.isEmpty {
-                            CampusViewport(mesh: mesh, scene: .site(campus, local, selected)) { selected = $0 }
-                                .id(campus)
+                            CampusViewport(mesh: mesh, scene: .site(campus, local, selected)) { keys in
+                                if keys.count == 1 { selected = keys.first }
+                                else { sharedBuildings = local.filter { keys.contains($0.id) } }
+                            }
+                            .id(campus)
+                            .confirmationDialog("此处有多座教学楼，请选择", isPresented: Binding(
+                                get: { !sharedBuildings.isEmpty }, set: { if !$0 { sharedBuildings = [] } }
+                            ), titleVisibility: .visible) {
+                                ForEach(sharedBuildings) { place in
+                                    Button(place.building.name) { selected = place.id }
+                                }
+                            }
                         } else {
                             ContentUnavailableView("模型暂不可用", systemImage: "cube", description: Text("请返回校园地图或更新应用。"))
                         }
@@ -198,7 +209,9 @@ private struct IndoorModelPage: View {
         NavigationStack {
             ModelLayout {
                 if let plate {
-                    CampusViewport(mesh: plate, scene: .route(stack, images, focus)) { focus = Int($0) }
+                    CampusViewport(mesh: plate, scene: .route(stack, images, focus)) { keys in
+                        if let key = keys.first { focus = Int(key) }
+                    }
                 } else {
                     ContentUnavailableView("楼板模型不可用", systemImage: "cube", description: Text("请返回查看原楼层图。"))
                 }
