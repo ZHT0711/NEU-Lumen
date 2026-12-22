@@ -86,7 +86,7 @@ final class CampusRootController: UIViewController {
         guard sceneState.phase != phase else { return }
         sceneState.phase = phase
         if phase == .inactive || phase == .background { environment.session.persistWebSession() }
-        if phase == .background { CampusBackgroundRefresh.shared.schedule() }
+        if phase == .background { environment.backgroundRefresh.schedule() }
         if phase == .active { environment.session.applicationDidBecomeActive() }
     }
 
@@ -112,7 +112,7 @@ final class CampusRootController: UIViewController {
         }
         if let previousState, previousState.activityRunning != state.activityRunning ||
                 previousState.activityRefreshEnabled != state.activityRefreshEnabled {
-            CampusBackgroundRefresh.shared.schedule()
+            environment.backgroundRefresh.schedule()
         }
         if previousState?.sessionEpoch != state.sessionEpoch || previousState?.downloadAccount != state.downloadAccount {
             BrowserDownloadStore.shared.activate(account: state.downloadAccount, epoch: state.sessionEpoch)

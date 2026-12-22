@@ -36,7 +36,7 @@ struct CampusReminderCoordinator: View {
                 .task(id: identity) {
                     guard !identity.booting else { return }
                     await store.activate(account: account)
-                    if !Task.isCancelled { CampusBackgroundRefresh.shared.schedule() }
+                    if !Task.isCancelled { environment.backgroundRefresh.schedule() }
                     if account != nil { await environment.repository.ensureLoadedForCurrentUser() }
                 }
                 .task(id: load) {
@@ -51,8 +51,8 @@ struct CampusReminderCoordinator: View {
                 .onChange(of: store.openRequest?.id, initial: true) { _, _ in
                     if let request = store.openRequest { environment.pendingActivityURL = request.url; store.clearOpenRequest() }
                 }
-                .onChange(of: store.preferences) { _, _ in CampusBackgroundRefresh.shared.schedule() }
-                .onChange(of: store.authorization) { _, _ in CampusBackgroundRefresh.shared.schedule() }
+                .onChange(of: store.preferences) { _, _ in environment.backgroundRefresh.schedule() }
+                .onChange(of: store.authorization) { _, _ in environment.backgroundRefresh.schedule() }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { Task { await store.refreshAuthorization() } }
                 }
@@ -116,8 +116,8 @@ final class CampusReminderController: CampusListController {
     }
 
     private func render(_ sections: [CampusListSection]) {
-        apply(sections: sections, refresh: {
-            _ = await CampusBackgroundRefresh.shared.run(manual: true)
+        apply(sections: sections, refresh: { [refresh = environment.backgroundRefresh] in
+            _ = await refresh.run(manual: true)
         }, scrollActivity: nil)
     }
 
@@ -213,8 +213,8 @@ final class CampusReminderController: CampusListController {
         if store.syncing {
             rows.append(.text("正在同步来源与安排提醒…", icon: "arrow.clockwise"))
         } else {
-            let sync: (() -> Void)? = store.preferences.enabled ? {
-                Task { _ = await CampusBackgroundRefresh.shared.run(manual: true) }
+            let sync: (() -> Void)? = store.preferences.enabled ? { [refresh = environment.backgroundRefresh] in
+                Task { _ = await refresh.run(manual: true) }
             } : nil
             rows.append(.text("立即同步并更新提醒", icon: "arrow.triangle.2.circlepath", action: sync))
         }

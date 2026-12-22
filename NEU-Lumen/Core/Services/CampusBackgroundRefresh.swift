@@ -37,6 +37,7 @@ private final class CampusRefreshLease: @unchecked Sendable {
 /// The background scheduler borrows the live graph; it must not own the application or create another session.
 @MainActor
 protocol CampusBackgroundContext: AnyObject {
+    var reminders: CampusReminderStore { get }
     var session: SessionStore { get }
     var repository: PortalRepository { get }
     var dynamicIslandStore: DynamicIslandStore { get }
@@ -73,7 +74,7 @@ final class CampusBackgroundRefresh {
             if pending != nil { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.identifier) }
             return
         }
-        let store = CampusReminderStore.shared
+        let store = environment.reminders
         let activity = refreshableActivity(environment, account: account)
         let reminderBackground = store.accountKey == CampusReminderStore.key(account) && store.preferences.background
         let remindersEnabled = reminderBackground && store.preferences.enabled && store.authorized
@@ -121,7 +122,7 @@ final class CampusBackgroundRefresh {
                 session.persistWebSession()
             }
         }
-        let store = CampusReminderStore.shared
+        let store = environment.reminders
         await store.activate(account: account)
         guard session.requestEpoch == epoch, !Task.isCancelled else { return false }
         let preferences = store.preferences

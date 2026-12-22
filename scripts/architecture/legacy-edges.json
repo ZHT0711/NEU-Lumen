@@ -126,9 +126,6 @@
     "direct-singleton: PathlyClient.shared": 1,
     "direct-system-io: UserDefaults": 2
   },
-  "NEU-Lumen/Features/Services/CampusReminderView.swift": {
-    "direct-singleton: CampusBackgroundRefresh.shared": 5
-  },
   "NEU-Lumen/Features/Services/FavoritesEditor.swift": {
     "direct-system-io: UserDefaults": 2
   },

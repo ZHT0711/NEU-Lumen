@@ -9,6 +9,7 @@ final class AppEnvironment {
     let dynamicIslandStore: DynamicIslandStore
     let liveActivityManager = DynamicIslandActivityManager()
     let reminders = CampusReminderStore.shared
+    let backgroundRefresh = CampusBackgroundRefresh.shared
     var pendingActivityURL: URL?
     var pendingLearningSection: String?
     var pendingLearningPlatform: LearningPlatform?
@@ -24,7 +25,7 @@ final class AppEnvironment {
                                        isForeground: false, refreshDate: Date()))
             if #available(iOS 26.0, *) { AcademicExamAlarmStore.shared.activate(owner: nil) }
         }
-        CampusBackgroundRefresh.shared.configure(environment: self)
+        backgroundRefresh.configure(environment: self)
     }
 
     func liveActivityRequest(foreground: Bool, now: Date = Date()) -> DynamicIslandActivityManager.Request {
