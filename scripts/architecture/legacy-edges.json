@@ -134,7 +134,7 @@
     "direct-system-io: UserDefaults": 1
   },
   "NEU-Lumen/Features/Services/IndoorRouteMap.swift": {
-    "direct-singleton: PathlyClient.shared": 2
+    "direct-singleton: PathlyClient.shared": 1
   },
   "NEU-Lumen/Features/Services/JourneyDoorPicker.swift": {
     "direct-singleton: CampusMapProjection.shared": 2
@@ -152,7 +152,7 @@
     "sibling-feature: SystemEventNavigationController": 1
   },
   "NEU-Lumen/Features/Services/NativeCampusMapView.swift": {
-    "direct-singleton: CampusMapProjection.shared": 3
+    "direct-singleton: CampusMapProjection.shared": 2
   },
   "NEU-Lumen/Features/Services/NativeCampusPages.swift": {
     "sibling-feature: PortalBrowser": 2,

@@ -1,5 +1,11 @@
 import UIKit
 
+enum IndoorMapImage {
+    static func load(_ url: URL) async -> UIImage? {
+        await CampusImageCache.floorMaps.image(at: url) { try await PathlyClient.shared.image($0) }
+    }
+}
+
 final class IndoorMapDisplayController: UIViewController {
     enum Source { case reference(URL), rendered(UIImage) }
     private let pageTitle: String
@@ -43,7 +49,7 @@ final class IndoorMapDisplayController: UIViewController {
             spinner.startAnimating()
             replaceContent(spinner, centered: true)
             task = Task { [weak self] in
-                let image = await CampusImageCache.floorMaps.image(at: url) { try await PathlyClient.shared.image($0) }
+                let image = await IndoorMapImage.load(url)
                 guard !Task.isCancelled, let self else { return }
                 if let image { self.show(image) } else { self.showFailure() }
             }
@@ -177,7 +183,7 @@ final class IndoorRouteCardView: UIView {
         guard let url = step.imageURL else { updateContent(failed: true); return }
         updateContent(failed: false)
         task = Task { [weak self, step, first, last] in
-            let source = await CampusImageCache.floorMaps.image(at: url) { try await PathlyClient.shared.image($0) }
+            let source = await IndoorMapImage.load(url)
             guard !Task.isCancelled, let self else { return }
             guard let source else { self.task = nil; self.updateContent(failed: true); return }
             let rendered = await Task.detached(priority: .userInitiated) {

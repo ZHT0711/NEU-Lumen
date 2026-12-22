@@ -128,6 +128,7 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
     private let environment: AppEnvironment
     private let initialCampus: Campus?
     private let store = CampusMapStore()
+    private let projection = CampusMapProjection.shared
     private let map = MKMapView()
     private let search = UISearchBar()
     private let campusSwitch = CampusSegmentedControl(titles: Campus.allCases.map(\.title), label: "校区")
@@ -201,7 +202,7 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
 
     private func observe() {
         let (epoch, places) = withObservationTracking {
-            _ = (store.loading, store.error, CampusMapProjection.shared.datum)
+            _ = (store.loading, store.error, projection.datum)
             return (environment.session.requestEpoch, store.places)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observe() }
@@ -225,8 +226,8 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
         updateChipAppearance()
         let target = campus, keyword = search.text ?? ""
         searchTask?.cancel()
-        searchTask = Task { [weak self, store] in
-            await CampusMapProjection.shared.resolve()
+        searchTask = Task { [weak self, store, projection] in
+            await projection.resolve()
             guard let self, !Task.isCancelled else { return }
             self.loadEntrances()
             self.refreshAnnotations(store.places)
