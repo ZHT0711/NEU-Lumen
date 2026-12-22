@@ -24,6 +24,7 @@ final class CampusLearningController: UIViewController {
 
     private struct LoadKey: Equatable {
         let epoch: UUID
+        let account: String?
         let section: Section
         let platform: LearningPlatform?
     }
@@ -170,7 +171,7 @@ final class CampusLearningController: UIViewController {
     }
 
     private func observe() {
-        let (epoch, target, targetPlatform, request) = withObservationTracking {
+        let (epoch, account, target, targetPlatform, request) = withObservationTracking {
             // Observe both sections so switching the selection never leaves an obsolete observation.
             _ = repo.grades
             _ = repo.gradesState
@@ -187,12 +188,13 @@ final class CampusLearningController: UIViewController {
             _ = repo.intelligenceAssignments
             _ = repo.hasCurrentLiveActivityAccount
             _ = sceneState.phase
-            return (environment.session.requestEpoch, environment.pendingLearningSection,
-                    environment.pendingLearningPlatform, environment.pendingAssignment)
+            // Web login advances the epoch before the new profile is known.
+            return (environment.session.requestEpoch, environment.liveActivityAccount,
+                    environment.pendingLearningSection, environment.pendingLearningPlatform, environment.pendingAssignment)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observe() }
         }
-        if loadKey?.epoch != epoch {
+        if loadKey?.epoch != epoch || (loadKey?.account != nil && loadKey?.account != account) {
             selectedSemesterID = nil
             expanded = []
             platform = nil
@@ -243,13 +245,15 @@ final class CampusLearningController: UIViewController {
     }
 
     private func loadIfNeeded(epoch: UUID) {
-        let key = LoadKey(epoch: epoch, section: section, platform: section == .assignments ? platform : nil)
+        let key = LoadKey(epoch: epoch, account: environment.liveActivityAccount,
+                          section: section, platform: section == .assignments ? platform : nil)
         guard loadKey != key else { return }
         loadKey = key
         loadTask?.cancel()
-        loadTask = Task { [repo, session = environment.session] in
+        loadTask = Task { [repo, environment] in
             await repo.ensureLoadedForCurrentUser()
-            guard !Task.isCancelled, session.requestEpoch == epoch else { return }
+            guard !Task.isCancelled, environment.session.requestEpoch == epoch,
+                  let account = key.account, environment.liveActivityAccount == account else { return }
             if key.section == .grades { await repo.loadGrades() }
             else if let platform = key.platform { await repo.loadAssignments(platform) }
         }

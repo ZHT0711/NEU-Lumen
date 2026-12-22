@@ -14,6 +14,28 @@ SERVICES = (APP / "Features/Services/ServicesView.swift").read_text(encoding="ut
 
 
 class HomeProfileLearningTests(unittest.TestCase):
+    def test_learning_loads_each_account_once_when_web_login_resolves_in_the_same_epoch(self):
+        harness = (APP.parent / "Tests/Learning/Loading.swift").read_text(encoding="utf-8")
+        parts = [("private enum Section:", "private let environment:"),
+                 ("private var loadKey:", "private var repo:"),
+                 ("private func observe()", "private func revealSelectedPlatform()"),
+                 ("private func loadIfNeeded(", "private func refresh()")]
+        controller = "\n".join(LEARNING[LEARNING.index(start):LEARNING.index(end)] for start, end in parts)
+        harness = harness.replace("// Insert controller members here.", controller)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "Loading.swift"
+            source.write_text(harness, encoding="utf-8")
+            binary = source.with_suffix("")
+            subprocess.run(["swiftc", "-swift-version", "5", "-warnings-as-errors", "-parse-as-library",
+                            APP / "Core/Models/AssignmentTarget.swift", source, "-o", binary], check=True)
+            result = subprocess.run([binary], check=True, timeout=20, capture_output=True, encoding="utf-8")
+        self.assertEqual(result.stdout.splitlines(), [
+            "reset A idle", "grades A", "reset B idle", "grades B", "same epoch true loaded cleared",
+            "after failure failed", "reset pending idle", "reset C idle", "grades C", "resolved loaded",
+            "grades C", "reset pending idle", "reset D idle", "assignments D cg", "focus task true",
+            "reset E idle", "new owner none true", "reset B idle", "late A task idle", "grades B",
+        ])
+
     def test_appearance_and_learning_controls_across_account_loading(self):
         callback = PROFILE.split("(table: UITableView, _) in", 1)[1].split("\n        }\n        observe()", 1)[0]
         render = LEARNING[LEARNING.index("private func render("):LEARNING.index("private func focusedRow(")]
