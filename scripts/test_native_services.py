@@ -9,6 +9,16 @@ ROOT=Path(__file__).resolve().parents[1]
 
 class NativeServicesTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable')
+    def test_shenyang_places_and_transit_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "city-tests"
+            subprocess.run(['swiftc', '-swift-version', '5', '-warnings-as-errors',
+                            str(ROOT/'NEU-Lumen/Core/Models/Campus.swift'),
+                            str(ROOT/'NEU-Lumen/Core/Models/ShenyangLife.swift'),
+                            str(ROOT/'Tests/ShenyangLife/main.swift'), '-o', str(executable)], check=True)
+            subprocess.run([str(executable)], check=True, timeout=30)
+
+    @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable')
     def test_affairs_atomic_refresh_and_exact_retry(self):
         source=(ROOT/'NEU-Lumen/Features/Services/NativeCampusPages.swift').read_text(encoding='utf-8')
         store='import Foundation\nimport Observation\n@MainActor @Observable\nfinal class NativeAffairsStore {'+source.split('final class NativeAffairsStore {',1)[1].split('\nstruct NativeAffairsView:',1)[0]
