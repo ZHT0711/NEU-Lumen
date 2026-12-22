@@ -617,14 +617,16 @@ private final class TimetableGridView: UIView {
     init(snapshot: ScheduleWeekSnapshot, open: @escaping (CourseOccurrence) -> Void) {
         let calendar = Calendar.current
         let names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-        clockLabels = (0..<5).map { pair in
-            let start = TimetableClock.hm(TimetableClock.periodStarts[pair * 2])
-            let end = TimetableClock.hm(TimetableClock.periodEnds[pair * 2 + 1])
+        clockLabels = TimetableClock.timetableBands.map { band in
+            let start = TimetableClock.hm(TimetableClock.periodStarts[band.lowerBound])
+            let end = TimetableClock.hm(TimetableClock.periodEnds[band.upperBound])
+            let title = band.lowerBound >= TimetableClock.teachingPeriodCount
+                ? "晚间" : "\(band.lowerBound + 1)–\(band.upperBound + 1)节"
             let label = UILabel()
             label.numberOfLines = 0
             label.textAlignment = .center
             let attr = NSMutableAttributedString(
-                string: "\(pair * 2 + 1)–\(pair * 2 + 2)节\n",
+                string: title + "\n",
                 attributes: [
                     .font: UIFont.systemFont(ofSize: 9.5, weight: .semibold),
                     .foregroundColor: UIColor.label
@@ -669,7 +671,7 @@ private final class TimetableGridView: UIView {
                 head.layer.cornerCurve = .continuous
                 head.clipsToBounds = true
             }
-            let bands = (0..<5).map { _ in
+            let bands = TimetableClock.timetableBands.map { _ in
                 let view = UIView()
                 view.backgroundColor = today ? AppTheme.tintColor.withAlphaComponent(0.055) : .tertiarySystemFill
                 view.layer.cornerRadius = 8
@@ -696,7 +698,7 @@ private final class TimetableGridView: UIView {
             day.blocks.forEach { addSubview($0.1) }
         }
         addSubview(nowDot)
-        heightAnchor.constraint(equalToConstant: Self.headingHeight + 10 * Self.periodHeight + 18).isActive = true
+        heightAnchor.constraint(equalToConstant: Self.headingHeight + CGFloat(TimetableClock.periodStarts.count) * Self.periodHeight + 18).isActive = true
     }
 
     required init?(coder: NSCoder) { nil }
@@ -707,9 +709,13 @@ private final class TimetableGridView: UIView {
         let rightPad: CGFloat = 8
         let width = max(1, (bounds.width - left - rightPad) / CGFloat(max(1, days.count)))
         let top = Self.headingHeight + 10
-        let row = 2 * Self.periodHeight
+        func bandFrame(_ index: Int, x: CGFloat, width: CGFloat, gap: CGFloat = 0) -> CGRect {
+            let band = TimetableClock.timetableBands[index]
+            return CGRect(x: x, y: top + CGFloat(band.lowerBound) * Self.periodHeight, width: width,
+                          height: CGFloat(band.count) * Self.periodHeight - gap)
+        }
         for (pair, label) in clockLabels.enumerated() {
-            label.frame = CGRect(x: 4, y: top + CGFloat(pair) * row, width: left - 6, height: row)
+            label.frame = bandFrame(pair, x: 4, width: left - 6)
         }
         var todayColumn: Int?
         let calendar = Calendar.current
@@ -718,7 +724,7 @@ private final class TimetableGridView: UIView {
             let x = left + CGFloat(column) * width
             day.head.frame = CGRect(x: x, y: 6, width: max(1, width - 3.5), height: Self.headingHeight - 4)
             for (pair, band) in day.bands.enumerated() {
-                band.frame = CGRect(x: x, y: top + CGFloat(pair) * row, width: max(1, width - 3.5), height: row - 4)
+                band.frame = bandFrame(pair, x: x, width: max(1, width - 3.5), gap: 4)
             }
             for (placement, button) in day.blocks {
                 let lane = width / CGFloat(max(1, placement.laneCount))
@@ -806,7 +812,9 @@ private final class TimetableBlockButton: UIButton {
         roomLabel.numberOfLines = 2
         roomLabel.isHidden = roomLabel.text?.isEmpty == true
 
-        periodLabel.text = exam ? "考试 · " + occurrence.slot.timeText : "第\(placement.firstPeriod)–\(placement.lastPeriod)节"
+        if exam { periodLabel.text = "考试 · " + occurrence.slot.timeText }
+        else if placement.lastPeriod > TimetableClock.teachingPeriodCount { periodLabel.text = occurrence.slot.timeText }
+        else { periodLabel.text = "第\(placement.firstPeriod)–\(placement.lastPeriod)节" }
         periodLabel.font = .systemFont(ofSize: 8.5, weight: .regular)
         periodLabel.numberOfLines = 2
         periodLabel.isHidden = placement.periodCount < 2

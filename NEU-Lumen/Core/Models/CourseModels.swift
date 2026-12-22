@@ -1,9 +1,13 @@
 import Foundation
 
 enum TimetableClock {
-    // 10 个小节：(开始分钟, 结束分钟)，来自门户课表真实时间（浑南上午）。
-    static let periodStarts: [Int] = [510, 565, 630, 685, 840, 895, 960, 1015, 1110, 1165]
-    static let periodEnds: [Int] = [555, 610, 675, 730, 885, 940, 1005, 1060, 1155, 1250]
+    // 门户的 10 个节次之后保留晚课显示区间。它不对应额外的教务节次。
+    static let teachingPeriodCount = 10
+    static let periodStarts: [Int] = [510, 565, 630, 685, 840, 895, 960, 1015, 1110, 1165, 1250]
+    static let periodEnds: [Int] = [555, 610, 675, 730, 885, 940, 1005, 1060, 1155, 1250, 1320]
+    static let timetableBands = stride(from: 0, to: periodStarts.count, by: 2).map {
+        $0...min($0 + 1, periodStarts.count - 1)
+    }
 
     static func hm(_ minutes: Int) -> String {
         String(format: "%02d:%02d", minutes / 60, minutes % 60)

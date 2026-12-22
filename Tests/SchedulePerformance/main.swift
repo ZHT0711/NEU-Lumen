@@ -88,6 +88,17 @@ for endMinute in [Int.max - 35, Int.max - 1, Int.max] {
 
 let startPeriods = (0..<1440).map { TimetableClock.periodOf(startMinutes: $0) }
 let endPeriods = (0..<1440).map { TimetableClock.endPeriod(of: $0) }
+guard TimetableClock.periodEnds.last == 22 * 60, endPeriods[22 * 60] > endPeriods[20 * 60 + 50],
+      startPeriods[21 * 60] == endPeriods[22 * 60] else {
+    print("Evening classes collapse into the 20:50 band"); exit(1)
+}
+let lateClasses = [(1165,1250), (1250,1320), (1110,1320)].enumerated().map { index, pair in
+    CourseOccurrence(date: first, slot: CourseSlot(weekday: 1, startMinutes: pair.0, endMinutes: pair.1,
+                                                    name: "晚课\(index)", room: "A"))
+}
+let evening = TimetablePlacement.layout(lateClasses, on: first)
+precondition(evening.count == 3 && evening.allSatisfy { $0.laneCount == 2 })
+precondition(evening.first?.lastPeriod == TimetableClock.periodStarts.count && evening.first?.firstPeriod == 9)
 for periods in [startPeriods, endPeriods] {
     precondition(periods == periods.sorted(), "Later clock times must not move upward in the timetable")
     precondition(periods.first == 1 && periods.last == TimetableClock.periodStarts.count)
