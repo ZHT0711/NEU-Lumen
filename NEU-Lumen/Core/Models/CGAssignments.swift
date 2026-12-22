@@ -134,18 +134,60 @@ struct CGAssignmentReport: Codable {
     const root = new URL(rootURL);
     const original = new URL(originalRootURL);
     const prefix = root.pathname.slice(0, root.pathname.indexOf('/assignment/'));
-    const assignments = new Map();
-    const warnings = [];
+    const assignments = new Map(), aliases = new Map(), failures = new Map();
+    const visited = new Set(), warnings = [];
     const clean = value => (value || '').replace(/\s+/g, ' ').trim();
+    const field = (url, name) => {
+      for (const [key, value] of url.searchParams) {
+        if (key.toLowerCase() === name && value.length <= 256 && value.trim()) return value.trim();
+      }
+      return '';
+    };
+    const assignmentID = url => field(url, 'assignid');
     function route(raw, pageURL) {
       try {
-        let url = new URL(raw, pageURL);
-        if (url.origin === original.origin) url = new URL(prefix + url.pathname + url.search, root.origin);
-        else if (raw.startsWith('/assignment/')) url = new URL(prefix + raw, root.origin);
+        if (!raw || /^\s*(?:#|javascript:)/i.test(raw)) return null;
+        let url = new URL(raw.replace(/&amp;/gi, '&'), pageURL);
+        if (url.username || url.password || !/^https?:$/.test(url.protocol)) return null;
+        if (url.host === original.host && url.pathname.startsWith('/assignment/')) {
+          url = new URL(prefix + url.pathname + url.search, root.origin);
+        } else if (raw.startsWith('/assignment/')) url = new URL(prefix + raw, root.origin);
         if (url.origin !== root.origin || !url.pathname.startsWith(prefix + '/assignment/')) return null;
         url.hash = '';
         return url;
       } catch (_) { return null; }
+    }
+    function links(el, pageURL) {
+      const urls = [];
+      for (const name of ['href', 'data-href', 'data-url', 'onclick']) {
+        const raw = clean(el.getAttribute(name));
+        if (!raw) continue;
+        // Read literal URLs only. The site's handlers must never run during sync.
+        const args = name === 'onclick' || /^javascript:/i.test(raw)
+          ? [...raw.matchAll(/(['"])([^'"]*?\.jsp(?:\?[^'"]*)?)\1/gi)].map(m => m[2]) : [raw];
+        for (const value of args) {
+          const url = route(value, pageURL);
+          if (url) urls.push(url);
+        }
+      }
+      return urls;
+    }
+    function listPage(url) {
+      if (!/^(?:index\.jsp)?$/i.test(url.pathname.slice(root.pathname.length))) return false;
+      return [...url.searchParams].every(([key, value]) =>
+        /^(assignid|courseid|classid|semesterid|termid|groupid)$/i.test(key)
+        || (/^(page|pageno|pagenum|pageindex|currentpage|p|offset|start|pagesize)$/i.test(key) && /^\d{1,5}$/.test(value)));
+    }
+    const isPager = url => [...url.searchParams.keys()].some(key => /^(page|pageno|pagenum|pageindex|currentpage|p|offset|start)$/i.test(key));
+    const problemPage = url => /^(?:programList(?:_\w+)?|problemContent(?:_\w+)?)\.jsp$/i.test(url.pathname.split('/').at(-1))
+      && ![...url.searchParams.keys()].some(key => /^(?:action|submit|delete|save|method)$/i.test(key));
+    function assignment(id, title, url, history = false, late = false) {
+      if (!assignments.has(id)) {
+        assignments.set(id, {id, title: title || ('作业 ' + id), url, history, late,
+          loaded: false, deadline: '', problems: []});
+        aliases.set(id, new Map());
+      }
+      return assignments.get(id);
     }
     async function get(url) {
       const controller = new AbortController();
@@ -166,69 +208,130 @@ struct CGAssignmentReport: Codable {
       } finally { clearTimeout(timeout); }
     }
     function parse(doc, pageURL, requestedID) {
-      let history = false;
-      for (const el of doc.querySelectorAll('.col-2 span.text-muted, a[href*="index.jsp"][href*="assignID="]')) {
-        if (el.matches('span.text-muted')) { history = el.textContent.includes('历史'); continue; }
-        const url = route(el.getAttribute('href'), pageURL);
-        const id = url && url.searchParams.get('assignID');
-        if (!id) continue;
-        const copy = el.cloneNode(true);
-        copy.querySelectorAll('.badge').forEach(badge => badge.remove());
-        if (!assignments.has(id)) assignments.set(id, {id, title: clean(copy.textContent) || ('作业 ' + id),
-          url: url.href, history, late: /补交/.test(el.textContent), loaded: false, deadline: '', problems: []});
+      const controls = [...doc.querySelectorAll('span.text-muted, [href], [onclick], [data-href], [data-url]')]
+        .map(el => ({el, urls: links(el, pageURL)}));
+      const pages = new Map(), rows = new Map(), ids = new Set();
+      let activeID = '', history = false;
+      for (const {el, urls} of controls) {
+        if (el.matches('span.text-muted') && /历史|当前/.test(el.textContent)) history = el.textContent.includes('历史');
+        for (const url of urls) {
+          const id = assignmentID(url);
+          if (listPage(url)) {
+            if (isPager(url)) { pages.set(url.href, url); continue; }
+            if (!id) continue;
+            if (el.closest('.active,[aria-current="page"]')) activeID = id;
+            const copy = el.cloneNode(true);
+            copy.querySelectorAll('.badge').forEach(badge => badge.remove());
+            assignment(id, clean(copy.textContent), url.href, history, /补交/.test(el.textContent));
+          } else if (problemPage(url)) {
+            const keys = ['pronum', 'problemid'].flatMap(key => {
+              const value = field(url, key);
+              return value ? [key + ':' + value] : [];
+            });
+            if (!keys.length) continue;
+            if (id) ids.add(id);
+            const row = el.closest('tr,.problem-item,.list-group-item') || el;
+            if (!rows.has(row)) rows.set(row, []);
+            rows.get(row).push({el, url, keys, id});
+          }
+        }
       }
+      const pageID = assignmentID(new URL(pageURL)) || requestedID || activeID ||
+        (ids.size === 1 ? [...ids][0] : assignments.size === 1 ? [...assignments.keys()][0] : '');
+      if (requestedID && pageID !== requestedID) throw new Error('返回了其他作业页面');
+      const title = clean(doc.querySelector('h4,h3')?.textContent);
       const text = clean(doc.body.textContent);
-      const time = text.match(/作业时间[:：]\s*[\d-]+\s+[\d:]+\s*至\s*([\d-]+\s+[\d:]+)/);
-      const pageID = new URL(pageURL).searchParams.get('assignID') || requestedID;
-      if (pageID && assignments.has(pageID) && time) assignments.get(pageID).deadline = time[1];
-      const count = text.match(/共\s*(\d+)\s*道?\s*题/);
-      if (pageID && assignments.has(pageID) && count) assignments.get(pageID).expectedCount = Number(count[1]);
-      const seen = new Set();
-      for (const link of doc.querySelectorAll('a[href]')) {
-        const raw = link.getAttribute('href') || '';
-        // Current CG pages open a problem in an AI side panel. Extract its URL as data.
-        const panel = raw.match(/openAILeftFrame\s*\(\s*'[^']*'\s*,\s*'([^']*problemContent\.jsp[^']*)'\s*\)/)
-          || raw.match(/openAILeftFrame\s*\(\s*"[^"]*"\s*,\s*"([^"]*problemContent\.jsp[^"]*)"\s*\)/);
-        if (!/programList(?:_ce)?\.jsp|problemContent\.jsp/.test(raw)) continue;
-        const url = route(panel ? panel[1] : raw, pageURL);
-        const id = url && (url.searchParams.get('assignID') || pageID);
-        const number = url && (url.searchParams.get('proNum') || url.searchParams.get('problemID'));
-        if (!id || !number || seen.has(id + '.' + number)) continue;
-        seen.add(id + '.' + number);
-        if (!assignments.has(id)) assignments.set(id, {id, title: clean(doc.querySelector('h4')?.textContent) || ('作业 ' + id),
-          url: pageURL, history: false, late: false, loaded: false, deadline: '', problems: []});
-        const assignment = assignments.get(id);
-        if (time) assignment.deadline = time[1];
-        const row = link.closest('tr');
-        const cells = row ? [...row.children].filter(el => el.tagName === 'TD') : [];
-        const status = cells.at(-1);
-        const problem = {id: number, title: clean(link.textContent).replace(/^\d+[.、]\s*/, '') || ('第 ' + number + ' 题'), url: url.href,
-          statusText: clean(status?.textContent)};
-        const index = assignment.problems.findIndex(item => item.id === number);
-        if (index < 0) assignment.problems.push(problem); else assignment.problems[index] = problem;
-        assignment.loaded = true;
+      const time = text.match(/(?:作业时间[:：]?\s*[\d-]+\s+[\d:]+\s*(?:至|到|~|—)|截止时间[:：]?)\s*(\d{4}-\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?)/);
+      const count = text.match(/共\s*(\d+)\s*(?:道|个)?\s*题/);
+      if (pageID) {
+        const item = assignment(pageID, title, pageURL);
+        if (time) item.deadline = time[1];
+        if (count) item.expectedCount = Math.max(item.expectedCount || 0, Number(count[1]));
       }
-      if (pageID && assignments.has(pageID) && !assignments.get(pageID).loaded) {
-        warnings.push(assignments.get(pageID).title + '的题目未读取，请在网页核对');
+      for (const [row, entries] of rows) {
+        const cells = [...row.children].filter(el => el.tagName === 'TD');
+        const status = cells.filter(cell => !entries.some(e => cell.contains(e.el)))
+          .map(cell => clean(cell.textContent)).filter(s => /提交|得分|正确|错误|失败|通过|测试数据|超时|超限|异常|待公布/.test(s)).join(' ');
+        // One row can have both the older proNum link and an opaque AI-panel
+        // problemID. Group aliases only when the row identifies one problem.
+        const single = ['pronum:', 'problemid:'].every(prefix =>
+          new Set(entries.flatMap(e => e.keys).filter(k => k.startsWith(prefix))).size <= 1);
+        for (const entry of entries) {
+          const id = entry.id || pageID;
+          if (!id || (pageID && pageID !== id)) continue;
+          const item = assignment(id, title, pageURL), index = aliases.get(id);
+          const keys = single ? entries.flatMap(e => e.keys) : entry.keys;
+          const number = entry.keys[0].split(':').slice(1).join(':');
+          const name = clean(entry.el.textContent || entry.el.getAttribute('title'))
+            .replace(/^\d+[.、]\s*/, '');
+          const state = status || clean(row.querySelector('.status,.result')?.textContent);
+          let problem = keys.map(key => index.get(key)).find(Boolean);
+          if (!problem) {
+            const collision = item.problems.some(p => p.id === number);
+            problem = {id: collision ? entry.keys[0] : number, title: name || ('第 ' + number + ' 题'),
+              url: entry.url.href, statusText: state};
+            item.problems.push(problem);
+          } else {
+            if (name && /^(?:第 .* 题|查看|详情|题目内容)$/.test(problem.title)) problem.title = name;
+            if (state.length > problem.statusText.length) problem.statusText = state;
+          }
+          keys.forEach(key => index.set(key, problem));
+        }
       }
-      if (pageID && count && assignments.has(pageID) && assignments.get(pageID).problems.length < Number(count[1])) {
-        warnings.push(assignments.get(pageID).title + '的题目数据不完整，请在网页核对');
+      const next = [...pages.values()].filter(url => pageID && (!assignmentID(url) || assignmentID(url) === pageID));
+      return {id: pageID, next};
+    }
+    let remaining = 100;
+    const key = (url, id) => {
+      const normalized = new URL(url);
+      normalized.searchParams.sort();
+      return id + '|' + normalized.href;
+    };
+    async function readPages(first) {
+      const queue = [...first.next], id = first.id;
+      while (queue.length) {
+        const url = queue.shift(), token = key(url, id);
+        if (visited.has(token)) continue;
+        if (!remaining) { failures.set(id, '达到本次读取上限'); break; }
+        visited.add(token);
+        remaining--;
+        try {
+          const page = await get(url.href);
+          queue.push(...parse(page.doc, page.url, id).next);
+        } catch (error) { failures.set(id, error.message); }
       }
     }
     try {
       const first = await get(rootURL);
-      const current = first.doc.querySelector('a.active[href*="assignID="], .active a[href*="assignID="]');
-      const currentID = current && route(current.getAttribute('href'), first.url)?.searchParams.get('assignID');
-      parse(first.doc, first.url, currentID);
-      const pending = [...assignments.values()].filter(item => !item.loaded);
-      if (pending.length > 100) warnings.push('作业数量超过单次同步上限，部分作业尚未读取');
-      // The JSP platform keeps the selected assignment in the session. Read serially.
-      for (const item of pending.slice(0, 100)) {
-          try { const page = await get(item.url); parse(page.doc, page.url, item.id); }
-          catch (error) { warnings.push(item.title + '：' + error.message); }
+      const current = parse(first.doc, first.url, '');
+      visited.add(key(first.url, current.id));
+      await readPages(current);
+      // The JSP platform keeps the selected assignment in the session. Finish
+      // pagination before switching assignments and retry an incomplete landing page.
+      for (const item of assignments.values()) {
+        if (!remaining) break;
+        if (item.problems.length && item.problems.length >= (item.expectedCount || 0)) continue;
+        if (!item.problems.length && item.expectedCount === 0) continue;
+        const token = key(item.url, item.id);
+        if (visited.has(token)) continue;
+        visited.add(token);
+        remaining--;
+        try {
+          const page = await get(item.url);
+          await readPages(parse(page.doc, page.url, item.id));
+        } catch (error) { failures.set(item.id, error.message); }
       }
       if (!assignments.size) return {error: '未读取到 CG 作业，请打开平台登录后同步'};
-      return {assignments: [...assignments.values()], warnings: [...new Set(warnings)]};
+      for (const item of assignments.values()) {
+        const count = item.problems.length, expected = item.expectedCount;
+        item.loaded = !failures.has(item.id) && (count > 0 || expected === 0) && count >= (expected || 0);
+        if (!item.loaded) {
+          const message = failures.get(item.id) || (expected ? '已读取 ' + count + ' / ' + expected + ' 题' :
+            remaining ? '未读取到题目' : '达到本次读取上限');
+          warnings.push(item.title + '：' + message + '，请在网页核对');
+        }
+      }
+      return {assignments: [...assignments.values()], warnings};
     } catch (error) { return {error: 'CG 作业同步失败：' + error.message}; }
     """#
 }

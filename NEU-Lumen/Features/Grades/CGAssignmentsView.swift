@@ -33,7 +33,9 @@ struct CGAssignmentRows {
         let updated = repo.cgUpdatedAt.map { "同步于 \($0.formatted(date: .omitted, time: .shortened))" }
         rows.append(.text(total == 0 ? "题目数据待同步" : "已完成 \(completed) / \(total) 题", detail: updated))
         if report.assignments.contains(where: { !$0.loaded }) {
-            rows.append(.text("部分作业未读取，完成统计尚不完整", icon: "exclamationmark.triangle", tint: .systemOrange))
+            rows.append(.text("重新同步未读全的题目", detail: "仅统计已读取的结果", icon: "arrow.clockwise", action: {
+                Task { await repo.loadCGAssignments(force: true) }
+            }))
         }
         rows += report.warnings.map { .text($0, icon: "exclamationmark.triangle", tint: .systemOrange) }
         result.append(CampusListSection(title: "CG 作业进度", rows: rows))
@@ -43,7 +45,8 @@ struct CGAssignmentRows {
             let focused = assignment.id == focus
             let details = [
                 focused ? "已定位" : "",
-                !assignment.loaded ? "未读取" : assignment.isComplete ? "全部完成" : "\(assignment.completedCount)/\(assignment.problemCount) 完成",
+                !assignment.loaded ? "未读全 · 已读取 \(assignment.problems.count) 题" :
+                    assignment.isComplete ? "全部完成" : "\(assignment.completedCount)/\(assignment.problemCount) 完成",
                 assignment.deadlineText.isEmpty ? "截止日期未提供" : "截止 \(assignment.deadlineText)",
                 assignment.late ? "平台允许补交" : "",
                 assignment.history ? "历史作业" : ""
@@ -54,7 +57,12 @@ struct CGAssignmentRows {
                 toggleAssignment(assignment.id)
             }))
             if isExpanded {
-                if assignment.problems.isEmpty { assignments.append(.text("尚未读取到题目，请打开平台核对。")) }
+                if assignment.problems.isEmpty {
+                    assignments.append(.text(assignment.loaded ? "作业尚未发布题目。" : "尚未读取到题目，请打开平台核对。"))
+                }
+                if !assignment.loaded, let url = assignment.url {
+                    assignments.append(.text("在 CG 网页核对本次作业", icon: "globe", action: { openProblem(url) }))
+                }
                 assignments += assignment.problems.map(problemRow)
             }
         }

@@ -817,7 +817,9 @@ func runBrowserChecks(_ browser: PortalBrowser, client: PortalClient) async {
         guard cg.assignments.count == 3, cg.warnings.count == 1,
               let first = cg.assignments.first(where: { $0.id == "1" }), first.completedCount == 1,
               first.problems[1].status == .notSubmitted, first.deadlineText == "2026-11-10 23:59:59",
-              let second = cg.assignments.first(where: { $0.id == "2" }), second.late,
+              let second = cg.assignments.first(where: { $0.id == "2" }), second.late, second.loaded,
+              second.deadlineText == first.deadlineText, second.expectedProblemCount == 2,
+              second.problems.map(\.title) == ["题目1", "题目2"],
               second.problems.map(\.status) == [.needsWork, .submitted],
               cg.assignments.first(where: { $0.id == "3" })?.loaded == false else {
             let summary = cg.assignments.map { "\($0.id)=\($0.problems.map(\.status)) deadline=\($0.deadlineText)" }.joined(separator: "; ")

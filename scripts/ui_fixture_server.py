@@ -38,20 +38,24 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.html('Temporarily unavailable', 503)
             sidebar = '''<div class="col-2"><span class="text-muted">当前作业</span>
                 <a href="/assignment/index.jsp?assignID=1">第一次作业</a>
-                <a href="index.jsp?assignID=2">第二次作业 <span class="badge">补交中</span></a>
+                <button data-url="index.jsp?assignID=2">第二次作业 <span class="badge">补交中</span></button>
                 <span class="text-muted">历史作业</span><a href="index.jsp?assignID=3">历史作业</a></div>'''
             statuses = ['最后一次提交时间：2026-11-02 10:00:00 得分：100 完全正确', '还未提交'] if number == '1' else [
                 '最后一次提交时间：2026-11-02 10:00:00 得分：70 完全正确 答案错误', '最后一次提交时间：2026-11-02 11:00:00 得分：100']
+            pagination = ''
             if number == '1':
                 rows = ''.join(f'<tr><td><a href="programList.jsp?proNum={i}&amp;assignID={number}">题目{i}</a></td><td><small>{status}</small></td></tr>'
                                for i, status in enumerate(statuses, 1))
             else:
-                # Current CG markup uses an AI side-panel URL with opaque problem IDs.
-                rows = ''.join(f'''<tr><td>{i}.</td><td><a href="javascript:openAILeftFrame('题目内容', '/assignment/problemContent.jsp?problemID=opaque-{i}')">题目{i}</a></td>
-                    <td>100</td><td><p>{status}</p><table><tr><td>测试数据1</td><td>{'答案错误' if i == 1 else '结果待公布'}</td></tr></table></td></tr>'''
-                               for i, status in enumerate(statuses, 1))
+                # Both versions of the AI side panel, an extra action column and a looping pager.
+                i = 2 if 'page=2' in self.path else 1
+                link = ('''<a href="javascript:openAILeftFrame('题目内容', '/assignment/problemContent.jsp?problemID=opaque-1')">题目1</a>'''
+                        if i == 1 else '''<button onclick="return openAILeftFrame('题目内容', &quot;/assignment/problemContent.jsp?problemId=opaque-2&quot;, true)">题目2</button>''')
+                rows = f'''<tr><td>{i}.</td><td>{link}</td><td>100</td><td><p>{statuses[i - 1]}</p>
+                    <table><tr><td>测试数据1</td><td>{'答案错误' if i == 1 else '结果待公布'}</td></tr></table></td><td>操作</td></tr>'''
+                pagination = '共 2 道题 <a href="index.jsp?assignID=2&amp;page=2">下一页</a>'
             return self.html(f'<html><title>CG 作业</title>{sidebar}<h4>第{number}次作业</h4>'
-                             f'<p>作业时间：2026-11-01 08:00:00 至 2026-11-10 23:59:59</p><table>{rows}</table></html>')
+                             f'<p>作业时间：2026-11-01 08:00:00 至 2026-11-10 23:59:59</p><table>{rows}</table>{pagination}</html>')
         if path == '/card-login.html' and self.authenticated():
             return self.html('Repeated SSO is forbidden while the card session is valid', 403)
         if path.startswith('/selfsearch/'):
