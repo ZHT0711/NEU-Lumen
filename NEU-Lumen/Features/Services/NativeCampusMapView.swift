@@ -12,7 +12,7 @@ struct CampusMapPlace: Identifiable {
     var id: String { "\(item.name ?? "")|\(coordinate.latitude)|\(coordinate.longitude)" }
 }
 
-private struct CampusEntranceMapPlace: Identifiable {
+struct CampusEntranceMapPlace: Identifiable {
     let building: IndoorBuilding
     let entrance: CampusEntrance
     var id: String { entrance.id }
@@ -260,6 +260,9 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
 
     private func buildContent() {
         let navCard = cardContainer(rows: [
+            cardActionRow(title: "3D 校园", subtitle: "旋转模型、选择楼门并衔接楼内路线", symbol: "cube") { [weak self] in
+                self?.openModel()
+            },
             cardActionRow(title: "楼内导航", subtitle: "Pathly · 查教室、找楼梯与电梯", symbol: "building.2.crop.circle") { [weak self] in
                 self?.openIndoor?()
             },
@@ -343,6 +346,15 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
             content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
             content.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32)
         ])
+    }
+
+    private func openModel(entry: String? = nil) {
+        loadEntrances()
+        let model = CampusModelPage(campus: campus, entries: entrances, selected: entry,
+                                    resolveMap: projection.resolve).environment(environment)
+        let page = UIHostingController(rootView: model)
+        page.modalPresentationStyle = .fullScreen
+        present(page, animated: true)
     }
 
     private func keywordList() -> UIScrollView {
@@ -546,6 +558,9 @@ final class CampusMapController: UIViewController, UISearchBarDelegate, MKMapVie
         detail.addArrangedSubview(cardContainer(rows: [
             cardActionRow(title: place.title, subtitle: "预置入口 · 点按在 Apple 地图开启步行导航", symbol: "figure.walk") {
                 place.door.mapItem.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
+            },
+            cardActionRow(title: "在 3D 校园查看此入口", symbol: "cube") { [weak self] in
+                self?.openModel(entry: id)
             }
         ]))
     }

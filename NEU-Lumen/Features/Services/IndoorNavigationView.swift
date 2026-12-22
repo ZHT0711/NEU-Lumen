@@ -43,6 +43,14 @@ final class IndoorNavigationStore {
         let saved = defaults.string(forKey: "lumen.pathly.building." + campus)
         selectBuilding(buildings.first(where: { $0.id == saved })?.id ?? buildings.first?.id ?? "")
     }
+    func start(at entrance: CampusEntrance) {
+        guard let target = catalog?.buildings.first(where: { $0.id == entrance.buildingID }),
+              let gate = target.gates.first(where: { $0.id == entrance.gateID }) else { return }
+        campus = target.campus
+        selectBuilding(target.id)
+        select(gate, forStart: true)
+        endID = ""
+    }
     func selectBuilding(_ value: String) {
         cancel(); route = nil; error = nil
         buildingID = value; startID = ""; endID = ""
@@ -85,11 +93,12 @@ final class IndoorNavigationStore {
 
 struct IndoorNavigationView: View {
     var destination = ""
+    var entrance: CampusEntrance?
     @Environment(AppEnvironment.self) private var environment
     @State private var showJourney = false
 
     var body: some View {
-        IndoorNavigationPage(environment: environment, destination: destination) { showJourney = true }
+        IndoorNavigationPage(environment: environment, destination: destination, entrance: entrance) { showJourney = true }
             .navigationTitle("楼内导航")
             .navigationBarTitleDisplayMode(.inline)
             .hidesCampusTabBar()
@@ -100,10 +109,11 @@ struct IndoorNavigationView: View {
 private struct IndoorNavigationPage: UIViewControllerRepresentable {
     let environment: AppEnvironment
     let destination: String
+    let entrance: CampusEntrance?
     let openJourney: () -> Void
 
     func makeUIViewController(context: Context) -> IndoorNavigationController {
-        IndoorNavigationController(environment: environment, destination: destination, openJourney: openJourney)
+        IndoorNavigationController(environment: environment, destination: destination, entrance: entrance, openJourney: openJourney)
     }
 
     func updateUIViewController(_ controller: IndoorNavigationController, context: Context) {
@@ -114,15 +124,17 @@ private struct IndoorNavigationPage: UIViewControllerRepresentable {
 final class IndoorNavigationController: CampusListController {
     private let environment: AppEnvironment
     private let destination: String
+    private let entrance: CampusEntrance?
     private let store = IndoorNavigationStore()
     private var searchTask: Task<Void, Never>?
     private var routeSectionIndex: Int?
     private var showedRoute = false
     var openJourney: () -> Void
 
-    init(environment: AppEnvironment, destination: String = "", openJourney: @escaping () -> Void) {
+    init(environment: AppEnvironment, destination: String = "", entrance: CampusEntrance? = nil, openJourney: @escaping () -> Void) {
         self.environment = environment
         self.destination = destination
+        self.entrance = entrance
         self.openJourney = openJourney
         super.init()
     }
@@ -136,6 +148,7 @@ final class IndoorNavigationController: CampusListController {
         navigationItem.title = "楼内导航"
         navigationItem.largeTitleDisplayMode = .never
         store.prepare(destination: destination, campus: environment.repository.campus == .hunnan ? "south" : "main")
+        if let entrance { store.start(at: entrance) }
         observe()
     }
 
@@ -195,7 +208,7 @@ final class IndoorNavigationController: CampusListController {
         if let route = store.route {
             let first = route.steps.first { !$0.isVertical }?.id
             let last = route.steps.last { !$0.isVertical }?.id
-            var rows: [CampusListRow] = []
+            var rows: [CampusListRow] = [route.modelRow(from: self)]
             if route.usesElevator {
                 rows.append(.text("路线包含电梯，高峰时可改选“避开电梯”重新规划。", icon: "arrow.up.arrow.down.square"))
             }

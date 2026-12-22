@@ -366,6 +366,7 @@ private final class FixtureSceneDelegate: UIResponder, UIWindowSceneDelegate {
     guard BrowserDownloadCell.verifyReuse() else {
         throw NetworkError(message: "Download card spacing or progress did not survive cell reuse")
     }
+    try CampusModelCanvas.verifyModels()
     guard let schedule = roots[1] as? CampusScheduleController, schedule.verifyDayNavigation() else {
         throw NetworkError(message: "Daily timetable selection, Sunday rollover or return to today failed")
     }
@@ -1170,6 +1171,63 @@ def service_fixture(relative, signature, insertion, extension=''):
     if source.count(signature) != 1:
         raise RuntimeError(f'Native service fixture hook changed: {signature}')
     path.write_text(source.replace(signature, signature + insertion) + extension, encoding='utf-8')
+
+service_fixture('NEU-Lumen/Features/Services/CampusModelCanvas.swift', 'import UIKit', '', r'''
+
+extension CampusModelCanvas {
+    static func verifyModels() throws {
+        let catalog = try IndoorCatalog.bundled()
+        let doors = try CampusEntranceCatalog.bundled(catalog: catalog)
+        let indoor = IndoorNavigationStore()
+        indoor.prepare(destination: "", campus: "south")
+        let journey = CampusJourneyStore()
+        journey.prepare(campus: "south", target: "")
+        func render(_ canvas: CampusModelCanvas) -> Data {
+            canvas.frame = CGRect(x: 0, y: 0, width: 340, height: 362)
+            canvas.layoutIfNeeded()
+            canvas.setNeedsDisplay()
+            canvas.layer.displayIfNeeded()
+            return UIGraphicsImageRenderer(size: canvas.bounds.size).pngData { canvas.layer.render(in: $0.cgContext) }
+        }
+        for campus in Campus.allCases {
+            let mesh = try CampusMeshResources.load(campus: campus)
+            let entries = doors.entrances.compactMap { gate -> CampusEntranceMapPlace? in
+                guard let building = catalog.buildings.first(where: { $0.id == gate.buildingID }),
+                      building.campus == (campus == .hunnan ? "south" : "main") else { return nil }
+                return CampusEntranceMapPlace(building: building, entrance: gate)
+            }
+            guard let info = entries.first(where: { $0.building.name == "信息" }) else { throw IndoorNavigationError.catalog }
+            let canvas = CampusModelCanvas(mesh: mesh, scene: .site(campus, entries, nil))
+            let original = render(canvas)
+            canvas.camera.rotate(by: .pi / 3, tilt: 0.20)
+            guard !original.isEmpty, original != render(canvas), !canvas.hits.isEmpty else {
+                throw NetworkError(message: "3D campus did not rotate or expose selectable buildings")
+            }
+            canvas.show(.site(campus, entries, info.id))
+            _ = render(canvas)
+            indoor.start(at: info.entrance)
+            journey.arrive(at: info.entrance)
+            guard canvas.hits.contains(where: { $0.key == info.id }),
+                  indoor.buildingID == info.building.id, indoor.startID == info.entrance.gateID, indoor.endID.isEmpty,
+                  journey.destination.buildingID == info.building.id, journey.destination.gateID == info.entrance.gateID,
+                  journey.origin.buildingID != journey.destination.buildingID else {
+                throw NetworkError(message: "3D selection changed campus or lost a chosen gate")
+            }
+        }
+        let points = [IndoorCoordinate(x: 18, y: 11), IndoorCoordinate(x: 43, y: 70)]
+        let route = IndoorRoute(steps: [
+            IndoorRouteStep(id: 0, imageKey: "BuildingOne-2-S", points: points, fromFloor: nil, toFloor: nil, elevator: false),
+            IndoorRouteStep(id: 1, imageKey: nil, points: [], fromFloor: "2", toFloor: "1", elevator: true),
+            IndoorRouteStep(id: 2, imageKey: "BuildingOne-1-S", points: points, fromFloor: nil, toFloor: nil, elevator: false)
+        ])
+        let stack = IndoorRouteStack(route: route)
+        let model = CampusModelCanvas(mesh: try CampusMeshResources.load(), scene: .route(stack, [:], nil))
+        let all = render(model)
+        model.show(.route(stack, [:], 2))
+        guard !all.isEmpty, all != render(model) else { throw NetworkError(message: "3D route focus failed") }
+    }
+}
+''')
 
 service_fixture('NEU-Lumen/Features/Web/BrowserDownloadCell.swift', 'import UIKit', '', r'''
 

@@ -78,6 +78,17 @@ final class CampusJourneyStore {
         let point = CampusJourneyEndpoint(buildingID: id, roomID: "", gateID: building.gates.first?.id ?? "")
         if start { origin = point; originDoor = door(for: point) } else { destination = point; destinationDoor = door(for: point) }
     }
+    func arrive(at entrance: CampusEntrance) {
+        guard let target = buildings.first(where: { $0.id == entrance.buildingID }),
+              target.gates.contains(where: { $0.id == entrance.gateID }) else { return }
+        if building(true)?.campus != target.campus || origin.buildingID == target.id,
+           let other = buildings.first(where: { $0.campus == target.campus && $0.id != target.id }) {
+            selectBuilding(other.id, start: true)
+        }
+        selectBuilding(target.id, start: false)
+        selectGate(entrance.gateID, start: false)
+        selectRoom(entrance.gateID, start: false)
+    }
     func selectRoom(_ id: String, start: Bool) {
         clear()
         if start { origin.roomID = id } else { destination.roomID = id }
@@ -198,9 +209,10 @@ final class CampusJourneyStore {
 
 struct CampusJourneyView: View {
     var destination = ""
+    var entrance: CampusEntrance?
 
     var body: some View {
-        CampusJourneyPage(destination: destination)
+        CampusJourneyPage(destination: destination, entrance: entrance)
             .navigationTitle("跨楼路线")
             .navigationBarTitleDisplayMode(.inline)
             .hidesCampusTabBar()
@@ -209,10 +221,11 @@ struct CampusJourneyView: View {
 
 private struct CampusJourneyPage: UIViewControllerRepresentable {
     let destination: String
+    let entrance: CampusEntrance?
     @Environment(AppEnvironment.self) private var environment
 
     func makeUIViewController(context: Context) -> CampusJourneyController {
-        CampusJourneyController(environment: environment, destination: destination)
+        CampusJourneyController(environment: environment, destination: destination, entrance: entrance)
     }
 
     func updateUIViewController(_ controller: CampusJourneyController, context: Context) {}
@@ -228,6 +241,7 @@ final class CampusJourneyController: CampusListController {
 
     private let environment: AppEnvironment
     private let destination: String
+    private let entrance: CampusEntrance?
     private let store = CampusJourneyStore()
     private var prepareTask: Task<Void, Never>?
     private var planTask: Task<Void, Never>?
@@ -236,9 +250,10 @@ final class CampusJourneyController: CampusListController {
     private var datum = CampusMapProjection.shared.datum
     private var visible = false
 
-    init(environment: AppEnvironment, destination: String = "") {
+    init(environment: AppEnvironment, destination: String = "", entrance: CampusEntrance? = nil) {
         self.environment = environment
         self.destination = destination
+        self.entrance = entrance
         super.init()
         hidesBottomBarWhenPushed = true
     }
@@ -259,6 +274,7 @@ final class CampusJourneyController: CampusListController {
             await CampusMapProjection.shared.resolve()
             guard let self, !Task.isCancelled else { return }
             store.prepare(campus: environment.repository.campus == .hunnan ? "south" : "main", target: destination)
+            if let entrance { store.arrive(at: entrance) }
         }
     }
 
@@ -423,7 +439,7 @@ final class CampusJourneyController: CampusListController {
         }
         let first = route.steps.first { !$0.isVertical }?.id
         let last = route.steps.last { !$0.isVertical }?.id
-        return CampusListSection(title: title, rows: route.steps.map { step in
+        return CampusListSection(title: title, rows: [route.modelRow(from: self)] + route.steps.map { step in
             if step.isVertical {
                 return .text(step.title, icon: step.elevator ? "arrow.up.arrow.down.square" : "stairs")
             }
