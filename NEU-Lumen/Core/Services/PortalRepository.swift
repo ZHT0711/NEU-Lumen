@@ -942,10 +942,15 @@ final class PortalRepository: Sendable {
 
     func scheduleExam(for occurrence: CourseOccurrence) -> (exam: AcademicExam, term: String)? {
         guard hasCurrentLiveActivityAccount, let id = occurrence.slot.examID else { return nil }
+        var match: (exam: AcademicExam, term: String)?
         for (term, exams) in academicExamCache {
-            if let exam = exams.first(where: { $0.id == id }) { return (exam, term) }
+            for exam in exams where exam.id == id && exam.timetableOccurrence == occurrence {
+                // A repeated task ID alone cannot identify a sitting or its seat.
+                if let match, match.term != term || match.exam != exam { return nil }
+                match = (exam, term)
+            }
         }
-        return nil
+        return match
     }
 
     func untimedScheduleExams(starting sunday: Date) -> [AcademicExam] {

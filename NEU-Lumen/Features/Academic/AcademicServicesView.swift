@@ -327,7 +327,9 @@ final class AcademicExamsController: UIViewController, UISearchBarDelegate {
     private func makeSections() -> [CampusListSection] {
         let code = term?.code ?? ""
         let query = (search.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let exams = repo.academicExams(term: code).filter {
+        let allExams = repo.academicExams(term: code)
+        let conflicts = AcademicExamAlarmPolicy.conflictingIDs(allExams.map { ($0.id, $0.start) })
+        let exams = allExams.filter {
             query.isEmpty || [$0.title, $0.place, $0.type].contains { $0.localizedCaseInsensitiveContains(query) }
         }.sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
         var rows: [CampusListRow] = [
@@ -364,10 +366,12 @@ final class AcademicExamsController: UIViewController, UISearchBarDelegate {
             rows.append(.text("暂无已发布的考试安排", detail: "学校未提供具体时间的考试不会安排定时通知。",
                               icon: "calendar.badge.checkmark"))
         }
-        return [CampusListSection(rows: rows)] + exams.map { examSection($0, term: code) }
+        return [CampusListSection(rows: rows)] + exams.map {
+            examSection($0, term: code, conflicting: conflicts.contains($0.id))
+        }
     }
 
-    private func examSection(_ exam: AcademicExam, term: String) -> CampusListSection {
+    private func examSection(_ exam: AcademicExam, term: String, conflicting: Bool) -> CampusListSection {
         var rows: [CampusListRow] = []
         if !exam.type.isEmpty { rows.append(.text("考试类型", detail: exam.type)) }
         rows += [
@@ -386,8 +390,13 @@ final class AcademicExamsController: UIViewController, UISearchBarDelegate {
             rows.append(.text(date > Date() ? "可在“提醒与通知”中开启考试提醒" : "此考试时间已过"))
         }
         if #available(iOS 26.0, *) {
-            if let alarm = AcademicExamAlarmController.listRow(exam: exam, term: term, environment: environment, presenter: self) {
+            let alarmStart = environment.session.examAlarmStart(term: term, examID: exam.id)
+            let canManage = alarmStart.map { $0 == exam.start } ?? !conflicting
+            if canManage,
+               let alarm = AcademicExamAlarmController.listRow(exam: exam, term: term, environment: environment, presenter: self) {
                 rows.append(alarm)
+            } else if conflicting, let start = exam.start, start > Date() {
+                rows.append(.text("同一考试编号有多个场次，暂不能新增闹钟。"))
             }
             if let activity = ScheduledLiveActivitySelection.exam(exam, term: term)?.listRow(environment: environment, presenter: self) {
                 rows.append(activity)

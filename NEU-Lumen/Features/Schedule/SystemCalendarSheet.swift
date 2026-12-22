@@ -170,7 +170,10 @@ final class SystemCalendarController: UIViewController {
     }
 
     private var weekExport: CalendarWeekExport {
-        CalendarWeekExport(repository.displayWeekOccurrences(starting: sunday), start: start, end: end)
+        let occurrences = repository.displayWeekOccurrences(starting: sunday)
+        let terms = Set(occurrences.compactMap { repository.scheduleExam(for: $0)?.term })
+        return CalendarWeekExport(occurrences, start: start, end: end,
+            exams: terms.flatMap { repository.academicExams(term: $0) })
     }
 
     private func sync(activation: UUID) {
@@ -178,7 +181,11 @@ final class SystemCalendarController: UIViewController {
         Task { @MainActor [weak self] in
             guard let self, self.bridge.activationID == activation, self.repository.hasCurrentLiveActivityAccount,
                   self.repository.displayWeekIsLoaded(starting: self.sunday), !Task.isCancelled else { return }
-            await self.bridge.sync(self.weekExport, events: events, reminders: reminders, alarmMinutes: minutes)
+            let week = self.weekExport
+            await self.bridge.sync(week, events: events, reminders: reminders, alarmMinutes: minutes) {
+                self.repository.hasCurrentLiveActivityAccount && self.repository.displayWeekIsLoaded(starting: self.sunday)
+                    && self.weekExport.items == week.items
+            }
         }
     }
 

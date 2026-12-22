@@ -141,7 +141,8 @@ final class SystemCalendarBridge {
 
     private func unchanged(_ event: EKEvent, from item: ExamCalendarBatch.Entry) -> Bool {
         event.startDate == item.start && event.endDate == item.end && event.title == item.exam.title &&
-            (event.location ?? "") == item.exam.place && event.notes == examNotes(item.exam)
+            (event.location ?? "") == item.exam.place && event.notes == examNotes(item.exam) &&
+            event.alarms?.isEmpty != false
     }
 
     func invalidateAgenda() {
@@ -186,7 +187,8 @@ final class SystemCalendarBridge {
     }
 
     /// Repeated sync updates by marker and removes only stale entries owned by us in this week.
-    func sync(_ week: CalendarWeekExport, events: Bool, reminders: Bool, alarmMinutes: Int) async {
+    func sync(_ week: CalendarWeekExport, events: Bool, reminders: Bool, alarmMinutes: Int,
+              isCurrent: () -> Bool) async {
         guard !busy, !accountKey.isEmpty, !Task.isCancelled else { return }
         guard events || reminders else { message = "请选择日历或提醒事项"; return }
         let activation = activationID
@@ -226,6 +228,11 @@ final class SystemCalendarBridge {
                 let calendar = try exportCalendar(for: .reminder)
                 let fetched = try await fetchReminders(in: [calendar])
                 guard activation == activationID, !Task.isCancelled else { return }
+                // A successful academic refresh can reschedule an exam while EventKit is reading.
+                guard isCurrent() else {
+                    message = "课表已更新，未写入旧的提醒事项。请重新同步。"
+                    return
+                }
                 let existing = fetched.filter { isCurrentAccountItem($0) }
                 for item in week.items {
                     let occurrence = item.occurrence
@@ -236,7 +243,7 @@ final class SystemCalendarBridge {
                     reminder.title = occurrence.slot.name
                     reminder.location = occurrence.slot.room
                     let date = item.start
-                    reminder.dueDateComponents = Calendar.current.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute], from: date)
+                    reminder.dueDateComponents = Calendar.current.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: date)
                     reminder.notes = "由 NEU-Lumen 同步。完成状态在重复同步时保留。"
                     reminder.alarms = alarmMinutes < 0 ? [] : [EKAlarm(absoluteDate: date.addingTimeInterval(-Double(alarmMinutes * 60)))]
                     try store.save(reminder, commit: false)

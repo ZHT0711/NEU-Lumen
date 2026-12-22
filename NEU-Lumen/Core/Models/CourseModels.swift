@@ -101,7 +101,10 @@ extension Array where Element == CourseOccurrence {
                     ? $0.slot.endMinutes < $1.slot.endMinutes
                     : $0.slot.startMinutes < $1.slot.startMinutes
             }) {
+                // 教务考试是完整场次。同一编号可以有多场，只折叠时间完全相同的重复行。
                 if let previous = merged.last,
+                   current.slot.examID == nil || (current.slot.startMinutes == previous.slot.startMinutes &&
+                       current.slot.endMinutes == previous.slot.endMinutes),
                    current.slot.startMinutes <= Swift.min(previous.slot.endMinutes, Int.max - 35) + 35 {
                     var slot = previous.slot
                     slot.endMinutes = Swift.max(slot.endMinutes, current.slot.endMinutes)

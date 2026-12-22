@@ -111,6 +111,8 @@ final class EKEventStore {
     var requestContext: UUID? { session.requestEpoch }
     func isCurrent(_ context: UUID) -> Bool { context == session.requestEpoch }
     var academicTerms: [AcademicTerm] = []
+    var academicExamCache: [String: [AcademicExam]] = [:]
+    var hasCurrentLiveActivityAccount = true
     var termsState: LoadState = .loaded
     var reads: [String] = []
     func academicState(for key: AcademicQueryKey) -> LoadState { termsState }

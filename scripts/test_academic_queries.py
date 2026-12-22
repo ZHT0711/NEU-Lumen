@@ -128,7 +128,8 @@ def run_exam_calendar(swift):
         harness = Path(tmp)/'CalendarFixture.swift'
         fixture = (ROOT/'Tests/ExamCalendar/CalendarFixture.swift').read_text(encoding='utf-8')
         settings = REPO[REPO.index('    private var timetableExamTerm:'):REPO.index('    func loadAcademicExams(term:')]
-        harness.write_text(fixture.replace('    // Exam settings methods', settings), encoding='utf-8')
+        details = REPO[REPO.index('    func scheduleExam(for '):REPO.index('    func untimedScheduleExams(')]
+        harness.write_text(fixture.replace('    // Exam settings methods', settings + details), encoding='utf-8')
         binary = Path(tmp)/'exam-calendar-tests'
         subprocess.run([swift, '-swift-version', '5', '-warnings-as-errors', *map(str, sources), str(bridge), str(harness), '-o', str(binary)], check=True)
         subprocess.run([str(binary)], check=True, cwd=ROOT)

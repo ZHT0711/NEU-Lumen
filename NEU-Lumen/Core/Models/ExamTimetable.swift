@@ -64,7 +64,7 @@ struct ExamCalendarBatch {
 
 /// A week is selected by local civil dates. Only published school exams use Shanghai instants.
 struct CalendarWeekExport {
-    struct Item {
+    struct Item: Equatable {
         let occurrence: CourseOccurrence
         let start: Date
         let end: Date
@@ -74,18 +74,20 @@ struct CalendarWeekExport {
     let lookup: DateInterval
     private let week: Range<Date>
 
-    init(_ occurrences: [CourseOccurrence], start: Date, end: Date) {
+    init(_ occurrences: [CourseOccurrence], start: Date, end: Date, exams: [AcademicExam]) {
         let dates = start..<end
         week = dates
         let selected = occurrences.filter { dates.contains($0.date) }
-        let exams = Dictionary(grouping: selected.compactMap(\.slot.examID), by: { $0 })
+        let visibleIDs = Dictionary(grouping: selected.compactMap(\.slot.examID), by: { $0 })
+        let records = Dictionary(grouping: exams, by: \.id)
         items = selected.compactMap { occurrence in
             let slot = occurrence.slot
             if let id = slot.examID {
-                guard !id.isEmpty, exams[id]?.count == 1, slot.startMinutes < slot.endMinutes,
-                      let day = AcademicQueryPolicy.schoolDate(PortalDate.isoDay(occurrence.date)) else { return nil }
-                return Item(occurrence: occurrence, start: day.addingTimeInterval(Double(slot.startMinutes * 60)),
-                            end: day.addingTimeInterval(Double(slot.endMinutes * 60)))
+                // The grid folds identical rows and only contains this week. Check the
+                // whole term for duplicates and use the original instants, including seconds.
+                guard visibleIDs[id]?.count == 1, let rows = records[id], rows.count == 1,
+                      let entry = ExamCalendarBatch.Entry(rows[0]), entry.occurrence == occurrence else { return nil }
+                return Item(occurrence: occurrence, start: entry.start, end: entry.end)
             }
             func localTime(_ minutes: Int) -> Date {
                 Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: occurrence.date)
@@ -94,7 +96,7 @@ struct CalendarWeekExport {
             return Item(occurrence: occurrence, start: localTime(slot.startMinutes), end: localTime(slot.endMinutes))
         }
         // Find existing stable exam markers even after a move across weeks or time zones.
-        let margin: TimeInterval = exams.isEmpty ? 0 : 366 * 86400
+        let margin: TimeInterval = visibleIDs.isEmpty ? 0 : 366 * 86400
         lookup = DateInterval(start: start.addingTimeInterval(-margin), end: end.addingTimeInterval(margin))
     }
 

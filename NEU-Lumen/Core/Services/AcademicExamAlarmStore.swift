@@ -15,6 +15,7 @@ final class AcademicExamAlarmStore {
     private var owner: String?
     private var hasResolvedAccount = false
     @ObservationIgnored private var creating: Set<AcademicExamAlarmTarget> = []
+    @ObservationIgnored private var conflictingTargets: Set<AcademicExamAlarmTarget> = []
     private var inFlight: Set<UUID> = []
     private(set) var permissionDenied = false
     private(set) var changedExams: Set<AcademicExamAlarmTarget> = []
@@ -30,7 +31,10 @@ final class AcademicExamAlarmStore {
     }
 
     func activate(owner: String?) {
-        if owner != self.owner { changedExams.removeAll() }
+        if owner != self.owner {
+            changedExams.removeAll()
+            conflictingTargets = conflictingTargets.filter { $0.owner == owner }
+        }
         self.owner = owner
         hasResolvedAccount = true
         for index in records.indices where records[index].target.owner != owner {
@@ -62,10 +66,14 @@ final class AcademicExamAlarmStore {
 
     /// This is called only with a successful authoritative result for this term.
     func reconcile(exams: [AcademicExam], term: String, owner: String) {
+        // An already open editor or permission prompt can predate this refresh.
+        let conflicts = AcademicExamAlarmPolicy.conflictingIDs(exams.map { ($0.id, $0.start) })
+        conflictingTargets = conflictingTargets.filter { $0.owner != owner || $0.term != term }
+        conflictingTargets.formUnion(conflicts.map { .init(owner: owner, term: term, examID: $0) })
         for index in records.indices {
             let record = records[index]
             guard record.target.owner == owner, record.target.term == term else { continue }
-            let exam = exams.first { $0.id == record.target.examID }
+            let exam = exams.first { $0.id == record.target.examID && $0.start == record.examStart }
             if AcademicExamAlarmPolicy.invalidates(record, owner: owner, term: term, examStart: exam?.start) {
                 records[index].needsCancellation = true
                 changedExams.insert(record.target)
@@ -77,9 +85,12 @@ final class AcademicExamAlarmStore {
 
     func schedule(target: AcademicExamAlarmTarget, examStart: Date, leadMinutes: Int,
                   isCurrent: @MainActor () -> Bool) async throws {
+        func canSchedule() -> Bool {
+            target.owner == owner && !conflictingTargets.contains(target) && isCurrent()
+        }
         guard creating.insert(target).inserted else { throw AlarmIssue.inProgress }
         defer { creating.remove(target) }
-        guard isCurrent(), target.owner == owner else { throw AlarmIssue.examChanged }
+        guard canSchedule() else { throw AlarmIssue.examChanged }
         refreshSystemState()
         guard !records.contains(where: { $0.target == target }) else { throw AlarmIssue.alreadyScheduled }
 
@@ -89,7 +100,7 @@ final class AcademicExamAlarmStore {
             permissionDenied = state == .denied
             guard state == .authorized else { throw AlarmIssue.permissionDenied }
         }
-        guard isCurrent(), target.owner == owner else { throw AlarmIssue.examChanged }
+        guard canSchedule() else { throw AlarmIssue.examChanged }
         guard let fireAt = AcademicExamAlarmPolicy.fireDate(examStart: examStart, leadMinutes: leadMinutes, now: Date()) else {
             throw AlarmIssue.timePassed
         }
@@ -111,7 +122,7 @@ final class AcademicExamAlarmStore {
             throw AlarmIssue.scheduleFailed
         }
         inFlight.remove(record.id)
-        guard isCurrent(), target.owner == owner,
+        guard canSchedule(),
               records.contains(where: { $0.id == record.id && !$0.needsCancellation }) else {
             retire(record.id)
             throw AlarmIssue.examChanged
@@ -183,6 +194,13 @@ final class AcademicExamAlarmStore {
 private struct ExamAlarmMetadata: AlarmMetadata {}
 
 extension SessionStore {
+    @available(iOS 26.0, *)
+    func examAlarmStart(term: String, examID: String) -> Date? {
+        guard let owner = examAlarmOwner else { return nil }
+        let target = AcademicExamAlarmTarget(owner: owner, term: term, examID: examID)
+        return AcademicExamAlarmStore.shared.alarm(for: target)?.examStart
+    }
+
     var examAlarmOwner: String? {
         guard phase == .loggedIn, let user else { return nil }
         let account = user.sid.isEmpty ? user.uid : user.sid
