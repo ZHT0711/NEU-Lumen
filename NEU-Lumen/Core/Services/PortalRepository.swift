@@ -96,6 +96,7 @@ final class PortalRepository: Sendable {
     private(set) var cgReport: CGAssignmentReport?
     private(set) var cgState: LoadState = .idle
     private(set) var cgUpdatedAt: Date?
+    private var cgReportChangedAt: Date?
     private var cgRequestID = UUID()
     private var cgBrowser: PortalBrowser?
     private(set) var assignmentReports: [LearningPlatform: LearningAssignmentReport] = [:]
@@ -256,7 +257,7 @@ final class PortalRepository: Sendable {
     var ecodeEntryURL: URL { ServiceCatalog(apps: apps).ecodeURL }
 
     private var intelligenceAssignmentDates: [Date?] {
-        [cgUpdatedAt, assignmentUpdatedAt[.mooc], assignmentUpdatedAt[.chaoxing]]
+        [cgReportChangedAt ?? cgUpdatedAt, assignmentUpdatedAt[.mooc], assignmentUpdatedAt[.chaoxing]]
     }
     func intelligenceRefreshKey(now: Date, foreground: Bool) -> CampusIntelligenceRefreshKey {
         .init(epoch: session.requestEpoch, loadedEpoch: loadedForEpoch,
@@ -384,6 +385,7 @@ final class PortalRepository: Sendable {
         cgReport = nil
         cgState = .idle
         cgUpdatedAt = nil
+        cgReportChangedAt = nil
         assignmentRequests = [:]
         savedSessionReads = []
         moocTask?.cancel()
@@ -1248,6 +1250,7 @@ final class PortalRepository: Sendable {
                 guard isCurrent(context), request == cgRequestID, !Task.isCancelled else { throw CancellationError() }
                 let browser = PortalBrowser()
                 self.cgBrowser = browser
+                browser.learningScopeIsCurrent = learningSyncValidator()
                 if background {
                     defer { browser.close() }
                     return try await withTaskCancellationHandler {
@@ -1265,9 +1268,7 @@ final class PortalRepository: Sendable {
             if background { report = try await read() }
             else { report = try await withRecovery(read) }
             guard isCurrent(context), request == cgRequestID, !Task.isCancelled else { throw CancellationError() }
-            if background, !report.assignments.contains(where: { !$0.history && ($0.hasAllProblems || !$0.problems.isEmpty) }) {
-                throw NetworkError(message: "当前作业未读全，已保留之前的 CG 作业。")
-            }
+            guard report.hasCurrentRead else { throw NetworkError(message: CGAssignmentReport.missingCurrentMessage) }
             return applyCGReport(report)
         } catch {
             guard isCurrent(context), request == cgRequestID else { return false }
@@ -1314,9 +1315,21 @@ final class PortalRepository: Sendable {
         savedSessionReads.remove(platform)
     }
 
+    /// A profile can resolve to another account before the web login epoch changes.
+    /// Capture the repository generation when the learning browser is opened.
+    func learningSyncValidator() -> (() -> Bool)? {
+        guard let context = requestContext else { return nil }
+        return { [weak self] in self?.isCurrent(context) == true }
+    }
+
     @discardableResult
     func applyCGReport(_ report: CGAssignmentReport) -> Bool {
         guard requestContext != nil, !Task.isCancelled else { return false }
+        guard report.hasCurrentRead else {
+            // A failed browser sync must leave any independent in-flight refresh alone.
+            if cgState != .loading { cgState = .failed(CGAssignmentReport.missingCurrentMessage) }
+            return false
+        }
         savedSessionReads.remove(.cg)
         cgRequestID = UUID()
         cgBrowser?.webView.stopLoading()
@@ -1325,8 +1338,11 @@ final class PortalRepository: Sendable {
         let merged = retainingUnreadAssignments(in: report)
         cgReport = merged
         cgState = .loaded
+        let received = Date()
+        // Partial reads can change a deadline without qualifying as a fresh progress check.
+        cgReportChangedAt = received
         if merged.assignments.contains(where: { !$0.history && $0.retained != true && $0.hasAllProblems && !$0.problems.isEmpty }) {
-            cgUpdatedAt = Date()
+            cgUpdatedAt = received
         }
         saveAssignmentCache()
         session.persistWebSession()
@@ -1374,6 +1390,7 @@ final class PortalRepository: Sendable {
             } else {
                 let browser = PortalBrowser()
                 assignmentBrowsers[platform] = browser
+                browser.learningScopeIsCurrent = learningSyncValidator()
                 if background {
                     defer { browser.close() }
                     report = try await withTaskCancellationHandler {
@@ -2406,6 +2423,8 @@ extension PortalRepository {
         }
         for item in assignments.pending {
             guard let deadline = item.deadline else { continue }
+            // This deadline alone is sufficient to retire obsolete future notifications.
+            if deadline <= now { output.confirmedAssignments.insert(item.id); continue }
             timed(item.id, .assignment, item.title + "即将截止", item.platform + " · 截止 " + LiveActivityDataPolicy.dateText(deadline, format: "MM-dd HH:mm"), deadline, preferences.assignmentLead, "learning", "assignment:" + item.platform)
             if preferences.assignmentDayBefore, preferences.assignmentLead != 1440 {
                 timed(item.id, .assignment, item.title + "将于明天截止", item.platform, deadline, 1440, "learning", "assignment:" + item.platform)

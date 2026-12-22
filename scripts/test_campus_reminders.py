@@ -95,6 +95,8 @@ class CampusReminderTests(unittest.TestCase):
         repository = (core / 'Services/PortalRepository.swift').read_text(encoding='utf-8')
         fixture = (ROOT / 'Tests/BackgroundRefresh/RefreshTests.swift').read_text(encoding='utf-8')
         lifecycle = (ROOT / 'Tests/BackgroundRefresh/Lifecycle.swift').read_text(encoding='utf-8')
+        page = (ROOT / 'Tests/BackgroundRefresh/LearningWebSync.swift').read_text(encoding='utf-8')
+        web = (ROOT / 'NEU-Lumen/Features/Web/PortalWebView.swift').read_text(encoding='utf-8')
         session = (core / 'Services/SessionStore.swift').read_text(encoding='utf-8')
         wait = session.index('    func waitForRecovery() async {')
         fixture = fixture.replace('// Session recovery wait', session[wait:session.index('\n    }', wait) + 6])
@@ -105,6 +107,11 @@ class CampusReminderTests(unittest.TestCase):
 
         # Keep actual request tokens, recovery decisions, network reads and writeback.
         # Substitute only the surrounding app/OS services and disk/network I/O.
+        sync = web[web.index('    private func syncCurrentMode()'):web.index('        } else if request.cardMode {', web.index('    private func syncCurrentMode()'))]
+        validate = web[web.index('    private func validateSync('):web.index('    private func toolsMenu(')]
+        page = page.replace('    // Learning controller methods', sync + '        }\n    }\n' + validate)
+        fixture = fixture.replace('// Repository account checks', section('    private var requestContext:', '    /// Bind a presented') +
+                                  section('    private var currentAccountKey:', '    private var appsLoaded'))
         fixture = fixture.replace('// Assignment fields', section('    private(set) var cgReport:', '    private(set) var campusOverride:'))
         fixture = fixture.replace('// Assignment reset', section('        cgRequestID = UUID()', '        cardBalance = nil'))
         fixture = fixture.replace('// Assignment methods', section('    @discardableResult\n    func loadCGAssignments(', '    private func saveAssignmentCache()') +
@@ -117,10 +124,12 @@ class CampusReminderTests(unittest.TestCase):
             learning = (core / 'Models/LearningAssignments.swift').read_text(encoding='utf-8')
             activity = (core / 'Models/LiveActivityData.swift').read_text(encoding='utf-8')
             assignments = activity[activity.index('struct LiveActivityAssignments {'):activity.index('struct LiveActivityAcademic {')]
-            source.write_text('\n'.join([fixture, lifecycle, learning, assignments, scheduler[scheduler.index('/// Registration'):]]), encoding='utf-8')
+            identity = activity[activity.index('    static func accountMatches('):activity.index('    /// Unlike teaching-week')]
+            policy = 'enum LiveActivityDataPolicy {\n' + identity + '}\n'
+            source.write_text('\n'.join([fixture, lifecycle, page, learning, assignments, policy, scheduler[scheduler.index('/// Registration'):]]), encoding='utf-8')
             models = ['AssignmentTarget', 'AssignmentOverview', 'CampusReminders', 'CGAssignments']
             subprocess.run([swift, '-swift-version', '5', '-warnings-as-errors', '-parse-as-library',
-                            core / 'Networking/NetworkError.swift', core / 'Support/LoadState.swift',
+                            core / 'Networking/NetworkError.swift', core / 'Support/LoadState.swift', core / 'Models/DataReliability.swift',
                             *(core / f'Models/{name}.swift' for name in models), source, '-o', binary], check=True)
             subprocess.run([str(binary)], check=True, timeout=30)
 

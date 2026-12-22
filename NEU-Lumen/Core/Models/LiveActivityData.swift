@@ -277,7 +277,7 @@ struct LiveActivityAssignments {
         var loaded = Set<LearningPlatform>()
         if let cg {
             loaded.insert(.cg)
-            if !cg.warnings.isEmpty { partial.insert(.cg) }
+            if !cg.warnings.isEmpty || !cg.assignments.contains(where: { !$0.history }) { partial.insert(.cg) }
             var seen = Set<String>()
             for assignment in cg.assignments where !assignment.history {
                 let incomplete = !assignment.hasAllProblems || assignment.problemCount == 0

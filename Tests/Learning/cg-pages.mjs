@@ -137,6 +137,36 @@ try {
     const question = (number, detail, state, label = '详情') =>
       '<table><tr><td><a href="programList.jsp?proNum=' + number + '">排序</a></td><td>' + state +
       ' <button data-url="problemContent.jsp?problemID=' + detail + '">' + label + '</button></td></tr></table>';
+    // The menu can show a different assignment's count and deadline before the actual content.
+    const historyMenu = '<div class="col-2">' + active + '<span class="text-muted">历史作业</span>' +
+      '<a href="index.jsp?assignID=H">往期<span class="badge">共 1 题</span></a>' +
+      '<small>截止时间：2028-04-01 01:00</small></div>';
+    const details = '<p>共 <b>3</b> 道题</p><p>截止时间：2030-01-03 18:00</p>';
+    const current = details + question(1, 'a', solved);
+    const scoped = await run({ '': historyMenu + current, 'index.jsp?assignID=A': historyMenu + current,
+      'index.jsp?assignID=H': historyMenu.replace('class="active"', '') + '<p>共 1 题</p>' + question(1, 'h', solved) });
+    const [recent, past] = scoped.result.assignments;
+    assert.deepEqual([recent.expectedCount, recent.problems.length, recent.loaded, recent.deadline], [3, 1, false, '2030-01-03 18:00']);
+    assert.deepEqual([past.history, past.expectedCount, past.loaded, past.deadline], [true, 1, true, '']);
+    checkOrder(scoped, ['', 'index.jsp?assignID=A', 'index.jsp?assignID=H']);
+    const noBody = await run({ '': historyMenu, 'index.jsp?assignID=A': historyMenu });
+    assert.ok(noBody.result.assignments.every(item => !item.loaded && item.expectedCount === undefined && !item.deadline));
+    const published = await run({ '': active + details });
+    const [withoutRows] = published.result.assignments;
+    assert.deepEqual([withoutRows.loaded, withoutRows.expectedCount, withoutRows.deadline, withoutRows.problems],
+      [false, 3, '2030-01-03 18:00', []]);
+    assert.equal(published.result.warnings.length, 1);
+    checkOrder(published, ['', 'index.jsp?assignID=A'], ['index.jsp?assignID=A']);
+    const misleading = await run({ '': active + '<script>"共 1 题"</script><div hidden>截止时间：2028-04-01 01:00</div>' +
+      '<div class="problem-item"><a href="programList.jsp?proNum=1">共 1 题</a><span class="result">完全正确</span></div>' + details,
+      'index.jsp?assignID=A': details });
+    const [fromBody] = misleading.result.assignments;
+    assert.deepEqual([fromBody.loaded, fromBody.expectedCount, fromBody.deadline, fromBody.problems[0].title],
+      [false, 3, '2030-01-03 18:00', '共 1 题']);
+    const overflow = await run({ '': active + '共 999999999999999999999999 题' + question(1, 'a', solved) });
+    assert.equal(overflow.result.assignments[0].loaded, false);
+    assert.equal(overflow.result.assignments[0].expectedCount, undefined);
+
     // A page-local ordinal is weaker than two distinct detail IDs, even for identical titles.
     const sameName = await run({
       '': active + question(1, 'a', solved) + more,

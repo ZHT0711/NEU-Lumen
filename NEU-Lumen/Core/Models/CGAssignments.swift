@@ -75,11 +75,18 @@ struct CGAssignment: Identifiable, Hashable, Codable {
     var problemCount: Int { max(problems.count, expectedProblemCount ?? 0) }
     // Older snapshots can mark a page loaded after finding just its first question.
     var hasAllProblems: Bool {
-        guard loaded, Set(problems.map(\.id)).count == problems.count else { return false }
+        guard loaded else { return false }
+        let ids = Set(problems.map { $0.id.trimmingCharacters(in: .whitespacesAndNewlines) })
+        guard !ids.contains(""), ids.count == problems.count else { return false }
         if let expectedProblemCount { return problems.count == expectedProblemCount }
         return !problems.isEmpty
     }
-    var isComplete: Bool { hasAllProblems && !problems.isEmpty && completedCount == problemCount }
+    var isComplete: Bool {
+        retained != true && previouslyPending != true && hasAllProblems && !problems.isEmpty && completedCount == problemCount
+    }
+    var hasReadEvidence: Bool {
+        !problems.isEmpty || hasAllProblems || (expectedProblemCount ?? 0) > 0 || deadline != nil
+    }
     var hasPendingEvidence: Bool {
         if previouslyPending == true { return true }
         if retained == true || hasAllProblems { return completedCount < problems.count }
@@ -88,27 +95,33 @@ struct CGAssignment: Identifiable, Hashable, Codable {
     }
 
     func preservingCoverage(from old: Self) -> Self {
-        guard !history, !old.history, old.id == id, !old.loaded || old.hasAllProblems || old.retained == true else { return self }
-        let priorCount = old.expectedProblemCount ?? old.problems.count
+        guard !history, !old.history, old.id == id else { return self }
+        // A stale loaded flag cannot verify old answers. Both the reported total and
+        // the rows actually seen still constrain a new page with no verified total.
+        let verified = old.hasAllProblems || old.retained == true
+        if old.loaded && !verified && !hasReadEvidence { return self }
+        let priorCount = old.problemCount
         let shortened = expectedProblemCount == nil && problems.count < priorCount
         guard shortened || !hasAllProblems else { return self }
-        let deadline = deadlineText.isEmpty ? old.deadlineText : deadlineText
+        let deadline = self.deadline == nil && (!old.loaded || verified) ? old.deadlineText : deadlineText
         // Compare the entire question, including the detail ID and the latest answer.
         // A new title or a reopened question must remain visible even on a short page.
         let unchanged = shortened && Set(problems).isSubset(of: Set(old.problems))
-        if (problems.isEmpty || unchanged), (old.hasAllProblems || old.retained == true), !old.problems.isEmpty {
+        let total = problemCount < priorCount ? priorCount : expectedProblemCount
+        if (problems.isEmpty || unchanged), verified, !old.problems.isEmpty {
             return Self(id: id, title: title, url: url, deadlineText: deadline, late: late, history: history,
                         loaded: old.loaded, problems: old.problems,
-                        expectedProblemCount: expectedProblemCount ?? old.expectedProblemCount, retained: true)
+                        expectedProblemCount: total ?? old.expectedProblemCount, retained: true)
         }
         var partial = self
         partial.loaded = false
         partial.deadlineText = deadline
-        if shortened { partial.expectedProblemCount = priorCount }
+        partial.expectedProblemCount = total
         if !partial.hasPendingEvidence && old.hasPendingEvidence { partial.previouslyPending = true }
         return partial
     }
     var deadline: Date? {
+        guard !deadlineText.isEmpty else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
@@ -121,6 +134,9 @@ struct CGAssignmentReport: Codable {
     let assignments: [CGAssignment]
     let warnings: [String]
 
+    static let missingCurrentMessage = "未读取到当前 CG 作业，请在网页核对后重试。"
+    var hasCurrentRead: Bool { assignments.contains { !$0.history && $0.hasReadEvidence } }
+
     static func decode(_ raw: Any) throws -> CGAssignmentReport {
         guard let payload = raw as? [String: Any] else { throw NetworkError(message: "CG 作业返回格式异常") }
         if let error = payload["error"] as? String { throw NetworkError(message: error) }
@@ -128,7 +144,8 @@ struct CGAssignmentReport: Codable {
             throw NetworkError(message: "未读取到 CG 作业，请打开平台登录后同步")
         }
         let assignments = rows.compactMap { row -> CGAssignment? in
-            guard let id = row["id"] as? String, !id.isEmpty else { return nil }
+            guard let id = (row["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else { return nil }
+            let expected = problemCount(row["expectedCount"])
             let entries = row["problems"] as? [[String: Any]] ?? []
             let problems = entries.compactMap { item -> CGProblem? in
                 guard let number = (item["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !number.isEmpty else { return nil }
@@ -139,15 +156,23 @@ struct CGAssignmentReport: Codable {
             return CGAssignment(id: id, title: row["title"] as? String ?? "作业 \(id)",
                 url: webURL(row["url"]), deadlineText: row["deadline"] as? String ?? "",
                 late: row["late"] as? Bool ?? false, history: row["history"] as? Bool ?? false,
-                loaded: row["loaded"] as? Bool == true && entries.count == problems.count,
-                problems: problems, expectedProblemCount: row["expectedCount"] as? Int)
+                loaded: row["loaded"] as? Bool == true && entries.count == problems.count &&
+                    (row["expectedCount"] == nil || expected == problems.count),
+                problems: problems, expectedProblemCount: expected)
         }
         let warnings = payload["warnings"] as? [String] ?? []
-        // A sidebar alone must not replace the saved report when all question reads failed.
-        guard assignments.contains(where: { !$0.problems.isEmpty || $0.hasAllProblems }) else {
+        // A detail page may publish a new total or deadline even when all question
+        // reads fail. A sidebar with no such evidence cannot replace the saved report.
+        guard assignments.contains(where: { $0.hasReadEvidence }) else {
             throw NetworkError(message: warnings.first ?? "未读取到 CG 题目，请打开平台核对后重新同步")
         }
         return CGAssignmentReport(assignments: assignments, warnings: warnings)
+    }
+
+    private static func problemCount(_ raw: Any?) -> Int? {
+        guard let number = raw as? NSNumber, String(cString: number.objCType) != "c",
+              let count = raw as? Int, count >= 0 else { return nil }
+        return count
     }
 
     private static func webURL(_ raw: Any?) -> URL? {
@@ -281,6 +306,7 @@ struct CGAssignmentReport: Codable {
       const controls = [...doc.querySelectorAll('span.text-muted, [href], [onclick], [data-href], [data-url]')]
         .map(el => ({el, urls: links(el, pageURL)}));
       const menu = new Map(), pages = new Map(), rows = new Map(), ids = new Set();
+      const excluded = new Set(doc.querySelectorAll('script,style,noscript,template,[hidden]'));
       let activeID = '', history = false;
       for (const {el, urls} of controls) {
         if (el.matches('span.text-muted') && /历史|当前/.test(el.textContent)) history = el.textContent.includes('历史');
@@ -295,6 +321,7 @@ struct CGAssignmentReport: Codable {
               continue;
             }
             if (!id) continue;
+            excluded.add(el.closest('.col-2,aside,nav,.sidebar,[role="navigation"]') || el);
             if (el.closest('.active,[aria-current="page"]')) activeID = id;
             const copy = el.cloneNode(true);
             copy.querySelectorAll('.badge').forEach(badge => badge.remove());
@@ -307,6 +334,7 @@ struct CGAssignmentReport: Codable {
             if (!keys.length && ![...url.searchParams.keys()].some(key => /^(pronum|problemid)$/i.test(key))) continue;
             if (id) ids.add(id);
             const row = el.closest('tr,.problem-item,.list-group-item') || el;
+            excluded.add(row);
             if (!rows.has(row)) rows.set(row, []);
             const caption = clean(el.textContent || el.getAttribute('title'));
             const label = caption.match(/^(\d+)[.、]\s*/);
@@ -324,13 +352,27 @@ struct CGAssignmentReport: Codable {
           (ids.size && !ids.has(requestedID)))) throw new Error('返回了其他作业页面');
       for (const [id, details] of menu) assignment(id, ...details);
       const title = clean(doc.querySelector('h4,h3')?.textContent);
-      const text = clean(doc.body.textContent);
-      const time = text.match(/(?:作业时间[:：]?\s*[\d-]+\s+[\d:]+\s*(?:至|到|~|—)|截止时间[:：]?)\s*(\d{4}-\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?)/);
-      const count = text.match(/共\s*(\d+)\s*(?:道|个)?\s*题/);
       if (pageID) {
+        // Ignore sidebar badges, archived deadlines and question titles without
+        // mutating the parsed DOM used below for grading and detail links.
+        const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+          acceptNode(node) {
+            if (excluded.has(node)) return NodeFilter.FILTER_REJECT;
+            return node.nodeType === Node.TEXT_NODE ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+          }
+        });
+        const parts = [];
+        for (let node; (node = walker.nextNode());) parts.push(node.nodeValue);
+        const text = clean(parts.join(' '));
+        const time = text.match(/(?:作业时间\s*[:：]?\s*[\d-]+\s+[\d:]+\s*(?:至|到|~|—)|截止时间\s*[:：]?)\s*(\d{4}-\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?)/);
+        const count = text.match(/共\s*(\d+)\s*(?:道|个)?\s*题/);
         const item = assignment(pageID, title, pageURL);
         if (time) item.deadline = time[1];
-        if (count) item.expectedCount = Math.max(item.expectedCount || 0, Number(count[1]));
+        if (count) {
+          const total = Number(count[1]);
+          if (Number.isSafeInteger(total)) item.expectedCount = Math.max(item.expectedCount || 0, total);
+          else failures.set(pageID, '题目总数无效');
+        }
       }
       let found = false, added = false;
       for (const [row, rowLinks] of rows) {

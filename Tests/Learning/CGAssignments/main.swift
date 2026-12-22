@@ -79,8 +79,70 @@ func restoredSummary(_ rows: [CGAssignment]) throws -> LiveActivityAssignments {
     let cache = try JSONDecoder().decode(CGAssignmentReport.self, from: bytes)
     return LiveActivityAssignments(cg: cache, reports: [:])
 }
+
+func decodedAssignment(_ row: [String: Any]) throws -> CGAssignment {
+    let data = try JSONSerialization.data(withJSONObject: ["assignments": [row]])
+    return try CGAssignmentReport.decode(JSONSerialization.jsonObject(with: data)).assignments[0]
+}
+
+func cachedAssignment(_ row: CGAssignment) throws -> CGAssignment {
+    try JSONDecoder().decode(CGAssignment.self, from: JSONEncoder().encode(row))
+}
+
+// A corrupt legacy loaded flag cannot promote a shortened page, or donate answers.
+let shortPage = try decodedAssignment(["id": "D", "loaded": true, "problems": [first]])
+let longPage = try decodedAssignment(["id": "D", "loaded": false, "expectedCount": 1, "problems": [first, second]])
+for old in [restored, inconsistent, longPage] {
+    let reduced = try cachedAssignment(shortPage.preservingCoverage(from: old))
+    precondition(!reduced.hasAllProblems && !reduced.isComplete && reduced.problemCount == old.problemCount,
+                 "Both observed and published counts set a minimum for an unnumbered read")
+    precondition(reduced.problems == [shortPage.problems[0]] && reduced.retained != true)
+    let retry = shortPage.preservingCoverage(from: reduced)
+    let summary = try restoredSummary([retry])
+    precondition(summary.confirmedIDs.isEmpty && summary.progress == nil && summary.pendingText != "0")
+    let verifiedReduction = try decodedAssignment(["id": "D", "loaded": true, "expectedCount": 1, "problems": [first]])
+    precondition(verifiedReduction.preservingCoverage(from: retry).isComplete)
+}
+
+// No other assignment needs to succeed for a published count or deadline to reach the cache.
+let moved = "2030-01-03 18:00"
+let countOnly = try decodedAssignment(["id": "D", "loaded": false, "expectedCount": 4, "problems": []])
+let dateOnly = try decodedAssignment(["id": "D", "loaded": false, "deadline": moved, "problems": []])
+let metadata = try decodedAssignment(["id": "D", "loaded": false, "deadline": moved, "expectedCount": 4, "problems": []])
+precondition(!countOnly.hasAllProblems && countOnly.problemCount == 4 && !dateOnly.hasAllProblems && dateOnly.deadline != nil)
+let prior = try cachedAssignment(metadata.preservingCoverage(from: saved.assignments[3]))
+let next = try cachedAssignment(shortPage.preservingCoverage(from: prior))
+precondition(next.problemCount == 4 && next.deadlineText == moved && next.hasPendingEvidence && !next.isComplete)
+let movedSummary = try restoredSummary([next])
+precondition(movedSummary.pendingText == "1+" && movedSummary.pending.first?.deadline == dateOnly.deadline && movedSummary.confirmedIDs.isEmpty)
+let brokenDate = try decodedAssignment(["id": "D", "loaded": false, "expectedCount": 5, "deadline": "2030-02-31 18:00"])
+let enlarged = brokenDate.preservingCoverage(from: next)
+precondition(enlarged.deadline == next.deadline && enlarged.problemCount == 5 && !enlarged.isComplete)
+let unverifiedReduction = try decodedAssignment(["id": "D", "loaded": false, "expectedCount": 2, "problems": [first]])
+let stillShort = try cachedAssignment(unverifiedReduction.preservingCoverage(from: enlarged))
+precondition(stillShort.problemCount == 5 && stillShort.hasPendingEvidence && !stillShort.isComplete)
+
+let otherSolved = ["id": "2", "title": "查找", "statusText": "完全正确"]
+for count: Any in [0, 1, 3, -1, true, 2.5] {
+    let mismatch = try decodedAssignment(["id": "D", "loaded": true, "expectedCount": count, "problems": [first, otherSolved]])
+    let result = try cachedAssignment(mismatch.preservingCoverage(from: prior))
+    precondition(!result.isComplete && !result.hasAllProblems && result.problemCount >= 4,
+                 "A short, overlong or invalid report cannot verify a reduction")
+}
+let verifiedFour = try decodedAssignment(["id": "D", "loaded": true, "expectedCount": 4,
+    "problems": [first, otherSolved, ["id": "3", "statusText": "完全正确"], ["id": "4", "statusText": "完全正确"]]])
+precondition(verifiedFour.preservingCoverage(from: stillShort).isComplete)
+for invalid: [String: Any] in [["expectedCount": -1], ["expectedCount": true], ["expectedCount": 1.5],
+                              ["deadline": "2030-02-31 18:00"], ["deadline": "未知"], ["id": " ", "expectedCount": 2]] {
+    do {
+        _ = try decodedAssignment(failed.merging(invalid) { _, new in new })
+        preconditionFailure("Unreliable metadata must not replace the cache")
+    } catch is NetworkError {}
+}
+
 var retained = one
 retained.retained = true
+precondition(!retained.isComplete, "Prior answers cannot confirm this read")
 for rows in [[retained], [restored], [inconsistent], [report.assignments[1]], [report.assignments[2]]] {
     let summary = try restoredSummary(rows)
     precondition(summary.partialPlatforms == [.cg] && summary.confirmedIDs.isEmpty && summary.progress == nil)
@@ -97,4 +159,4 @@ guard noKnownPending.pendingText == nil && noKnownPending.completedCount == 1 &&
     print("A complete item next to an unread assignment must not indicate a finished list")
     exit(1)
 }
-print("CG report passed: partial/zero, status conflicts, deadlines, cached coverage and verified recovery")
+print("CG report passed: partial/zero, status conflicts, metadata-only reads, cached count bounds and verified recovery")

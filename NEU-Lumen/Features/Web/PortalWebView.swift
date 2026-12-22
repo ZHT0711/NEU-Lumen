@@ -166,6 +166,20 @@ final class PortalBrowserController: UIViewController, UIAdaptivePresentationCon
     private func start() {
         startTask?.cancel()
         startTask = Task { [weak self, browser, request, environment] in
+            if request.cgMode || request.learningPlatform != nil {
+                let epoch = environment.session.requestEpoch, account = environment.liveActivityAccount
+                await environment.repository.ensureLoadedForCurrentUser()
+                guard !Task.isCancelled else { return }
+                if browser.learningScopeIsCurrent == nil {
+                    browser.learningScopeIsCurrent = environment.repository.learningSyncValidator()
+                }
+                guard epoch == environment.session.requestEpoch, account == environment.liveActivityAccount,
+                      browser.learningScopeIsCurrent?() == true else {
+                    self?.syncError = "账号状态已更新，请重新打开学习平台。"
+                    self?.renderSyncOptions()
+                    return
+                }
+            }
             await browser.start(request.url, client: environment.session.client, session: environment.session, service: request.nativeService)
             guard let query = request.cardQuery, !Task.isCancelled else { return }
             do { try await browser.openCardQuery(query) }
@@ -466,6 +480,7 @@ final class PortalBrowserController: UIViewController, UIAdaptivePresentationCon
     private func syncCurrentMode() async throws {
         let repo = environment.repository
         let epoch = environment.session.requestEpoch
+        try validateSync(epoch)
         if let platform = request.learningPlatform {
             let report = try await browser.syncAssignments(platform, previous: repo.assignmentReports[platform])
             try validateSync(epoch)
@@ -475,7 +490,9 @@ final class PortalBrowserController: UIViewController, UIAdaptivePresentationCon
             try validateSync(epoch)
             let report = try await browser.syncCGAssignments()
             try validateSync(epoch)
-            guard repo.applyCGReport(report) else { throw NetworkError(message: "账号状态已更新，请重新打开 CG 平台同步。") }
+            guard repo.applyCGReport(report) else {
+                throw NetworkError(message: CGAssignmentReport.missingCurrentMessage)
+            }
         } else if request.cardMode {
             let generation = environment.session.client.sessionGeneration
             let balance = try await browser.syncCardBalance()
@@ -496,6 +513,9 @@ final class PortalBrowserController: UIViewController, UIAdaptivePresentationCon
     private func validateSync(_ epoch: UUID) throws {
         try Task.checkCancellation()
         guard epoch == environment.session.requestEpoch else { throw CancellationError() }
+        if request.cgMode || request.learningPlatform != nil {
+            guard browser.learningScopeIsCurrent?() == true else { throw CancellationError() }
+        }
     }
 
     private func toolsMenu() -> UIMenu {
@@ -620,6 +640,7 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
     @ObservationIgnored private weak var client: PortalClient?
     @ObservationIgnored private weak var session: SessionStore?
     @ObservationIgnored private var learningPlatform: LearningPlatform?
+    @ObservationIgnored var learningScopeIsCurrent: (() -> Bool)?
     @ObservationIgnored private var savedLearningSnapshot: Set<SavedWebSession.Cookie>?
     @ObservationIgnored private var cookieSaveTask: Task<Void, Never>?
     @ObservationIgnored private var clientEpoch: UUID?
@@ -733,6 +754,7 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
 
     private func checkSavedLearning() throws {
         try Task.checkCancellation()
+        guard learningScopeIsCurrent?() != false else { throw CancellationError() }
         guard let snapshot = savedLearningSnapshot else { return }
         guard !isClosed, let client, client.sessionGeneration == clientEpoch, let platform = learningPlatform,
               let session, session.phase == .loggedIn, session.requestEpoch == downloadSessionEpoch,
@@ -795,7 +817,7 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
         let store = webView.configuration.websiteDataStore.httpCookieStore
         if let learningPlatform, webView.configuration.websiteDataStore.isPersistent {
             let existing = await store.allCookies()
-            guard !Task.isCancelled, client.sessionGeneration == clientEpoch else { return }
+            guard !Task.isCancelled, client.sessionGeneration == clientEpoch, learningScopeIsCurrent?() != false else { return }
             let keepsNativeMOOC: Bool
             if learningPlatform == .mooc, let session {
                 guard session.requestEpoch == downloadSessionEpoch else { return }
@@ -809,13 +831,13 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
             if keepsNativeMOOC {
                 for cookie in existing where learningPlatform.ownsCookie(cookie)
                     && !scoped.contains(where: { $0.domain == cookie.domain && $0.path == cookie.path && $0.name == cookie.name }) {
-                    guard !Task.isCancelled, client.sessionGeneration == clientEpoch else { return }
+                    guard !Task.isCancelled, client.sessionGeneration == clientEpoch, learningScopeIsCurrent?() != false else { return }
                     await store.deleteCookie(cookie)
                 }
             }
             let saved = Set(existing.map(SavedWebSession.Cookie.init))
             for cookie in scoped {
-                guard !Task.isCancelled, client.sessionGeneration == clientEpoch else { return }
+                guard !Task.isCancelled, client.sessionGeneration == clientEpoch, learningScopeIsCurrent?() != false else { return }
                 if !saved.contains(SavedWebSession.Cookie(cookie)) { await store.setCookie(cookie) }
             }
         } else if let service, webView.configuration.websiteDataStore.isPersistent {
@@ -831,7 +853,7 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
         } else {
             for cookie in client.browserCookies() { await store.setCookie(cookie) }
         }
-        guard !Task.isCancelled, client.sessionGeneration == clientEpoch else { return }
+        guard !Task.isCancelled, client.sessionGeneration == clientEpoch, learningScopeIsCurrent?() != false else { return }
         store.add(self)
         entryURL = destination
         currentURL = destination
@@ -1135,7 +1157,7 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
 
     private func syncCookies() async {
         let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
-        guard let client, client.sessionGeneration == clientEpoch else { return }
+        guard let client, client.sessionGeneration == clientEpoch, learningScopeIsCurrent?() != false else { return }
         if learningPlatform == .mooc, let session {
             guard entryURL != nil, session.requestEpoch == downloadSessionEpoch else { return }
             session.importBrowserMOOCCookies(cookies, observedOnPage: true)

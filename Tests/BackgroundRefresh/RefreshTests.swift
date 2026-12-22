@@ -80,6 +80,7 @@ struct DynamicIslandActivityManager {
 struct NativeMailStore { func readInBackground(session: SessionStore, apps: [String]) async -> Bool { false } }
 struct PortalUser {
     let sid: String
+    var uid: String { sid }
     func isSameAccount(as other: PortalUser) -> Bool { sid == other.sid }
 }
 @MainActor struct KeychainWebSessionStore {
@@ -149,6 +150,8 @@ struct AssignmentCacheStore {
     }
 }
 @MainActor final class PortalBrowser {
+    var learningScopeIsCurrent: (() -> Bool)?
+    var webRead: Callback?
     static var paused: CheckedContinuation<Void, Never>?
     static var pauseNext = false
     static var cg = CGAssignmentReport(assignments: [], warnings: [])
@@ -164,17 +167,28 @@ struct AssignmentCacheStore {
             await withCheckedContinuation { Self.paused = $0 }
         }
     }
-    func syncCGAssignments() async throws -> CGAssignmentReport { Self.cg }
-    func syncAssignments(_ platform: LearningPlatform, previous: LearningAssignmentReport?) async throws -> LearningAssignmentReport { Self.chaoxing }
+    func syncCGAssignments() async throws -> CGAssignmentReport {
+        await webRead?.suspend()
+        return Self.cg
+    }
+    func syncAssignments(_ platform: LearningPlatform, previous: LearningAssignmentReport?) async throws -> LearningAssignmentReport {
+        await webRead?.suspend()
+        return Self.chaoxing
+    }
 }
 @MainActor final class PortalRepository {
     let session = SessionStore(), apps = [String](), cgEntryURL = LearningPlatform.cg.entryURL
     var gradesUpdatedAt, cardUpdatedAt, netUpdatedAt, electricUpdatedAt, todosUpdatedAt, newsUpdatedAt: Date?
     var latestAcademicExamUpdate, latestReminderWeekUpdate: Date?
-    var requestContext: UUID? { session.requestEpoch }
-    func isCurrent(_ context: UUID) -> Bool { session.requestEpoch == context }
+    private var accountGeneration = UUID()
+    private var loadedForSID: String?
+    private var loadedForEpoch: UUID?
+    // Repository account checks
+    init() { resetForNewAccount() }
     func withRecovery<T>(_ operation: () async throws -> T) async throws -> T { try await operation() }
-    func ensureLoadedForCurrentUser() async {}
+    func ensureLoadedForCurrentUser() async {
+        if loadedForSID != currentAccountKey || loadedForEpoch != session.requestEpoch { resetForNewAccount() }
+    }
     func prepareLiveActivityData(for store: DynamicIslandStore) async {}
     func prepareReminderData(preferences: CampusReminderPreferences, background: Bool, onUpdate: @MainActor () async -> Void) async { await onUpdate() }
     func reminderSnapshot(preferences: CampusReminderPreferences) -> CampusReminderSnapshot { .init() }
@@ -184,6 +198,9 @@ struct AssignmentCacheStore {
         for task in work { await task.value }
     }
     func resetForNewAccount() {
+        accountGeneration = UUID()
+        loadedForSID = currentAccountKey
+        loadedForEpoch = session.requestEpoch
         // Assignment reset
     }
     // Assignment fields
@@ -242,13 +259,33 @@ struct AssignmentCacheStore {
         }
         repo.applyCGReport(report([one, two], total: 2, deadline: previous.deadlineText))
         let verifiedAt = repo.cgUpdatedAt
+        let historical = CGAssignment(id: "archived", title: "旧题", url: nil, deadlineText: "",
+                                      late: false, history: true, loaded: true, problems: [one])
+        let onlyHistory = CGAssignmentReport(assignments: [historical], warnings: [])
+        check(!repo.applyCGReport(onlyHistory), "history alone cannot replace current coursework")
+        let menuOnly = CGAssignmentReport(assignments: [row("unknown", loaded: false), historical], warnings: [])
+        check(!repo.applyCGReport(menuOnly) && repo.cgReport?.assignments.first?.problems == [one, two],
+              "a current menu link next to a successful archive must not replace the report")
+        let archived = LiveActivityAssignments(cg: onlyHistory, reports: [:])
+        check(archived.pendingText == nil && archived.hasUnreadData, "history alone cannot certify a completed term")
+        for background in [false, true] {
+            PortalBrowser.cg = onlyHistory
+            check(await repo.loadCGAssignments(force: true, background: background) == false &&
+                  repo.cgReport?.assignments.first?.problems == [one, two], "history-only results must preserve current work")
+            PortalBrowser.cg = report([], total: 3, deadline: "2027-04-28 17:00")
+            check(await repo.loadCGAssignments(force: true, background: background) &&
+                  repo.cgReport?.assignments.first?.problemCount == 3 && repo.cgUpdatedAt == verifiedAt,
+                  "accept a published count and deadline without marking answers freshly verified")
+        }
+        repo.applyCGReport(report([one, two], total: 2, deadline: previous.deadlineText))
+        let resumedAt = repo.cgUpdatedAt
         for background in [false, true] {
             PortalBrowser.cg = report([one], total: nil)
             check(await repo.loadCGAssignments(force: true, background: background), "truncated page can be inspected")
             let source = repo.assignmentOverview(at: Date()).source
             check(source.confirmedIDs.isEmpty && source.pendingText == "1+" && source.pending.first?.retained == true,
                   "omitting a pending question cannot confirm submission or drop the reminder")
-            check(repo.cgUpdatedAt == verifiedAt && repo.cgReport?.assignments.first?.problems == [one, two],
+            check(repo.cgUpdatedAt == resumedAt && repo.cgReport?.assignments.first?.problems == [one, two],
                   "a shortened page without a new total cannot replace the verified read")
         }
         for _ in 0..<2 {
@@ -294,6 +331,7 @@ struct AssignmentCacheStore {
         events.removeAll()
     }
     static func main() async {
+        await checkLearningWebSync()
         await checkCachedDetails()
         let scheduler = CampusBackgroundRefresh.shared, os = BGTaskScheduler.shared
         let context = Context(), store = context.reminders, repo = context.repository
