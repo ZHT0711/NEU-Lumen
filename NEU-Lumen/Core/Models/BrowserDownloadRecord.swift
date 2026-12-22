@@ -116,14 +116,13 @@ struct BrowserDownloadManifest: Codable {
               }) else { throw CocoaError(.fileReadCorruptFile) }
     }
 
-    /// A process restart never promises that a WebKit download can be resumed.
+    /// Return all non-resumable transfers that may still have partial bytes on disk.
+    /// A cancel or account switch can persist before WebKit's cleanup callback fires.
     mutating func interruptUnfinished() -> [UUID] {
-        var interrupted: [UUID] = []
         for index in records.indices where records[index].state == .downloading {
-            interrupted.append(records[index].id)
             records[index].state = .interrupted
             records[index].finishedAt = Date()
         }
-        return interrupted
+        return records.compactMap { $0.state == .interrupted || $0.state == .cancelled ? $0.id : nil }
     }
 }

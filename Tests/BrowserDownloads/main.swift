@@ -67,6 +67,26 @@ try disk.remove(second.id, account: keyA)
 try disk.save(restarted.records, account: keyA)
 try require(fm.fileExists(atPath: firstURL.path) && !fm.fileExists(atPath: secondURL.path), "Partial cleanup preserves completed bytes")
 
+// Mimic termination between the terminal manifest write and WKDownload.cancel's completion.
+var cancelled = BrowserDownloadRecord(filename: "cancelled.bin")
+cancelled.state = .cancelled
+var interrupted = BrowserDownloadRecord(filename: "interrupted.bin")
+interrupted.state = .interrupted
+interrupted.finishedAt = Date(timeIntervalSince1970: 100)
+let cancelledURL = try disk.prepare(cancelled, account: keyA)
+let interruptedURL = try disk.prepare(interrupted, account: keyA)
+let inOtherAccount = try disk.prepare(cancelled, account: keyB)
+let independentURL = try disk.prepare(BrowserDownloadRecord(filename: "unrelated.bin"), account: keyA)
+for url in [cancelledURL, interruptedURL, inOtherAccount, independentURL] { try original.write(to: url) }
+let terminal = [cancelled, first, interrupted]
+var recovered = BrowserDownloadManifest(records: terminal)
+for _ in 0..<2 { try disk.removePartials(recovered.interruptUnfinished(), account: keyA) }
+try require(recovered.records == terminal, "Cleanup must preserve terminal states and timestamps")
+try require(!fm.fileExists(atPath: cancelledURL.path) && !fm.fileExists(atPath: interruptedURL.path), "Remove cancellation remnants after restart")
+for url in [firstURL, inOtherAccount, independentURL] {
+    try require(try Data(contentsOf: url) == original, "Leave completed, unlisted and other-account data alone")
+}
+
 let manifestData = try BrowserDownloadManifest(records: [first]).encoded()
 let object = try JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
 let encodedRecords = object["records"] as! [[String: Any]]

@@ -71,6 +71,17 @@ struct BrowserDownloadFiles {
         try protect(url)
     }
 
+    func removePartials(_ ids: [UUID], account key: String) throws {
+        guard !ids.isEmpty else { return }
+        let directory = try accountDirectory(key)
+        try rejectSymlink(root)
+        try rejectSymlink(directory)
+        // Most historical cancellations already finished cleanup. List once instead
+        // of querying a missing directory for every row on every account switch.
+        let present = Set(try manager.contentsOfDirectory(atPath: directory.path))
+        for id in ids where present.contains(id.uuidString) { try remove(id, account: key) }
+    }
+
     func remove(_ id: UUID, account key: String) throws {
         let directory = try itemDirectory(id, account: key)
         try rejectSymlink(root)

@@ -113,6 +113,28 @@ class DownloadContracts(unittest.TestCase):
         self.run_swift_probe(fixture + '\nextension ActivationProbe {\n' + activation + files + persist + '}\n')
 
     @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable')
+    def test_attachment_navigation_events(self):
+        browser = PORTAL.read_text(encoding='utf-8')
+        fixture = (ROOT / 'Tests/BrowserDownloads/DownloadNavigation.swift').read_text(encoding='utf-8')
+
+        def section(start, end):
+            first = browser.index(start)
+            return browser[first:browser.index(end, first)]
+
+        fields = section('    @ObservationIgnored private var pendingDocumentRequest:',
+                         '    @ObservationIgnored private var service:')
+        fixture = fixture.replace('    // Document state', fields.replace('@ObservationIgnored ', ''))
+        fixture = fixture.replace('        // Resume', section('        guard !started else {', '        started = true'))
+        fixture = fixture.replace('        // Request', section('            if navigationAction.targetFrame?.isMainFrame == true,',
+                                                               '            decisionHandler(navigationAction.shouldPerformDownload'))
+        methods = (section('    func close() {', '    func saveSession()') +
+                   section('    func webView(_ webView: WKWebView, decidePolicyFor response:',
+                           '    func webView(_ webView: WKWebView, didStartProvisionalNavigation') +
+                   section('    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome',
+                           '    static func present('))
+        self.run_swift_probe(fixture.replace('    // Callbacks', methods))
+
+    @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable')
     def test_download_presentation_events(self):
         # Run shipped methods against recording controls, without needing an iOS SDK.
         # The simulator fixture separately checks real UIKit layout and animations.

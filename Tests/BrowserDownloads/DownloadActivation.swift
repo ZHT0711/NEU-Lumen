@@ -42,6 +42,9 @@ private final class BrowserDownloadFiles {
         if failRemove { throw CocoaError(.fileWriteUnknown) }
         removed.insert(id)
     }
+    func removePartials(_ ids: [UUID], account: String) throws {
+        for id in ids where !removed.contains(id) { try remove(id, account: account) }
+    }
 }
 
 @main @MainActor private final class ActivationProbe {
@@ -143,7 +146,7 @@ private final class BrowserDownloadFiles {
         expect("switch", ["save A completed,downloading", "save A completed,interrupted", "stop", "load B", "save B empty"])
         check(records.isEmpty && !accepts(activeScope), "A leaked into B")
         activate(account: "A", epoch: login)
-        expect("return", ["save B empty", "load A", "check A", "save A completed,interrupted"])
+        expect("return", ["save B empty", "load A", "remove A", "check A", "save A completed,interrupted"])
         let beforeLogin = scope
         activate(account: "A", epoch: UUID())
         expect("fresh login", ["save A completed,interrupted", "load A", "check A", "save A completed,interrupted"])
@@ -160,6 +163,28 @@ private final class BrowserDownloadFiles {
         expect("retry dirty history on logout", ["save A completed,cancelled", "save A completed,cancelled"])
         let final = try BrowserDownloadManifest.decode(Data(contentsOf: files.url("A")))
         check(final.records.last?.state == .cancelled, "logout lost the last in-memory update")
+
+        // The process can terminate after a cancel or account change persists, before
+        // WebKit invokes its cancellation completion. Neither file is a resumable download.
+        var cancelled = BrowserDownloadRecord(filename: "cancelled.bin")
+        cancelled.state = .cancelled
+        var interrupted = BrowserDownloadRecord(filename: "interrupted.bin")
+        interrupted.state = .interrupted
+        interrupted.finishedAt = Date(timeIntervalSince1970: 123)
+        let abandoned = [saved, cancelled, interrupted]
+        let originalStates = try BrowserDownloadManifest(records: abandoned).encoded()
+        try originalStates.write(to: files.url("A"))
+        files.failRemove = true
+        activate(account: "A", epoch: login)
+        check(!accepts(scope) && storageError != nil, "failed cleanup did not protect the manifest")
+        let untouched = try Data(contentsOf: files.url("A"))
+        check(untouched == originalStates, "partial cleanup failure rewrote history")
+        files.failRemove = false
+        activate(account: "A", epoch: login)
+        check(accepts(scope) && records == abandoned, "restart changed terminal download history")
+        check(files.removed.isSuperset(of: [cancelled.id, interrupted.id]) && !files.removed.contains(saved.id),
+              "late-cancelled and interrupted bytes must be removed without touching a complete file")
+        activate(account: nil)
 
         activate(account: "A", epoch: login)
         files.failSave = true

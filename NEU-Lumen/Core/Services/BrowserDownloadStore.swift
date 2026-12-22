@@ -72,9 +72,9 @@ final class BrowserDownloadStore: NSObject, WKDownloadDelegate {
         do {
             var manifest = try files.load(account: next)
             let abandoned = manifest.interruptUnfinished()
-            for id in abandoned { try files.remove(id, account: next) }
             // A decoded history remains browsable even when an individual file is temporarily unavailable.
             records = manifest.records
+            try files.removePartials(abandoned, account: next)
             for index in records.indices where records[index].state == .completed {
                 do {
                     _ = try files.finish(records[index], account: next, requirePDF: false)

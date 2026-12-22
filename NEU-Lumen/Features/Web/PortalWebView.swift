@@ -631,6 +631,7 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
     @ObservationIgnored private var downloadScope: UUID?
     @ObservationIgnored private var downloadSessionEpoch: UUID?
     @ObservationIgnored private var pendingDocumentRequest: URLRequest?
+    @ObservationIgnored private var convertedToDownload = false
     @ObservationIgnored private var documentRequest: URLRequest?
     @ObservationIgnored private var documentResponseURL: URL?
     @ObservationIgnored private var provisionalUnsafeMethod = false
@@ -920,6 +921,7 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
         let scheme = url.scheme?.lowercased() ?? ""
         if ["http", "https", "about", "blob", "data"].contains(scheme) {
             if navigationAction.targetFrame?.isMainFrame == true, !navigationAction.shouldPerformDownload {
+                convertedToDownload = false
                 if pendingDocumentRequest == nil { provisionalUnsafeMethod = false }
                 var request = navigationAction.request
                 provisionalUnsafeMethod = provisionalUnsafeMethod || (request.httpMethod ?? "GET").uppercased() != "GET"
@@ -994,7 +996,17 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
         let attachment = disposition.split(separator: ";", maxSplits: 1).first?
             .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "attachment"
-        if !response.canShowMIMEType || attachment { return savedLearningSnapshot == nil ? .download : .cancel }
+        if !response.canShowMIMEType || attachment {
+            guard savedLearningSnapshot == nil else { return .cancel }
+            // Close can run on either side of this decision. Consume the read now,
+            // before a delayed didBecome callback can affect a subsequent navigation.
+            if response.isForMainFrame {
+                convertedToDownload = true
+                pendingDocumentRequest = nil
+                suspendedRead = nil
+            }
+            return .download
+        }
         if response.isForMainFrame {
             documentMIMEType = BrowserDownloadNames.mime(response.response.mimeType)
             documentResponseURL = response.response.url
@@ -1159,7 +1171,7 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
         // In particular, a POST -> GET redirect chain remains unsafe to replay.
         let initialReadPending = entryURL != nil && webView.url == nil && documentResponseURL == nil && documentRequest == nil
         if webView.isLoading || initialReadPending { suspendedRead = nil }
-        if webView.isLoading || initialReadPending, !provisionalUnsafeMethod {
+        if webView.isLoading || initialReadPending, !provisionalUnsafeMethod, !convertedToDownload {
             let request: URLRequest?
             if let pendingDocumentRequest { request = pendingDocumentRequest }
             else if !documentUnsafeMethod, let documentRequest { request = documentRequest }
@@ -1375,13 +1387,11 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         guard let token = validDownloadScope() else { download.cancel(nil); return }
         BrowserDownloadStore.shared.adopt(download, from: webView, scope: token)
-        pendingDocumentRequest = nil
     }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         guard let token = validDownloadScope() else { download.cancel(nil); return }
         BrowserDownloadStore.shared.adopt(download, from: webView, scope: token,
             requirePDF: BrowserDownloadNames.isPDF(navigationResponse.response.mimeType))
-        pendingDocumentRequest = nil
     }
 
     static func present(_ alert: UIAlertController, in webView: WKWebView, fallback: () -> Void) {
