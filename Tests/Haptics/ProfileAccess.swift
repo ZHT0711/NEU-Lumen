@@ -10,7 +10,15 @@ func hapticsAboutControls(_ controller: UIViewController) -> (CampusHapticExperi
     (controller as? ProfileSettingsController)?.hapticsValidationControls
 }
 
+@MainActor
+func hapticsAcknowledgementsVisible(_ controller: UIViewController) -> Bool {
+    (controller as? ProfileSettingsController)?.hapticsValidationCredits == true
+}
+
 extension ProfileSettingsController {
+    var hapticsValidationCredits: Bool {
+        showingCredits && credits?.window != nil && credits?.isHidden == false && credits?.prompt.text == "喜欢我的项目吗"
+    }
     var hapticsValidationControls: (CampusHapticExperienceView, CampusMechanicalDialView)? {
         guard let heart = heartbeatExperience, let dial = mechanicalDial else { return nil }
         return (heart, dial)

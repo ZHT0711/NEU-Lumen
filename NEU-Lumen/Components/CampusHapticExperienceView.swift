@@ -4,6 +4,8 @@ import UIKit
 final class CampusHapticExperienceView: UIView {
     /// Lets a nearby interactive experience stop before this finite pattern starts.
     var onPlaybackRequested: (() -> Void)?
+    /// Reveal the host's accompanying content on an explicit start, never on stop or appearance.
+    var onReveal: (() -> Void)?
 
     private let experience: CampusHapticExperience
     private let haptics = CampusHapticPlayer()
@@ -93,6 +95,7 @@ final class CampusHapticExperienceView: UIView {
         if sessionID != nil { stop(); return }
         guard window?.windowScene?.activationState == .foregroundActive,
               UIApplication.shared.applicationState == .active else { return }
+        onReveal?()
         let revision = playbackRevision
         onPlaybackRequested?()
         // The callback may navigate, detach, or explicitly stop us. Do not revive that request.

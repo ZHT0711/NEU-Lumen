@@ -195,6 +195,9 @@ func runHapticsUIKitChecks() async throws {
 
         heart.hapticsValidationPress()
         try await Task.sleep(for: .milliseconds(350))
+        guard about.title == "鸣谢", hapticsAcknowledgementsVisible(about) else {
+            throw HapticsValidationFailure(message: "Heartbeat did not enter the acknowledgements page")
+        }
         let heartStarted = heart.hapticsValidationObservation
         let heartAnimationCount = heart.hapticsValidationAnimationCount
         let heartReduceMotion = UIAccessibility.isReduceMotionEnabled

@@ -95,19 +95,19 @@ final class CampusProfileController: CampusListController {
 
         var campus: [CampusListRow] = []
         if environment.repository.intelligence.available {
-            campus.append(pageRow("Apple 智能", icon: "sparkles", iconTint: .systemIndigo, page: .intelligence))
+            campus.append(pageRow("Apple 智能", icon: "sparkles", page: .intelligence))
         }
         campus += [
-            pageRow("提醒与通知", icon: "bell.badge", iconTint: .systemOrange, page: .reminders),
-            pageRow("锁屏与灵动岛", icon: "circle.dotted.and.circle", iconTint: .systemPurple, page: .liveActivity),
-            pageRow("小组件", icon: "rectangle.grid.1x2", iconTint: .systemTeal, page: .widgets)
+            pageRow("提醒与通知", icon: "bell.badge", page: .reminders),
+            pageRow("锁屏与灵动岛", icon: "circle.dotted.and.circle", page: .liveActivity),
+            pageRow("小组件", icon: "rectangle.grid.1x2", page: .widgets)
         ]
         let settings: [CampusListRow] = [
-            pageRow("校园外观", icon: "paintpalette", iconTint: .systemCyan, page: .appearance),
-            pageRow("账号与登录", icon: "person.crop.circle.badge.checkmark", iconTint: AppTheme.interactiveTint, page: .account),
-            pageRow("WebDAV 备份", icon: "externaldrive.badge.icloud", iconTint: .systemBlue, page: .backup),
-            pageRow("走进东大", icon: "building.columns", iconTint: .systemMint, page: .explore),
-            pageRow("关于 NEU-Lumen", icon: "info.circle", iconTint: .secondaryLabel, page: .about)
+            pageRow("校园外观", icon: "paintpalette", page: .appearance),
+            pageRow("账号与登录", icon: "person.crop.circle.badge.checkmark", page: .account),
+            pageRow("WebDAV 备份", icon: "externaldrive.badge.icloud", page: .backup),
+            pageRow("走进东大", icon: "building.columns", page: .explore),
+            pageRow("关于 NEU-Lumen", icon: "info.circle", page: .about)
         ]
         let status = account.isEmpty ? [] : [CampusListSection(rows: account)]
         return status + [
@@ -116,8 +116,8 @@ final class CampusProfileController: CampusListController {
         ]
     }
 
-    private func pageRow(_ title: String, icon: String, iconTint: UIColor? = nil, page: ProfilePage) -> CampusListRow {
-        .text(title, icon: icon, iconTint: iconTint, action: { [weak self] in self?.open(page) })
+    private func pageRow(_ title: String, icon: String, page: ProfilePage) -> CampusListRow {
+        .text(title, icon: icon, iconTint: AppTheme.interactiveTint, action: { [weak self] in self?.open(page) })
     }
 
 }
@@ -129,6 +129,10 @@ private final class ProfileSettingsController: CampusListController {
     private let page: Page
     private var heartbeatExperience: CampusHapticExperienceView?
     private var mechanicalDial: CampusMechanicalDialView?
+    private var showingCredits = false
+    private var credits: ProfileAcknowledgementsView?
+    private var aboutBrand: UIView?
+    private weak var aboutHeader: UIStackView?
     private var quickServiceCount: Int {
         get { UserDefaults.standard.object(forKey: "lumen.home.quickServiceCount") as? Int ?? 4 }
         set { UserDefaults.standard.set(newValue, forKey: "lumen.home.quickServiceCount") }
@@ -153,6 +157,11 @@ private final class ProfileSettingsController: CampusListController {
             dial.onInteractionBegan = { [weak heartbeat] in heartbeat?.stop() }
             heartbeat.onPlaybackRequested = { [weak dial] in dial?.stop() }
             let header = UIStackView(arrangedSubviews: [ProfileIdentityView.brand(), heartbeat, dial])
+            aboutHeader = header
+            aboutBrand = header.arrangedSubviews.first
+            credits = ProfileAcknowledgementsView()
+            heartbeat.onReveal = { [weak self] in self?.showCredits(true) }
+            updateCreditsButton()
             header.axis = .vertical
             header.spacing = 12
             header.isLayoutMarginsRelativeArrangement = true
@@ -193,6 +202,39 @@ private final class ProfileSettingsController: CampusListController {
 
     private func render(_ sections: [CampusListSection]) {
         apply(sections: sections, refresh: nil, scrollActivity: nil)
+    }
+
+    private func updateCreditsButton() {
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title: showingCredits ? "返回关于" : "鸣谢",
+            primaryAction: UIAction { [weak self] _ in
+                guard let self else { return }
+                self.showCredits(!self.showingCredits)
+            })
+    }
+
+    /// Keep the playback controls mounted while changing pages. Moving the heart
+    /// between navigation controllers would detach it and cancel the user's tap.
+    private func showCredits(_ visible: Bool) {
+        guard page == .about, showingCredits != visible, let aboutHeader, let aboutBrand, let credits else { return }
+        if !visible { heartbeatExperience?.stop() }
+        mechanicalDial?.stop()
+        showingCredits = visible
+        title = visible ? "鸣谢" : page.rawValue
+        updateCreditsButton()
+        UIView.performWithoutAnimation {
+            if visible {
+                aboutBrand.removeFromSuperview()
+                aboutHeader.insertArrangedSubview(credits, at: 1)
+            } else {
+                credits.removeFromSuperview()
+                aboutHeader.insertArrangedSubview(aboutBrand, at: 0)
+            }
+            render(sections)
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+            tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
+        }
+        UIAccessibility.post(notification: .screenChanged, argument: visible ? credits.prompt : aboutBrand)
     }
 
     private func openWebLogin() {
@@ -260,8 +302,19 @@ private final class ProfileSettingsController: CampusListController {
     }
 
     private var aboutPage: [CampusListSection] {
-        [
+        if showingCredits {
+            return [CampusListSection(title: "项目与许可", rows: [
+                .text("慕课解析器开源许可", icon: "doc.plaintext", action: { [weak self] in
+                    self?.navigationController?.pushViewController(ProfileLicenseController(), animated: true)
+                }),
+                .text("地图数据许可", detail: "Open Database License 1.0", icon: "map", action: {
+                    if let url = URL(string: "https://opendatacommons.org/licenses/odbl/1-0/") { UIApplication.shared.open(url) }
+                })
+            ])]
+        }
+        return [
             CampusListSection(title: "关于", rows: [
+                .text("鸣谢", icon: "heart", action: { [weak self] in self?.showCredits(true) }),
                 .text("版本", detail: profileVersion),
                 .text("数据来源", detail: "东北大学一号通门户"),
                 .text("GitHub 仓库", detail: "ZHT0711/NEU-Lumen", icon: "link", action: {
@@ -274,6 +327,70 @@ private final class ProfileSettingsController: CampusListController {
             ])
         ]
     }
+}
+
+private final class ProfileAcknowledgementsView: UIView {
+    let prompt = UILabel()
+
+    init() {
+        super.init(frame: .zero)
+        AppTheme.styleSectionCard(self)
+        prompt.text = "喜欢我的项目吗"
+        prompt.font = AppTheme.font(.title2, weight: .bold)
+        prompt.accessibilityTraits = .header
+        prompt.adjustsFontForContentSizeCategory = true
+        prompt.numberOfLines = 0
+        let note = UILabel()
+        note.text = "谢谢你使用 Lumen。每一份课表截图、每一条报错和每一个建议，都让它更贴近东大的日常。"
+        note.font = .preferredFont(forTextStyle: .subheadline)
+        note.adjustsFontForContentSizeCategory = true
+        note.textColor = .secondaryLabel
+        note.numberOfLines = 0
+        let stack = UIStackView(arrangedSubviews: [prompt, note])
+        stack.axis = .vertical
+        stack.spacing = 9
+        stack.setCustomSpacing(16, after: note)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 20),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18)
+        ])
+        for (symbol, title, detail, link) in [
+            ("star", "NEU-Lumen", "在 GitHub 关注项目或反馈问题", "https://github.com/ZHT0711/NEU-Lumen"),
+            ("point.topleft.down.to.point.bottomright.curvepath", "Pathly", "楼内导航、教室与楼层图", "https://pathly.top"),
+            ("building.2", "NEU-Hunnan-3D", "stephenzhang0529 与贡献者 · 浑南地图资料", "https://github.com/stephenzhang0529/NEU-Hunnan-3D"),
+            ("map", "© OpenStreetMap 贡献者", "校园建筑轮廓与道路 · ODbL", "https://www.openstreetmap.org/copyright"),
+            ("books.vertical", "MOOC_reminder", "furina061006 · 慕课解析器", "https://github.com/furina061006/MOOC_reminder")
+        ] {
+            var config = UIButton.Configuration.plain()
+            config.title = title
+            config.subtitle = detail
+            config.titleAlignment = .leading
+            config.titlePadding = 3
+            config.image = UIImage(systemName: symbol)
+            config.imagePadding = 12
+            config.contentInsets = .init(top: 7, leading: 0, bottom: 7, trailing: 0)
+            config.baseForegroundColor = AppTheme.interactiveTint
+            config.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var result = attributes
+                result.foregroundColor = .secondaryLabel
+                return result
+            }
+            let button = UIButton(configuration: config, primaryAction: UIAction { _ in
+                if let url = URL(string: link) { UIApplication.shared.open(url) }
+            })
+            button.contentHorizontalAlignment = .leading
+            button.subtitleLabel?.numberOfLines = 0
+            button.accessibilityTraits.insert(.link)
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            stack.addArrangedSubview(button)
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
 }
 
 private var profileVersion: String {
