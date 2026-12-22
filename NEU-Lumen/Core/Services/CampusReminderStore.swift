@@ -119,7 +119,14 @@ final class CampusReminderStore {
         await refreshAuthorization()
         guard accountKey == owner, generation == epoch, request == token, !Task.isCancelled else { return }
         guard preferences.enabled, authorized else { upcoming = []; await cancelPending(); return }
-        var candidates = snapshot.planned + personal.map(\.candidate)
+        // A partial refresh can carry an older copy of upcoming. Only the current
+        // personal record can authorize a math reminder after an edit or deletion.
+        var candidates = snapshot.planned.filter { !$0.isPersonalMath }
+        candidates += personal.compactMap { reminder in
+            let item = reminder.candidate
+            if item.isPersonalMath, let source = reminder.mathExam, reminder.date >= source.reminderDeadline { return nil }
+            return item
+        }
         var changesToCommit: [String: CampusReminderChange] = [:]
         for change in snapshot.changes where preferences.allows(change.kind) {
             guard now.timeIntervalSince(change.updatedAt) >= -60, now.timeIntervalSince(change.updatedAt) < 1800 else { continue }
@@ -183,11 +190,15 @@ final class CampusReminderStore {
                 guard accountKey == owner, generation == epoch, request == token, !Task.isCancelled else {
                     if accountKey != owner || generation != epoch || !preferences.allows(item.kind) {
                         center.removePendingNotificationRequests(withIdentifiers: [identifier])
+                    } else if item.isPersonalMath, !unchanged {
+                        await reconcileLateMathRequest(item, identifier: identifier)
                     }
                     return
                 }
-                if let index = history.firstIndex(where: { $0.id == item.id }) { item.read = history[index].read; history[index] = item }
-                else { history.append(item) }
+                if let index = history.firstIndex(where: { $0.id == item.id }) {
+                    if !item.isPersonalMath || history[index].fireAt == item.fireAt { item.read = history[index].read }
+                    history[index] = item
+                } else { history.append(item) }
             } catch { message = "部分提醒未能安排：" + error.localizedDescription }
         }
         let future = history.filter { !$0.cancelled && $0.fireAt > now }
@@ -212,11 +223,44 @@ final class CampusReminderStore {
         }
     }
     func add(_ reminder: CampusPersonalReminder) {
-        if let index = personal.firstIndex(where: { $0.id == reminder.id }) { personal[index] = reminder }
-        else { personal.append(reminder) }
+        if let index = personal.firstIndex(where: { $0.id == reminder.id }) {
+            let previous = personal[index]
+            if previous.candidate.isPersonalMath && previous.date != reminder.date {
+                cancelMathSchedule(previous.candidate)
+            }
+            personal[index] = reminder
+        } else { personal.append(reminder) }
         persist()
     }
-    func removePersonal(_ id: String) { personal.removeAll { $0.id == id }; persist() }
+    func removePersonal(_ id: String) {
+        if let item = personal.first(where: { $0.id == id })?.candidate, item.isPersonalMath {
+            cancelMathSchedule(item)
+        }
+        personal.removeAll { $0.id == id }
+        persist()
+    }
+    private func cancelMathSchedule(_ item: CampusReminderCandidate) {
+        request = UUID()
+        upcoming.removeAll { $0.id == item.id }
+        for index in history.indices where history[index].id == item.id && history[index].fireAt > Date() {
+            history[index].cancelled = true
+        }
+        center.removePendingNotificationRequests(withIdentifiers: [notificationID(item.id, owner: accountKey)])
+    }
+    private func reconcileLateMathRequest(_ item: CampusReminderCandidate, identifier: String) async {
+        guard let current = personal.first(where: { $0.candidate.id == item.id }) else {
+            center.removePendingNotificationRequests(withIdentifiers: [identifier])
+            return
+        }
+        guard current.date != item.fireAt else { return }
+        // A late OS add can overwrite a newer request even after this task was
+        // cancelled. Reconcile the current owner's records, never the old snapshot.
+        let owner = accountKey, epoch = generation
+        await Task { @MainActor [weak self] in
+            guard let self, self.accountKey == owner, self.generation == epoch else { return }
+            await self.refreshPersonalSchedule()
+        }.value
+    }
     func markAllRead() { for index in history.indices { history[index].read = true }; persist() }
     func clearOpenRequest() { openRequest = nil }
     func open(_ item: CampusReminderCandidate) { handle(account: accountKey, record: item.id, destination: item.destination, action: "OPEN") }
@@ -227,11 +271,24 @@ final class CampusReminderStore {
         }
         guard account == accountKey else { return }
         let savedIndex = history.firstIndex { $0.id == record }
-        if let index = savedIndex {
+        // A delivered notification can still carry the same ID after the user reschedules it.
+        if let index = savedIndex, !history[index].isPersonalMath || history[index].fireAt <= Date() {
             history[index].read = true
             if action == "SNOOZE_10" {
                 let item = history[index]
-                add(.init(title: item.title, body: item.body, date: Date().addingTimeInterval(600), kind: item.kind, destination: item.snoozeDestination))
+                let later = Date().addingTimeInterval(600)
+                if item.isPersonalMath {
+                    if let original = personal.first(where: { $0.candidate.id == item.id }),
+                       original.date == item.fireAt, !item.cancelled,
+                       original.mathExam.map({ later < $0.reminderDeadline }) ?? true {
+                        add(.init(title: item.title, body: item.body, date: later,
+                                  destination: item.snoozeDestination, mathExam: original.mathExam))
+                    } else {
+                        message = "机考提醒已变更、删除或超过可提醒时间，未能延后。"
+                    }
+                } else {
+                    add(.init(title: item.title, body: item.body, date: later, kind: item.kind, destination: item.snoozeDestination))
+                }
             }
         }
         if action == "OPEN" {

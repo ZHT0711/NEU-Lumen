@@ -131,4 +131,27 @@ let updatedSource = CampusReminderPolicy.reconciled([], previous: [retained], re
 precondition(updatedSource.isEmpty, "A successfully read empty schedule must cancel obsolete reminders")
 var fired = soon; fired.fireAt = now.addingTimeInterval(-1)
 precondition(CampusReminderPolicy.reconciled([soon], previous: [], readySources: [], history: [fired], preferences: preferences, now: now).isEmpty)
+
+// Version 1 personal reminders carried no original portal date or kind.
+let oldMathJSON = #"{"id":"math.legacy","title":"机考","body":"旧备注","date":0,"kind":"custom","destination":"math-exams"}"#
+let oldMath = try JSONDecoder().decode(CampusPersonalReminder.self, from: Data(oldMathJSON.utf8))
+precondition(oldMath.candidate.id == "personal:math.legacy")
+func personalPlan(_ records: [CampusPersonalReminder], history: [CampusReminderCandidate],
+                  previous: [CampusReminderCandidate] = []) -> [CampusReminderCandidate] {
+    CampusReminderPolicy.reconciled(records.map(\.candidate), previous: previous, readySources: [],
+                                    history: history, preferences: preferences, now: now)
+}
+var rescheduled = oldMath
+rescheduled.date = now.addingTimeInterval(1800)
+precondition(personalPlan([oldMath], history: [oldMath.candidate]).isEmpty, "An unchanged fired reminder must stay fired")
+precondition(personalPlan([rescheduled, rescheduled], history: [oldMath.candidate]) == [rescheduled.candidate],
+             "One future math reminder should survive a prior firing of the same record")
+precondition(personalPlan([], history: [oldMath.candidate], previous: [rescheduled.candidate]).isEmpty,
+             "Deleting a rescheduled math reminder must remove its pending candidate")
+var ordinary = oldMath
+ordinary.destination = "reminders"
+var changedOrdinary = ordinary
+changedOrdinary.date = rescheduled.date
+precondition(personalPlan([changedOrdinary], history: [ordinary.candidate]).isEmpty,
+             "Ordinary custom reminders keep their original ID-based deduplication")
 print("Reminders: source switches, chronological cap, deduplication, school quiet hours, unshifted deadlines, distant personal reminders and safe routes passed")

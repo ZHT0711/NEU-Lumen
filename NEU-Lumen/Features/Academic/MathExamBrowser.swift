@@ -26,6 +26,7 @@ private final class MathExamWebController: UIViewController, WKNavigationDelegat
     private let webView: WKWebView
     private let onRead: ([MathExamPortal.Event]) -> Void
     private var reading: Task<Void, Never>?
+    private var activeNavigation: WKNavigation?
     private var revision = 0
 
     init(viaGateway: Bool, website: WKWebsiteDataStore, onRead: @escaping ([MathExamPortal.Event]) -> Void) {
@@ -51,6 +52,7 @@ private final class MathExamWebController: UIViewController, WKNavigationDelegat
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: "读取本页", primaryAction: UIAction { [weak self] _ in
             self?.read()
         })
+        navigationItem.rightBarButtonItem?.isEnabled = false
         toolbarItems = [
             UIBarButtonItem(title: "网站首页", primaryAction: UIAction { [weak self] _ in self?.load("") }),
             .flexibleSpace(),
@@ -68,6 +70,7 @@ private final class MathExamWebController: UIViewController, WKNavigationDelegat
         guard let direct = URL(string: path, relativeTo: MathExamPortal.home)?.absoluteURL else { return }
         let target = viaGateway ? URL(string: WebVPN.wrap(direct.absoluteString)) : direct
         guard let target, allows(target) else { return }
+        invalidateRead()
         webView.load(URLRequest(url: target))
     }
 
@@ -84,19 +87,39 @@ private final class MathExamWebController: UIViewController, WKNavigationDelegat
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        revision &+= 1
-        reading?.cancel()
-        navigationItem.rightBarButtonItem?.isEnabled = false
+        activeNavigation = navigation
+        invalidateRead()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard navigation === activeNavigation else { return }
+        activeNavigation = nil
+        navigationItem.prompt = "登录后选择科目，或展开“我的考试”中的场次"
         navigationItem.rightBarButtonItem?.isEnabled = true
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled {
-            explain("未能打开学校网站。请检查校园网或 WebVPN，也可以返回手动设置提醒。")
-        }
+        navigationFailed(navigation, error: error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        navigationFailed(navigation, error: error)
+    }
+
+    private func navigationFailed(_ navigation: WKNavigation?, error: Error) {
+        guard navigation === activeNavigation else { return }
+        activeNavigation = nil
+        invalidateRead()
+        if (error as? URLError)?.code == .cancelled { return }
+        navigationItem.prompt = "加载失败，请重试或返回手动添加"
+        explain("未能打开学校网站。请检查校园网或 WebVPN，点下方按钮重新加载，或返回手动设置提醒。")
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        activeNavigation = nil
+        invalidateRead()
+        navigationItem.prompt = "网页已停止，请重新打开网站"
+        explain("学校网页已停止运行。请点“网站首页”重新打开，或返回手动添加提醒。")
     }
 
     private func read() {
@@ -119,7 +142,11 @@ private final class MathExamWebController: UIViewController, WKNavigationDelegat
             guard let self, !Task.isCancelled, version == self.revision else { return }
             self.navigationItem.rightBarButtonItem?.isEnabled = true
             guard webView.url == url, !webView.isLoading, self.viewIfLoaded?.window != nil else { return }
-            let events = MathExamPortal.events(raw as? [[String: String]] ?? [], on: page)
+            guard let rows = raw as? [[String: String]] else {
+                self.explain("读取学校页面失败，请重新加载后再试，或返回手动添加提醒。")
+                return
+            }
+            let events = MathExamPortal.events(rows, on: page)
             guard !events.isEmpty else {
                 self.explain("本页没有可识别的日期。请等待加载完成，选择科目或展开已约考试后再试。也可以返回手动添加。")
                 return
@@ -135,10 +162,16 @@ private final class MathExamWebController: UIViewController, WKNavigationDelegat
         present(alert, animated: true)
     }
 
-    func stop() {
+    private func invalidateRead() {
         revision &+= 1
         reading?.cancel()
         reading = nil
+        navigationItem.rightBarButtonItem?.isEnabled = false
+    }
+
+    func stop() {
+        activeNavigation = nil
+        invalidateRead()
         webView.navigationDelegate = nil
         webView.stopLoading()
     }

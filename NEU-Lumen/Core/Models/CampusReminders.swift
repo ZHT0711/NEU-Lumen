@@ -103,6 +103,10 @@ struct CampusReminderCandidate: Identifiable, Codable, Equatable {
 
     var url: URL { Self.openURL(id: id, kind: kind, destination: destination) }
 
+    var isPersonalMath: Bool {
+        kind == .custom && destination == MathExamReminderSource.destination && sourceKey == "personal"
+    }
+
     // Timed records have always ended in :eventSeconds:leadMinutes. Strip from
     // the right so a platform's own ID can contain punctuation, including colons.
     static func assignmentTarget(record: String, destination: String) -> AssignmentTarget? {
@@ -156,6 +160,23 @@ struct CampusReminderSnapshot: Equatable {
     var confirmedAssignments: Set<String> = []
 }
 
+/// Preserve the original constraint independently of the user's editable title, note and alarm time.
+struct MathExamReminderSource: Codable, Equatable {
+    static let destination = "math-exams"
+    enum Kind: String, Codable {
+        case first = "可选首日"
+        case last = "可选末日"
+        case booked = "已约考试"
+        var includesTime: Bool { self == .booked }
+    }
+    let kind: Kind
+    let date: Date
+    var reminderDeadline: Date {
+        if kind.includesTime { return date }
+        return CampusReminderPolicy.calendar.dateInterval(of: .day, for: date)?.end ?? date
+    }
+}
+
 struct CampusPersonalReminder: Identifiable, Codable, Equatable {
     var id = UUID().uuidString
     var title: String
@@ -163,6 +184,7 @@ struct CampusPersonalReminder: Identifiable, Codable, Equatable {
     var date: Date
     var kind: CampusReminderKind = .custom
     var destination = "reminders"
+    var mathExam: MathExamReminderSource? = nil
     var candidate: CampusReminderCandidate {
         .init(id: "personal:" + id, kind: kind, title: title, body: body, fireAt: date, destination: destination, sourceKey: "personal")
     }
@@ -231,7 +253,13 @@ enum CampusReminderPolicy {
             }
             return true
         }
-        let fired = Set(history.filter { !$0.cancelled && $0.fireAt <= now }.map(\.id))
-        return planned((incoming + retained).filter { !fired.contains($0.id) }, preferences: preferences, now: now)
+        let fired = Dictionary(grouping: history.filter { !$0.cancelled && $0.fireAt <= now }, by: \.id)
+        let eligible = (incoming + retained).filter { item in
+            guard let earlier = fired[item.id] else { return true }
+            // Math imports keep a stable ID when explicitly moved to another minute.
+            // Unchanged occurrences and every other source retain fired-ID suppression.
+            return item.isPersonalMath && earlier.allSatisfy { $0.isPersonalMath && $0.fireAt < item.fireAt }
+        }
+        return planned(eligible, preferences: preferences, now: now)
     }
 }
