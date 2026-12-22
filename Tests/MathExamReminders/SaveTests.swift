@@ -1,7 +1,19 @@
 import Foundation
 
 private final class WKNavigation {}
-private final class WKWebView {}
+private enum WebVPN { static func unwrap(_ url: URL) -> URL? { url } }
+@MainActor private final class WKWebView {
+    enum World { case defaultClient }
+    var url: URL? = MathExamPortal.home.appendingPathComponent("main/xkxt/ViewExam")
+    var isLoading = false
+    var rows: [[String: String]] = []
+    var duringRead: (() -> Void)?
+    func callAsyncJavaScript(_ script: String, arguments: [String: String], in frame: Any?, contentWorld: World) async throws -> Any? {
+        precondition(script == MathExamPortal.readVisible && arguments["mode"] == "booked")
+        duringRead?()
+        return rows
+    }
+}
 @MainActor private final class NavigationProbe {
     private final class Button { var isEnabled = true }
     private final class NavigationItem {
@@ -9,6 +21,13 @@ private final class WKWebView {}
         var rightBarButtonItem: Button? = Button()
     }
     private let navigationItem = NavigationItem()
+    private struct View { let window = true }
+    private let viewIfLoaded: View? = View()
+    private let viaGateway = false
+    private let webView = WKWebView()
+    private var lastRead: [MathExamPortal.Event]?
+    private func allows(_ url: URL) -> Bool { MathExamPortal.isSchoolSite(url) }
+    private func onRead(_ events: [MathExamPortal.Event]) { lastRead = events }
     private var revision = 0
     private var activeNavigation: WKNavigation?
     private var reading: Task<Void, Never>?
@@ -16,8 +35,8 @@ private final class WKWebView {}
     private func explain(_ text: String) { messages.append(text) }
     // Browser callbacks
 
-    func run() {
-        let view = WKWebView(), first = WKNavigation(), next = WKNavigation()
+    func run() async {
+        let view = webView, first = WKNavigation(), next = WKNavigation()
         let button = navigationItem.rightBarButtonItem!
         let inFlight = Task<Void, Never> {}
         reading = inFlight
@@ -37,6 +56,24 @@ private final class WKWebView {}
         webView(view, didStartProvisionalNavigation: next)
         webView(view, didFailProvisionalNavigation: next, withError: URLError(.cancelled))
         precondition(!button.isEnabled && messages.count == 2)
+        webView(view, didStartProvisionalNavigation: first)
+        webView(view, didFinish: first)
+        let booking = ["title": "合成场次", "day": "2028-02-29", "start": "09:00", "end": "10:00"]
+        view.rows = [booking]
+        read()
+        await reading?.value
+        precondition(lastRead?.count == 1 && button.isEnabled)
+        view.rows = []
+        read()
+        await reading?.value
+        precondition(lastRead?.isEmpty == true && messages.count == 3 && button.isEnabled,
+                     "Rereading an empty page after cancellation must clear the previous import choices")
+        view.rows = [booking]
+        view.duringRead = { [weak self] in self?.webView(view, didStartProvisionalNavigation: next) }
+        read()
+        await reading?.value
+        view.duringRead = nil
+        precondition(lastRead?.isEmpty == true && !button.isEnabled, "A late result crossed a navigation")
     }
 }
 
@@ -86,11 +123,19 @@ private final class WKWebView {}
 
 @main private enum SaveTests {
     @MainActor static func main() async {
-        NavigationProbe().run()
+        let navigation = NavigationProbe()
+        await navigation.run()
         let store = CampusReminderStore()
         let range = ["title": "线代/第一单元", "first": "2027-03-01", "last": "2027-03-04"]
         let dates = MathExamPortal.events([range, range], on: .selection)
         precondition(dates.map(\.kind) == [.first, .last])
+        let sameDay = MathExamPortal.events([["title": "闰日", "first": "2028-02-29", "last": "2028-02-29"]], on: .selection)
+        precondition(sameDay.map(\.kind) == [.first, .last] && sameDay[0].id != sameDay[1].id)
+        for event in sameDay {
+            precondition(event.source.reminderDeadline == ISO8601DateFormatter().date(from: "2028-02-29T16:00:00Z"))
+            precondition(event.suggestedFire(now: event.source.reminderDeadline.addingTimeInterval(-61)) ==
+                         event.source.reminderDeadline.addingTimeInterval(-60))
+        }
         for title in ["", "暂无数据", "请选择科目"] {
             var placeholder = range
             placeholder["title"] = title
@@ -117,6 +162,13 @@ private final class WKWebView {}
 
         let session = MathExamPortal.events([["title": "高数 · 试卷甲", "day": "2027-03-01", "start": "09:00", "end": "11:00"]],
                                             on: .booked)[0]
+        let exact = MathExamPortal.events([["day": "2027-03-01", "start": "09:00:30", "end": "09:00:31"]], on: .booked)[0]
+        precondition(exact.source.reminderDeadline == session.date.addingTimeInterval(30))
+        precondition(exact.suggestedFire(now: session.date.addingTimeInterval(-1)) == session.date)
+        precondition(exact.suggestedFire(now: session.date) == nil)
+        for invalid in ["24:00", "09:60", "09:00:60", "11:00", "12:00"] {
+            precondition(MathExamPortal.events([["day": "2027-03-01", "start": invalid, "end": "11:00"]], on: .booked).isEmpty)
+        }
         var booked = MathReminderDraft.imported(session, fire: session.date)
         await store.check(booked, ["invalid"], "开考前")
         booked.fire = session.suggestedFire(now: store.now)!
@@ -129,6 +181,24 @@ private final class WKWebView {}
         var reopened = MathReminderDraft.editing(reopenedBooking, events: [])
         reopened.fire = session.date
         await store.check(reopened, ["invalid"], "开考前")
+        // Old records have only an import ID and editable fields. A matching
+        // fresh page can restore the cutoff even if the user changed both fields.
+        let legacyStore = CampusReminderStore()
+        var old = reopenedBooking
+        old.title = "改过的名称"
+        old.body = "2029年12月31日 20:00"
+        old.mathExam = nil
+        let oldData = try! JSONEncoder().encode(old)
+        precondition(!String(decoding: oldData, as: UTF8.self).contains("mathExam"))
+        let legacy = try! JSONDecoder().decode(CampusPersonalReminder.self, from: oldData)
+        legacyStore.personal = [legacy]
+        precondition(MathReminderDraft.editing(legacy, events: dates).event == nil)
+        var recovered = MathReminderDraft.editing(legacy, events: dates + [session])
+        recovered.fire = session.date
+        await legacyStore.check(recovered, ["invalid"], "开考前")
+        recovered.fire = session.date.addingTimeInterval(-1800)
+        await legacyStore.check(recovered, ["authorize", "add", "plan", "accepted", "saved"], "08:30")
+        precondition(legacyStore.personal.count == 1 && legacyStore.personal[0].mathExam == session.source)
         let deleted = CampusReminderStore()
         deleted.personal = [reopenedBooking]
         deleted.afterAuthorization = { [weak deleted] in deleted?.personal.removeAll() }

@@ -107,7 +107,8 @@ enum MathExamPortal {
         if (match) rows.push({title: title.slice(0,100), first: match[1], last: match[2]});
       }
     } else if (mode === 'booked') {
-      const inactive = /已过期|已撤销|已取消/;
+      // 撤销 and 取消预约 can be action labels on a valid booking.
+      const inactive = /已(?:过期|撤销|取消|失效|作废|结束)|(?:^|[\s:：])(?:失效|作废|无效|过期)(?=$|\s)/;
       function session(title, place, value) {
         const m = value.match(/^(20\d\d-\d{1,2}-\d{1,2})\s+(\d{1,2}:\d\d(?::\d\d)?)\s*[-–—~至]\s*(\d{1,2}:\d\d(?::\d\d)?)$/);
         if (m) rows.push({title: title.slice(0,100), place: place.slice(0,100), day: m[1], start: m[2], end: m[3]});

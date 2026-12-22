@@ -127,6 +127,19 @@ moved.id = "mooc.course.1:quiz:2345:15"
 let replaced = CampusReminderPolicy.reconciled([moved], previous: [submitted, unread], readySources: [],
     confirmedAssignments: ["mooc.course.1:quiz"], history: [], preferences: preferences, now: now)
 precondition(Set(replaced.map(\.id)) == [moved.id, unread.id], "Rescheduling must not leave a stale deadline")
+// The platform is still partial, but a user can change the reminder lead for a retained task.
+func cgReminder(_ lead: Int) -> CampusReminderCandidate {
+    var value = CampusReminderPolicy.timed(id: "cg.cached", kind: .assignment, title: "实验", body: "",
+                                          event: now.addingTimeInterval(3 * 86400), lead: lead, destination: "learning")
+    value.sourceKey = "assignment:NEUCSECG"
+    return value
+}
+let revised = CampusReminderPolicy.reconciled([cgReminder(30), cgReminder(1440)], previous: [cgReminder(120), unread],
+    readySources: [], confirmedAssignments: [], history: [], preferences: preferences, now: now)
+precondition(revised == [unread, cgReminder(1440), cgReminder(30)], "Replacing a cached task's lead must not double its alerts")
+let snoozeOnly = CampusReminderPolicy.reconciled([snoozed.candidate], previous: [submitted], readySources: [],
+    confirmedAssignments: [], history: [], preferences: preferences, now: now)
+precondition(snoozeOnly == [submitted, snoozed.candidate], "A personal snooze cannot supersede a platform deadline")
 let updatedSource = CampusReminderPolicy.reconciled([], previous: [retained], readySources: ["week:synthetic"], history: [], preferences: preferences, now: now)
 precondition(updatedSource.isEmpty, "A successfully read empty schedule must cancel obsolete reminders")
 var fired = soon; fired.fireAt = now.addingTimeInterval(-1)

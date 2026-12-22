@@ -147,11 +147,10 @@ private final class MathExamWebController: UIViewController, WKNavigationDelegat
                 return
             }
             let events = MathExamPortal.events(rows, on: page)
-            guard !events.isEmpty else {
-                self.explain("本页没有可识别的日期。请等待加载完成，选择科目或展开已约考试后再试。也可以返回手动添加。")
-                return
-            }
             self.onRead(events)
+            if events.isEmpty {
+                self.explain("本页没有可识别的日期。请等待加载完成，选择科目或展开已约考试后再试。也可以返回手动添加。")
+            }
         }
     }
 

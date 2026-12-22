@@ -117,7 +117,7 @@ struct MathExamReminderView: View {
                 guard current, self.epoch == epoch, self.website === website, browsing else { return }
                 events = rows
                 message = nil
-                browsing = false
+                if !rows.isEmpty { browsing = false }
             }
         }
         .sheet(item: $draft) { value in

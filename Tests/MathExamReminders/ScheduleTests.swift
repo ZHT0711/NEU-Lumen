@@ -28,18 +28,25 @@ private struct UNNotificationRequest {
     struct Settings { let authorizationStatus: UNAuthorizationStatus = .authorized }
     var pending: [String: UNNotificationRequest] = [:]
     var actions: [String] = []
-    var beforeAdd: (() async -> Void)?
+    var beforeAdd: (() async throws -> Void)?
+    var afterAdd: (() async -> Void)?
+    var afterRead: (() async -> Void)?
     func notificationSettings() async -> Settings { Settings() }
     func deliveredNotifications() async -> [Delivered] { [] }
     func removeDeliveredNotifications(withIdentifiers ids: [String]) {}
-    func pendingNotificationRequests() async -> [UNNotificationRequest] { Array(pending.values) }
+    func pendingNotificationRequests() async -> [UNNotificationRequest] {
+        let result = Array(pending.values)
+        await afterRead?()
+        return result
+    }
     func removePendingNotificationRequests(withIdentifiers ids: [String]) {
         for id in ids where pending.removeValue(forKey: id) != nil { actions.append("remove") }
     }
     func add(_ request: UNNotificationRequest) async throws {
-        await beforeAdd?()
+        try await beforeAdd?()
         pending[request.identifier] = request
         actions.append("add")
+        await afterAdd?()
     }
 }
 @MainActor private final class CampusReminderStore {
@@ -53,15 +60,161 @@ private struct UNNotificationRequest {
 }
 
 @main private enum ScheduleTests {
+    @MainActor static func checkCoursework(_ date: Date) async {
+        let key = "assignment:NEUCSECG"
+        var original = CampusReminderPolicy.timed(id: "cg.lab", kind: .assignment, title: "实验", body: "一号楼",
+                                                event: date, lead: 120, destination: "learning")
+        original.sourceKey = key
+        let initial = CampusReminderSnapshot(planned: [original], readySources: [key])
+        enum Change: CaseIterable { case submitted, lead, privacy, returned, lateFailure, concurrentRead }
+        for change in Change.allCases {
+            let center = UNUserNotificationCenter()
+            let store = CampusReminderStore(center: center, defaults: UserDefaults())
+            await store.activate(account: "A")
+            store.preferences.enabled = true
+            var newest = original
+            var paused: CheckedContinuation<Void, Never>?
+            var refresh: Task<Void, Never>?
+            center.beforeAdd = {
+                center.beforeAdd = nil
+                switch change {
+                case .submitted:
+                    await store.apply(.init(confirmedAssignments: ["cg.lab"]))
+                    return
+                case .lead:
+                    newest = CampusReminderPolicy.timed(id: "cg.lab", kind: .assignment, title: "实验", body: "一号楼",
+                                                        event: date, lead: 30, destination: "learning")
+                    newest.sourceKey = key
+                case .privacy:
+                    store.preferences.detailsOnLockScreen = false
+                    store.preferences.sound = false
+                case .returned:
+                    await store.activate(account: nil)
+                    await store.activate(account: "A")
+                    newest.body = "二号楼"
+                case .lateFailure:
+                    await store.activate(account: "B")
+                    throw URLError(.timedOut)
+                case .concurrentRead:
+                    // The new read has a snapshot of the OS queue from before the old write.
+                    center.afterRead = {
+                        center.afterRead = nil
+                        await withCheckedContinuation { paused = $0 }
+                    }
+                    refresh = Task { @MainActor in await store.apply(.init(readySources: [key])) }
+                    while paused == nil { await Task.yield() }
+                    return
+                }
+                await store.apply(.init(planned: [newest], readySources: [key]))
+            }
+            await store.apply(initial)
+            paused?.resume()
+            await refresh?.value
+            precondition(store.message == nil, "A late failure must not leak into the new account")
+            switch change {
+            case .submitted, .concurrentRead, .lateFailure:
+                precondition(center.pending.isEmpty && store.upcoming.isEmpty, "A late write cannot revive a cancelled task")
+            default:
+                precondition(center.pending.count == 1 && store.upcoming == [newest] && store.history == [newest])
+                let content = center.pending.values.first!.content
+                precondition(content.userInfo["record"] as? String == newest.id)
+                if change == .privacy { precondition(content.body != original.body && content.sound == nil) }
+                else { precondition(content.body == newest.body) }
+            }
+        }
+    }
+
+    @MainActor static func checkLateWrites(_ exam: CampusPersonalReminder) async {
+        enum Change: CaseIterable {
+            case note, hiddenDetails, switchAccount, switchBack, fullQueue, lateError, lateCallback, failedReplacement
+        }
+        for change in Change.allCases {
+            let center = UNUserNotificationCenter()
+            let store = CampusReminderStore(center: center, defaults: UserDefaults())
+            await store.activate(account: "A")
+            store.preferences.enabled = true
+            store.add(exam)
+            var latest = exam
+            center.beforeAdd = {
+                center.beforeAdd = nil
+                switch change {
+                case .note, .failedReplacement:
+                    latest.body = "机房已改至 202"
+                    store.add(latest)
+                case .lateCallback:
+                    // The old request was already applied, only its completion is late.
+                    center.afterAdd = {
+                        center.afterAdd = nil
+                        latest.date = exam.date.addingTimeInterval(60)
+                        store.add(latest)
+                        await store.refreshPersonalSchedule()
+                        center.beforeAdd = { throw URLError(.timedOut) }
+                    }
+                    return
+                case .hiddenDetails:
+                    store.preferences.detailsOnLockScreen = false
+                    store.preferences.sound = false
+                case .switchAccount, .switchBack, .lateError:
+                    await store.activate(account: "B")
+                    if change == .lateError { throw URLError(.timedOut) }
+                    if change == .switchBack { await store.activate(account: "A") }
+                    store.preferences.enabled = true
+                    latest.date = exam.date.addingTimeInterval(60)
+                    store.add(latest)
+                case .fullQueue:
+                    for index in 0..<CampusReminderPolicy.maximumPending {
+                        store.add(.init(id: "other.\(index)", title: "先提醒", date: exam.date.addingTimeInterval(-120)))
+                    }
+                }
+                await store.refreshPersonalSchedule()
+                if change == .failedReplacement { center.beforeAdd = { throw URLError(.timedOut) } }
+            }
+            await store.refreshPersonalSchedule()
+            let pending = center.pending.values.filter { ($0.content.userInfo["destination"] as? String) == exam.destination }
+            switch change {
+            case .lateError:
+                precondition(store.accountKey == "B" && store.message == nil && pending.isEmpty,
+                             "A rejected request from the previous account must not change the active account")
+            case .fullQueue:
+                precondition(pending.isEmpty && center.pending.count == CampusReminderPolicy.maximumPending,
+                             "A late request must respect a newer selection at capacity")
+            case .failedReplacement:
+                precondition(pending.isEmpty && !store.history.contains(latest.candidate) && store.message != nil,
+                             "A failed repair must not leave an obsolete request or claim success")
+                precondition(store.upcoming == [latest.candidate] && store.personal == [latest])
+                center.beforeAdd = nil
+                await store.refreshPersonalSchedule()
+                precondition(center.pending.count == 1 && center.pending.values.first?.content.body == latest.body &&
+                             store.history == [latest.candidate], "Retry must restore only the edited reminder")
+            default:
+                if change == .lateCallback {
+                    precondition(center.actions == ["add", "remove", "add"] && store.message == nil,
+                                 "A late callback must leave an already-correct request alone")
+                }
+                precondition(pending.count == 1 && store.upcoming == [latest.candidate] && store.history == [latest.candidate])
+                let request = pending[0]
+                precondition((request.content.userInfo["account"] as? String) == store.accountKey)
+                precondition((request.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() == latest.date)
+                if change == .hiddenDetails {
+                    precondition(request.content.title != latest.title && request.content.sound == nil)
+                } else {
+                    precondition(request.content.body == latest.body, "A late write reverted the edited location")
+                }
+            }
+        }
+    }
+
     @MainActor static func main() async {
         let center = UNUserNotificationCenter(), defaults = UserDefaults()
         let store = CampusReminderStore(center: center, defaults: defaults)
         await store.activate(account: "A")
         store.preferences.enabled = true
         let minute = CampusReminderPolicy.calendar.dateInterval(of: .minute, for: Date())!.start
+        await checkCoursework(minute.addingTimeInterval(86400))
         let source = MathExamReminderSource(kind: .booked, date: minute.addingTimeInterval(7200))
         var exam = CampusPersonalReminder(id: "math.test", title: "线代", date: minute.addingTimeInterval(900),
                                           destination: MathExamPortal.destination, mathExam: source)
+        await checkLateWrites(exam)
         store.add(exam)
         await store.refreshPersonalSchedule()
         let original = store.upcoming

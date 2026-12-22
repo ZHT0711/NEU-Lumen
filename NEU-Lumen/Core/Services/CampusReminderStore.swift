@@ -26,6 +26,8 @@ final class CampusReminderStore {
     private var lastAlerts: [String: Date] = [:]
     private var generation = UUID()
     private var request = UUID()
+    private var queueRevision = UUID()
+    private var authorizationRead = UUID()
     private var pendingOpen: (String, String, String)?
     private var restoring = false
     private var activated = false
@@ -83,10 +85,10 @@ final class CampusReminderStore {
         }
         restoring = false
         let token = generation
-        let pending = await center.pendingNotificationRequests()
+        let pending = await pendingRequests()
         guard generation == token else { return }
         let stale = pending.map(\.identifier).filter { $0.hasPrefix(Self.prefix) && !($0.hasPrefix(Self.prefix + key + ".") && !key.isEmpty) }
-        center.removePendingNotificationRequests(withIdentifiers: stale)
+        removeRequests(stale)
         let delivered = await center.deliveredNotifications()
         guard generation == token else { return }
         center.removeDeliveredNotifications(withIdentifiers: delivered.map { $0.request.identifier }.filter {
@@ -99,7 +101,13 @@ final class CampusReminderStore {
         }
     }
 
-    func refreshAuthorization() async { authorization = await center.notificationSettings().authorizationStatus }
+    func refreshAuthorization() async {
+        let read = UUID(), epoch = generation
+        authorizationRead = read
+        let status = await center.notificationSettings().authorizationStatus
+        guard generation == epoch, authorizationRead == read, !Task.isCancelled else { return }
+        authorization = status
+    }
     func setEnabled(_ enabled: Bool) async {
         if enabled {
             let owner = accountKey, epoch = generation
@@ -113,15 +121,15 @@ final class CampusReminderStore {
     }
 
     func apply(_ snapshot: CampusReminderSnapshot, now: Date = Date()) async {
+        guard !Task.isCancelled, !accountKey.isEmpty else { return }
         let owner = accountKey, epoch = generation, token = UUID()
         request = token
-        guard !owner.isEmpty else { return }
         await refreshAuthorization()
         guard accountKey == owner, generation == epoch, request == token, !Task.isCancelled else { return }
         guard preferences.enabled, authorized else { upcoming = []; await cancelPending(); return }
         // A partial refresh can carry an older copy of upcoming. Only the current
         // personal record can authorize a math reminder after an edit or deletion.
-        var candidates = snapshot.planned.filter { !$0.isPersonalMath }
+        var candidates = snapshot.planned.filter { $0.sourceKey != "personal" }
         candidates += personal.compactMap { reminder in
             let item = reminder.candidate
             if item.isPersonalMath, let source = reminder.mathExam, reminder.date >= source.reminderDeadline { return nil }
@@ -150,10 +158,10 @@ final class CampusReminderStore {
         let replacedChanges = Set(candidates.filter { $0.id.hasPrefix("change:") }.compactMap(\.sourceKey))
         let selected = CampusReminderPolicy.reconciled(candidates, previous: upcoming, readySources: snapshot.readySources.union(replacedChanges),
             confirmedAssignments: snapshot.confirmedAssignments, history: history, preferences: preferences, now: now)
-        let pending = await center.pendingNotificationRequests()
+        let pending = await pendingRequests()
         guard accountKey == owner, generation == epoch, request == token, !Task.isCancelled else { return }
         let selectedIDs = Set(selected.map { notificationID($0.id, owner: owner) })
-        center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier).filter {
+        removeRequests(pending.map(\.identifier).filter {
             $0.hasPrefix(Self.prefix + owner + ".") && !selectedIDs.contains($0)
         })
         let selectedRawIDs = Set(selected.map(\.id))
@@ -168,38 +176,30 @@ final class CampusReminderStore {
         for var item in selected {
             guard accountKey == owner, generation == epoch, request == token, !Task.isCancelled else { return }
             let identifier = notificationID(item.id, owner: owner)
-            let content = UNMutableNotificationContent()
-            content.title = preferences.detailsOnLockScreen ? item.title : "校园提醒 · " + item.kind.title
-            content.body = preferences.detailsOnLockScreen ? item.body : "打开 NEU-Lumen 查看详情。"
-            content.categoryIdentifier = Self.category
-            content.threadIdentifier = Self.prefix + item.kind.rawValue
-            content.userInfo = ["account": owner, "record": item.id, "destination": item.destination]
-            if preferences.sound { content.sound = .default }
-            let components = CampusReminderPolicy.calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: item.fireAt)
-            var dated = components; dated.timeZone = CampusReminderPolicy.calendar.timeZone
-            do {
-                let existing = existingRequests[identifier]
-                let existingDate = (existing?.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate()
-                let sameTime = existingDate.map { abs($0.timeIntervalSince(item.fireAt)) < 1 } == true
-                let unchanged = sameTime && existing?.content.title == content.title && existing?.content.body == content.body &&
-                    (existing?.content.sound != nil) == preferences.sound && (existing?.content.userInfo["destination"] as? String) == item.destination
-                if !unchanged {
-                    try await center.add(UNNotificationRequest(identifier: identifier, content: content,
-                        trigger: UNCalendarNotificationTrigger(dateMatching: dated, repeats: false)))
+            if let outgoing = replacement(for: item, owner: owner, existing: existingRequests[identifier]) {
+                do {
+                    try await enqueue(outgoing)
+                } catch {
+                    guard accountKey == owner, generation == epoch, request == token, !Task.isCancelled else { return }
+                    // Keep the plan for retry, but do not leave obsolete content on the lock screen.
+                    removeScheduledNotification(item)
+                    message = "部分提醒未能安排：" + error.localizedDescription
+                    continue
                 }
                 guard accountKey == owner, generation == epoch, request == token, !Task.isCancelled else {
-                    if accountKey != owner || generation != epoch || !preferences.allows(item.kind) {
-                        center.removePendingNotificationRequests(withIdentifiers: [identifier])
-                    } else if item.isPersonalMath, !unchanged {
-                        await reconcileLateMathRequest(item, identifier: identifier)
-                    }
+                    // Cancellation does not undo an OS write. Repair this identifier only,
+                    // without preempting an in-progress refresh with a fresh apply().
+                    let record = item.id
+                    await Task { @MainActor [weak self] in
+                        await self?.reconcileLateRequest(record: record, owner: owner)
+                    }.value
                     return
                 }
-                if let index = history.firstIndex(where: { $0.id == item.id }) {
-                    if !item.isPersonalMath || history[index].fireAt == item.fireAt { item.read = history[index].read }
-                    history[index] = item
-                } else { history.append(item) }
-            } catch { message = "部分提醒未能安排：" + error.localizedDescription }
+            }
+            if let index = history.firstIndex(where: { $0.id == item.id }) {
+                if !item.isPersonalMath || history[index].fireAt == item.fireAt { item.read = history[index].read }
+                history[index] = item
+            } else { history.append(item) }
         }
         let future = history.filter { !$0.cancelled && $0.fireAt > now }
         let recent = history.filter { !$0.cancelled && $0.fireAt <= now }.sorted { $0.fireAt > $1.fireAt }.prefix(80)
@@ -211,56 +211,118 @@ final class CampusReminderStore {
 
     private func notificationID(_ id: String, owner: String) -> String { Self.prefix + owner + "." + Self.key(id) }
     private func cancelPending() async {
-        let owner = accountKey
-        let items = await center.pendingNotificationRequests()
-        if owner == accountKey, preferences.enabled, authorized { return }
-        center.removePendingNotificationRequests(withIdentifiers: items.map(\.identifier).filter {
+        let owner = accountKey, epoch = generation
+        let items = await pendingRequests()
+        guard owner == accountKey, generation == epoch, !preferences.enabled || !authorized else { return }
+        removeRequests(items.map(\.identifier).filter {
             owner.isEmpty ? $0.hasPrefix(Self.prefix) : $0.hasPrefix(Self.prefix + owner + ".")
         })
-        if owner == accountKey {
-            for index in history.indices where history[index].fireAt > Date() { history[index].cancelled = true }
-            upcoming = []; persist()
-        }
+        for index in history.indices where history[index].fireAt > Date() { history[index].cancelled = true }
+        upcoming = []; persist()
     }
     func add(_ reminder: CampusPersonalReminder) {
         if let index = personal.firstIndex(where: { $0.id == reminder.id }) {
             let previous = personal[index]
-            if previous.candidate.isPersonalMath && previous.date != reminder.date {
-                cancelMathSchedule(previous.candidate)
+            if previous != reminder {
+                cancelPersonalSchedule(previous.candidate)
             }
             personal[index] = reminder
         } else { personal.append(reminder) }
         persist()
     }
     func removePersonal(_ id: String) {
-        if let item = personal.first(where: { $0.id == id })?.candidate, item.isPersonalMath {
-            cancelMathSchedule(item)
+        if let item = personal.first(where: { $0.id == id })?.candidate {
+            cancelPersonalSchedule(item)
         }
         personal.removeAll { $0.id == id }
         persist()
     }
-    private func cancelMathSchedule(_ item: CampusReminderCandidate) {
+    private func cancelPersonalSchedule(_ item: CampusReminderCandidate) {
         request = UUID()
         upcoming.removeAll { $0.id == item.id }
+        removeScheduledNotification(item)
+    }
+    private func removeScheduledNotification(_ item: CampusReminderCandidate) {
         for index in history.indices where history[index].id == item.id && history[index].fireAt > Date() {
             history[index].cancelled = true
         }
-        center.removePendingNotificationRequests(withIdentifiers: [notificationID(item.id, owner: accountKey)])
+        removeRequests([notificationID(item.id, owner: accountKey)])
     }
-    private func reconcileLateMathRequest(_ item: CampusReminderCandidate, identifier: String) async {
-        guard let current = personal.first(where: { $0.candidate.id == item.id }) else {
-            center.removePendingNotificationRequests(withIdentifiers: [identifier])
-            return
+
+    private func pendingRequests() async -> [UNNotificationRequest] {
+        // A suspended OS read can return a snapshot taken before a concurrent add/remove.
+        while true {
+            let revision = queueRevision
+            let pending = await center.pendingNotificationRequests()
+            if queueRevision == revision || Task.isCancelled { return pending }
         }
-        guard current.date != item.fireAt else { return }
-        // A late OS add can overwrite a newer request even after this task was
-        // cancelled. Reconcile the current owner's records, never the old snapshot.
-        let owner = accountKey, epoch = generation
-        await Task { @MainActor [weak self] in
-            guard let self, self.accountKey == owner, self.generation == epoch else { return }
-            await self.refreshPersonalSchedule()
-        }.value
     }
+
+    private func removeRequests(_ identifiers: [String]) {
+        guard !identifiers.isEmpty else { return }
+        queueRevision = UUID()
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+    }
+
+    private func enqueue(_ notification: UNNotificationRequest) async throws {
+        defer { queueRevision = UUID() }
+        try await center.add(notification)
+    }
+
+    private func replacement(for item: CampusReminderCandidate, owner: String,
+                             existing: UNNotificationRequest?) -> UNNotificationRequest? {
+        let content = UNMutableNotificationContent()
+        content.title = preferences.detailsOnLockScreen ? item.title : "校园提醒 · " + item.kind.title
+        content.body = preferences.detailsOnLockScreen ? item.body : "打开 NEU-Lumen 查看详情。"
+        content.categoryIdentifier = Self.category
+        content.threadIdentifier = Self.prefix + item.kind.rawValue
+        content.userInfo = ["account": owner, "record": item.id, "destination": item.destination]
+        if preferences.sound { content.sound = .default }
+        if let existing, let date = (existing.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate(),
+           abs(date.timeIntervalSince(item.fireAt)) < 1,
+           existing.content.title == content.title, existing.content.body == content.body,
+           (existing.content.sound != nil) == preferences.sound,
+           existing.content.userInfo["account"] as? String == owner,
+           existing.content.userInfo["record"] as? String == item.id,
+           existing.content.userInfo["destination"] as? String == item.destination { return nil }
+        let calendar = CampusReminderPolicy.calendar
+        var components = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: item.fireAt)
+        components.timeZone = calendar.timeZone
+        return UNNotificationRequest(identifier: notificationID(item.id, owner: owner), content: content,
+            trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false))
+    }
+
+    private func reconcileLateRequest(record: String, owner: String) async {
+        let identifier = notificationID(record, owner: owner)
+        while !Task.isCancelled {
+            guard accountKey == owner else { removeRequests([identifier]); return }
+            let epoch = generation, token = request
+            let pending = await pendingRequests()
+            guard accountKey == owner, generation == epoch, request == token else { continue }
+            // A late completion can also follow a successful removal. Never recreate it.
+            guard let existing = pending.first(where: { $0.identifier == identifier }) else { return }
+            guard authorized, let current = upcoming.first(where: { $0.id == record && !$0.cancelled }),
+                  preferences.allows(current.kind), current.fireAt > Date() else {
+                removeRequests([identifier]); return
+            }
+            if current.isPersonalMath, !personal.contains(where: {
+                $0.candidate.id == record && $0.date == current.fireAt &&
+                ($0.mathExam.map { current.fireAt < $0.reminderDeadline } ?? true)
+            }) { removeRequests([identifier]); return }
+            guard let updated = replacement(for: current, owner: owner, existing: existing) else { return }
+            do {
+                try await enqueue(updated)
+            } catch {
+                guard accountKey == owner, generation == epoch, request == token, upcoming.contains(current) else { continue }
+                removeScheduledNotification(current)
+                message = "部分提醒未能安排：" + error.localizedDescription
+                persist()
+                return
+            }
+            if accountKey == owner, generation == epoch, request == token, authorized, upcoming.contains(current) { return }
+        }
+    }
+
     func markAllRead() { for index in history.indices { history[index].read = true }; persist() }
     func clearOpenRequest() { openRequest = nil }
     func open(_ item: CampusReminderCandidate) { handle(account: accountKey, record: item.id, destination: item.destination, action: "OPEN") }

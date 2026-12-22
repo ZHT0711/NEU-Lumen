@@ -43,7 +43,7 @@ class MathExamTests(unittest.TestCase):
         view = (ACADEMIC / "MathExamReminderView.swift").read_text(encoding="utf-8")
         draft = view[view.index("private struct MathReminderDraft:"):view.index("private struct MathReminderEditor:")]
         browser = (ACADEMIC / "MathExamBrowser.swift").read_text(encoding="utf-8")
-        callbacks = browser[browser.index("    func webView(_ webView: WKWebView, didStart"):browser.index("    private func read()")]
+        callbacks = browser[browser.index("    func webView(_ webView: WKWebView, didStart"):browser.index("    private func explain(")]
         invalidation = browser[browser.index("    private func invalidateRead()"):browser.index("    func stop()")]
         fixture = (HERE / "SaveTests.swift").read_text(encoding="utf-8")
         fixture = fixture.replace("    // Browser callbacks", callbacks + invalidation)

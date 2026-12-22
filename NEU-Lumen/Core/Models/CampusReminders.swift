@@ -244,12 +244,19 @@ enum CampusReminderPolicy {
                            history: [CampusReminderCandidate],
                            preferences: CampusReminderPreferences, now: Date) -> [CampusReminderCandidate] {
         let ready = readySources.union(["personal"])
+        // A retained assignment may still have a deadline. Rebuilding its lead times
+        // replaces only that task's old schedule, without confirming its submission.
+        let replanned = Set(incoming.compactMap { item -> String? in
+            guard item.kind == .assignment, item.sourceKey?.hasPrefix("assignment:") == true,
+                  !item.cancelled, item.eventAt != nil, item.fireAt > now else { return nil }
+            return CampusReminderCandidate.assignmentTarget(record: item.id, destination: item.destination)?.id
+        })
         let retained = previous.filter { item in
             guard !item.cancelled, item.fireAt > now, !ready.contains(item.sourceKey ?? "unread") else { return false }
             // A partial platform refresh may still prove that one assignment was submitted or moved.
             if item.kind == .assignment,
                let target = CampusReminderCandidate.assignmentTarget(record: item.id, destination: item.destination) {
-                return !confirmedAssignments.contains(target.id)
+                return !confirmedAssignments.contains(target.id) && !replanned.contains(target.id)
             }
             return true
         }

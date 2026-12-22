@@ -36,7 +36,9 @@ try {
     '<tr><td>线性代数</td><td>第一单元</td><td>合成机房 3</td><td>2027-03-02    09:30:00-10:40:00</td><td>撤销</td></tr>' +
     '<tr><td>高数</td><td>第二单元</td><td>机房</td><td>2025-01-01 10:00-11:00</td><td>已过期</td></tr></table>';
   assert.deepEqual(await read(desktop, "booked"), [{title:"线性代数 · 第一单元",place:"合成机房 3",day:"2027-03-02",start:"09:30:00",end:"10:40:00"}]);
-  assert.deepEqual(await read(desktop.replace("撤销", "已撤销"), "booked"), []);
+  for (const action of ["取消预约", "不可撤销"]) {
+    assert.deepEqual(await read(desktop.replace("撤销", action), "booked"), await read(desktop, "booked"));
+  }
   assert.deepEqual(await read(desktop.replace("10:40:00", "10:40:000"), "booked"), []);
   assert.deepEqual(await read(desktop.replace("<td>合成机房 3", "<td hidden>合成机房 3"), "booked"), []);
   const mobile = '<div class="mu-list-item"><div class="mu-item-title">试卷甲</div><div class="mu-item-sub-title">课程:&nbsp;高数</div>' +
@@ -50,7 +52,10 @@ try {
   assert.deepEqual(await read(nested + second, "booked"), [
     {title:"高数 · 试卷甲",place:"图书馆 101",day:"2027-03-03",start:"14:00",end:"16:00"},
     {title:"概率论 · 试卷乙",place:"图书馆 101",day:"2027-03-03",start:"14:00",end:"16:00"}]);
-  assert.deepEqual(await read(nested.replace("试卷甲", "试卷甲 已过期"), "booked"), []);
+  for (const status of ["已过期", "已取消", "已撤销", "已失效", "已作废", "已结束", "状态：失效"]) {
+    assert.deepEqual(await read(desktop.replace("撤销", status), "booked"), [], status);
+    assert.deepEqual(await read(nested.replace("试卷甲", "试卷甲 " + status), "booked"), [], status);
+  }
   assert.deepEqual(await read(nested.replace('class="mu-list-nested"', 'style="height:0;overflow:hidden"'), "booked"), []);
   const missingTime = nested.replace(/<div class="mu-item-sub-title">时间:[^<]+<\/div>/, "");
   const missingPlace = second.replace(/<div class="mu-item-sub-title">地点:[^<]+<\/div>/, "");
