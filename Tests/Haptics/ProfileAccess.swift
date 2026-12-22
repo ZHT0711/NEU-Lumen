@@ -17,10 +17,20 @@ func hapticsAcknowledgementsVisible(_ controller: UIViewController) -> Bool {
 
 extension ProfileSettingsController {
     var hapticsValidationCredits: Bool {
-        showingCredits && credits?.window != nil && credits?.isHidden == false && credits?.prompt.text == "喜欢我的项目吗"
+        guard showingCredits, let credits, !credits.isHidden, let window = credits.window,
+              let (heart, dial) = hapticsValidationControls, let prompt = heartbeatPrompt,
+              aboutHeader?.arrangedSubviews == [prompt, heart, credits, dial] else { return false }
+        return window.bounds.intersects(credits.convert(credits.bounds, to: window))
     }
     var hapticsValidationControls: (CampusHapticExperienceView, CampusMechanicalDialView)? {
-        guard let heart = heartbeatExperience, let dial = mechanicalDial else { return nil }
+        guard let heart = heartbeatExperience, let dial = mechanicalDial,
+              let prompt = heartbeatPrompt, prompt.text == "喜欢我的项目吗", !prompt.isHidden,
+              let window = prompt.window, heart.window === window,
+              window.bounds.intersects(prompt.convert(prompt.bounds, to: window)) else { return nil }
+        if !showingCredits {
+            guard let aboutBrand, aboutHeader?.arrangedSubviews == [aboutBrand, prompt, heart, dial],
+                  credits?.superview == nil else { return nil }
+        }
         return (heart, dial)
     }
 }

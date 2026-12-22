@@ -133,15 +133,18 @@ final class CampusLearningController: UIViewController {
         }
         platformScroll.showsHorizontalScrollIndicator = false
         platformScroll.alwaysBounceHorizontal = true
-        platformScroll.clipsToBounds = false
+        platformScroll.clipsToBounds = true
         platformScroll.addSubview(platformBar)
+        // The chips supply the minimum height. Hiding the arranged scroll view
+        // on Grades must be able to collapse its frame without shrinking them.
+        let platformHeight = platformScroll.frameLayoutGuide.heightAnchor.constraint(equalTo: platformBar.heightAnchor, constant: 8)
+        platformHeight.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             platformBar.topAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.topAnchor, constant: 4),
             platformBar.bottomAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.bottomAnchor, constant: -4),
             platformBar.leadingAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.leadingAnchor),
             platformBar.trailingAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.trailingAnchor),
-            platformBar.heightAnchor.constraint(equalTo: platformScroll.frameLayoutGuide.heightAnchor, constant: -8),
-            platformScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 42)
+            platformHeight
         ])
 
         let filters = UIStackView(arrangedSubviews: [sectionPicker, platformScroll])
@@ -298,6 +301,7 @@ final class CampusLearningController: UIViewController {
         if section == .grades {
             sections = gradeSections
             refreshButton.isEnabled = repo.gradesState != .loading
+            refreshButton.accessibilityLabel = "刷新成绩"
             webButton.accessibilityLabel = "教务网页"
         } else if !repo.hasCurrentLiveActivityAccount {
             sections = [.init(rows: [.unavailable("正在读取作业…", symbol: "arrow.clockwise", spinning: true)])]
@@ -556,6 +560,8 @@ private final class GradeStatStripView: UIView {
             number.adjustsFontForContentSizeCategory = true
             number.textColor = index == 0 ? AppTheme.interactiveTint : .label
             number.textAlignment = .center
+            number.adjustsFontSizeToFitWidth = true
+            number.minimumScaleFactor = 0.7
 
             let caption = UILabel()
             caption.text = labelText
@@ -563,6 +569,7 @@ private final class GradeStatStripView: UIView {
             caption.adjustsFontForContentSizeCategory = true
             caption.textColor = .secondaryLabel
             caption.textAlignment = .center
+            caption.numberOfLines = 0
 
             let box = UIStackView(arrangedSubviews: [number, caption])
             box.axis = .vertical

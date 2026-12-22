@@ -12,7 +12,6 @@ final class CampusHomeController: CampusListController {
     private let courseDetails: @MainActor (CourseOccurrence) -> UIViewController
     private let showToday: @MainActor () -> Void
     private let tabBarRequest: @MainActor (Bool, UUID) -> Void
-    private let favoritesGrid = CampusHomeFavoritesGrid()
     private var showsCampusData = false
     private var accountEpoch: UUID?
     private var renderedQuickCount = 4
@@ -72,12 +71,11 @@ final class CampusHomeController: CampusListController {
         titleLabel.textAlignment = .center
         titleLabel.accessibilityTraits = .header
         titleLabel.isUserInteractionEnabled = true
-        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(openUniversityPortal))
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(titleDoubleTapped))
         doubleTap.numberOfTapsRequired = 2
         titleLabel.addGestureRecognizer(doubleTap)
         titleLabel.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "打开学校门户") { [weak self] _ in
-            self?.openUniversityPortal()
-            return self != nil
+            self?.openUniversityPortal() ?? false
         }]
         navigationItem.titleView = titleLabel
         navigationItem.largeTitleDisplayMode = .never
@@ -195,10 +193,17 @@ final class CampusHomeController: CampusListController {
 
     private func openCodePortal() { open(.web(repo.ecodeEntryURL)) }
 
-    @objc private func openUniversityPortal() {
-        guard navigationController?.topViewController === self, presentedViewController == nil,
-              accountEpoch == environment.session.requestEpoch, let portal = URL(string: CampusPortalOrigin.base) else { return }
+    @objc private func titleDoubleTapped() { _ = openUniversityPortal() }
+
+    private func openUniversityPortal() -> Bool {
+        guard let navigation = navigationController as? CampusNavigationController,
+              navigation.topViewController === self, presentedViewController == nil,
+              viewIfLoaded?.window != nil, sceneState.phase == .active,
+              accountEpoch == environment.session.requestEpoch,
+              let portal = URL(string: CampusPortalOrigin.base) else { return false }
+        if let tabs = navigation.tabBarController, tabs.selectedViewController !== navigation { return false }
         open(.web(portal))
+        return true
     }
 
     private func editFavorites() {
@@ -313,8 +318,13 @@ final class CampusHomeController: CampusListController {
         if favorites.isEmpty {
             rows.append(.text("添加常用应用", icon: "plus", action: { [weak self] in self?.editFavorites() }))
         } else {
-            favoritesGrid.update(apps: favorites) { [weak self] app in self?.open(app) }
-            rows.append(.customView(favoritesGrid))
+            let epoch = environment.session.requestEpoch
+            rows.append(.custom { [weak self] in
+                CampusHomeFavoritesGrid(apps: favorites) { [weak self] app in
+                    guard let self, self.environment.session.requestEpoch == epoch else { return }
+                    self.open(app)
+                }
+            })
         }
         let sizes = [4, 8].map { option in
             UIAction(title: "\(option) 个常用应用", state: option == count ? .on : .off) { [weak self] _ in
@@ -521,7 +531,8 @@ private final class CampusHomeHeader: UIView {
         foundingLabel.text = "1923"
         foundingLabel.font = AppTheme.font(size: 15, relativeTo: .subheadline, weight: .light, design: .serif, monospacedDigits: true)
         foundingLabel.adjustsFontForContentSizeCategory = true
-        foundingLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        foundingLabel.adjustsFontSizeToFitWidth = true
+        foundingLabel.minimumScaleFactor = 0.6
 
         let brand = UIStackView(arrangedSubviews: [emblemView, names, UIView(), foundingLabel])
         brand.spacing = 10
@@ -534,12 +545,12 @@ private final class CampusHomeHeader: UIView {
         dateLabel.font = AppTheme.font(.caption1, weight: .medium)
         dateLabel.adjustsFontForContentSizeCategory = true
         dateLabel.textColor = .label
-        dateLabel.numberOfLines = 1
+        dateLabel.numberOfLines = 0
 
         semesterLabel.font = AppTheme.font(.caption2, weight: .regular)
         semesterLabel.adjustsFontForContentSizeCategory = true
         semesterLabel.textColor = .secondaryLabel
-        semesterLabel.numberOfLines = 1
+        semesterLabel.numberOfLines = 0
 
         let dates = UIStackView(arrangedSubviews: [dateLabel, semesterLabel])
         dates.axis = .vertical
@@ -1021,30 +1032,12 @@ private final class CampusHomeDigestView: UIView {
 }
 
 private final class CampusHomeFavoritesGrid: UIStackView {
-    private var tiles: [FavoriteAppTile] = []
-    private var currentIDs: [String] = []
-    private var onOpen: ((PortalApp) -> Void)?
-
-    init() {
+    init(apps: [PortalApp], open: @escaping (PortalApp) -> Void) {
         super.init(frame: .zero)
         axis = .vertical
         spacing = 12
         isLayoutMarginsRelativeArrangement = true
         directionalLayoutMargins = .init(top: 14, leading: 10, bottom: 14, trailing: 10)
-    }
-
-    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func update(apps: [PortalApp], open: @escaping (PortalApp) -> Void) {
-        onOpen = open
-        let ids = apps.map { "\($0.id)|\($0.name)|\($0.iconUrl)" }
-        guard ids != currentIDs else { return }
-        currentIDs = ids
-
-        while tiles.count < apps.count {
-            tiles.append(FavoriteAppTile())
-        }
-        arrangedSubviews.forEach { removeArrangedSubview($0); $0.removeFromSuperview() }
 
         for start in stride(from: 0, to: apps.count, by: 4) {
             let row = UIStackView()
@@ -1052,9 +1045,9 @@ private final class CampusHomeFavoritesGrid: UIStackView {
             row.alignment = .top
             row.spacing = 8
             let slice = apps.dropFirst(start).prefix(4)
-            for (offset, app) in slice.enumerated() {
-                let tile = tiles[start + offset]
-                tile.configure(app: app) { [weak self] in self?.onOpen?(app) }
+            for app in slice {
+                let tile = FavoriteAppTile()
+                tile.configure(app: app) { open(app) }
                 row.addArrangedSubview(tile)
             }
             for _ in row.arrangedSubviews.count..<4 {
@@ -1063,6 +1056,8 @@ private final class CampusHomeFavoritesGrid: UIStackView {
             addArrangedSubview(row)
         }
     }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
 private final class FavoriteAppTile: UIControl {

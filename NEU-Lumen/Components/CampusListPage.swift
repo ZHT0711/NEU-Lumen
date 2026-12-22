@@ -236,6 +236,8 @@ class CampusListController: UITableViewController {
         let signature = sections.map(\.rows.count)
         let shouldAnimate = hasRenderedOnce
             && viewIfLoaded?.window != nil
+            && transitionCoordinator == nil
+            && UIView.areAnimationsEnabled
             && signature != renderedSignature
             && !UIAccessibility.isReduceMotionEnabled
         renderedSignature = signature
@@ -342,7 +344,7 @@ class CampusListController: UITableViewController {
             configuration.text = title
             configuration.secondaryText = detail
             configuration.image = icon.flatMap {
-                CampusSymbolBadge.image(symbol: $0, tint: iconTint ?? tint, traits: cell.traitCollection)
+                CampusSymbolBadge.image(symbol: $0, tint: iconTint ?? tint, traits: tableView.traitCollection)
             }
             configuration.imageToTextPadding = 12
             configuration.textToSecondaryTextVerticalPadding = 3.5
@@ -411,7 +413,7 @@ private final class CampusHostCell: UITableViewCell {
             backgroundConfiguration = bg
             separatorInset = UIEdgeInsets(top: 0, left: 10_000, bottom: 0, right: 0)
         } else {
-            backgroundConfiguration = nil
+            backgroundConfiguration = defaultBackgroundConfiguration()
             separatorInset = .zero
         }
         if hosted === child, child.superview === contentView { return }

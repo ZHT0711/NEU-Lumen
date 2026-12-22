@@ -34,6 +34,11 @@ final class CampusProfileController: CampusListController {
         navigationItem.title = "我的"
         navigationItem.rightBarButtonItem = refreshButton
         refreshButton.accessibilityLabel = "刷新个人资料"
+        // Badge images are rendered in the resolved tint for the current traits.
+        tableView.registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (table: UITableView, _) in
+            guard let rows = table.indexPathsForVisibleRows, !rows.isEmpty else { return }
+            table.reconfigureRows(at: rows)
+        }
         observe()
     }
 
@@ -133,6 +138,7 @@ private final class ProfileSettingsController: CampusListController {
     private var credits: ProfileAcknowledgementsView?
     private var aboutBrand: UIView?
     private weak var aboutHeader: UIStackView?
+    private weak var heartbeatPrompt: UILabel?
     private var quickServiceCount: Int {
         get { UserDefaults.standard.object(forKey: "lumen.home.quickServiceCount") as? Int ?? 4 }
         set { UserDefaults.standard.set(newValue, forKey: "lumen.home.quickServiceCount") }
@@ -157,7 +163,16 @@ private final class ProfileSettingsController: CampusListController {
             dial.onInteractionBegan = { [weak heartbeat] in heartbeat?.stop() }
             heartbeat.onPlaybackRequested = { [weak dial] in dial?.stop() }
             let header = UIStackView(arrangedSubviews: [ProfileIdentityView.brand(), heartbeat, dial])
+            let prompt = UILabel()
+            prompt.text = "喜欢我的项目吗"
+            prompt.font = AppTheme.font(.title2, weight: .bold)
+            prompt.textAlignment = .center
+            prompt.accessibilityTraits = .header
+            prompt.adjustsFontForContentSizeCategory = true
+            prompt.numberOfLines = 0
+            header.insertArrangedSubview(prompt, at: 1)
             aboutHeader = header
+            heartbeatPrompt = prompt
             aboutBrand = header.arrangedSubviews.first
             credits = ProfileAcknowledgementsView()
             heartbeat.onReveal = { [weak self] in self?.showCredits(true) }
@@ -224,7 +239,7 @@ private final class ProfileSettingsController: CampusListController {
         UIView.performWithoutAnimation {
             if visible {
                 aboutBrand.removeFromSuperview()
-                aboutHeader.insertArrangedSubview(credits, at: 1)
+                aboutHeader.insertArrangedSubview(credits, at: 2)
             } else {
                 credits.removeFromSuperview()
                 aboutHeader.insertArrangedSubview(aboutBrand, at: 0)
@@ -234,7 +249,7 @@ private final class ProfileSettingsController: CampusListController {
             view.layoutIfNeeded()
             tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
         }
-        UIAccessibility.post(notification: .screenChanged, argument: visible ? credits.prompt : aboutBrand)
+        UIAccessibility.post(notification: .screenChanged, argument: heartbeatPrompt)
     }
 
     private func openWebLogin() {
@@ -330,23 +345,16 @@ private final class ProfileSettingsController: CampusListController {
 }
 
 private final class ProfileAcknowledgementsView: UIView {
-    let prompt = UILabel()
-
     init() {
         super.init(frame: .zero)
         AppTheme.styleSectionCard(self)
-        prompt.text = "喜欢我的项目吗"
-        prompt.font = AppTheme.font(.title2, weight: .bold)
-        prompt.accessibilityTraits = .header
-        prompt.adjustsFontForContentSizeCategory = true
-        prompt.numberOfLines = 0
         let note = UILabel()
         note.text = "谢谢你使用 Lumen。每一份课表截图、每一条报错和每一个建议，都让它更贴近东大的日常。"
         note.font = .preferredFont(forTextStyle: .subheadline)
         note.adjustsFontForContentSizeCategory = true
         note.textColor = .secondaryLabel
         note.numberOfLines = 0
-        let stack = UIStackView(arrangedSubviews: [prompt, note])
+        let stack = UIStackView(arrangedSubviews: [note])
         stack.axis = .vertical
         stack.spacing = 9
         stack.setCustomSpacing(16, after: note)
@@ -369,6 +377,8 @@ private final class ProfileAcknowledgementsView: UIView {
             config.title = title
             config.subtitle = detail
             config.titleAlignment = .leading
+            config.titleLineBreakMode = .byWordWrapping
+            config.subtitleLineBreakMode = .byWordWrapping
             config.titlePadding = 3
             config.image = UIImage(systemName: symbol)
             config.imagePadding = 12
@@ -383,7 +393,6 @@ private final class ProfileAcknowledgementsView: UIView {
                 if let url = URL(string: link) { UIApplication.shared.open(url) }
             })
             button.contentHorizontalAlignment = .leading
-            button.subtitleLabel?.numberOfLines = 0
             button.accessibilityTraits.insert(.link)
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             stack.addArrangedSubview(button)

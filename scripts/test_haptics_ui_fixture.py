@@ -44,6 +44,26 @@ class HapticsUIFixtureContracts(unittest.TestCase):
             self.assertEqual(copied.count(b"// DISPOSABLE HAPTICS UI VALIDATION ONLY"), 1)
             self.assertTrue(copied.endswith((FIXTURES / fixture).read_bytes()), relative)
 
+    def test_injection_preserves_crlf_probes_byte_for_byte(self):
+        with tempfile.TemporaryDirectory(prefix="lumen-haptics-crlf-") as directory:
+            root = Path(directory) / "source"
+            destination = Path(directory) / "simulator"
+            fixtures = root / "Tests/Haptics"
+            fixtures.mkdir(parents=True)
+            (destination / "NEU-Lumen/App").mkdir(parents=True)
+            for name in (*APPENDS, "HapticsUIKitValidation.swift"):
+                text = (FIXTURES / name).read_text(encoding="utf-8")
+                (fixtures / name).write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+            for relative in APPENDS.values():
+                target = destination / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"// copied source\n")
+            inject(root, destination)
+            for name, relative in APPENDS.items():
+                self.assertTrue((destination / relative).read_bytes().endswith((fixtures / name).read_bytes()))
+            self.assertEqual((destination / "NEU-Lumen/App/HapticsUIKitValidation.swift").read_bytes(),
+                             (fixtures / "HapticsUIKitValidation.swift").read_bytes())
+
     def test_destinations_fail_closed(self):
         for unsafe in (ROOT, ROOT.parent, ROOT / "Tests"):
             with self.assertRaises(RuntimeError):
