@@ -21,6 +21,13 @@ struct CampusReminderCoordinator: View {
         let day: String
         let network: Int
     }
+    private struct LearningLoad: Equatable {
+        let identity: Identity
+        let backgroundLearning: Bool
+        let foreground: Bool
+        let day: String
+        let network: Int
+    }
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             let session = environment.session, store = environment.reminders
@@ -32,6 +39,9 @@ struct CampusReminderCoordinator: View {
                 minute: Int(context.date.timeIntervalSince1970 / 60))
             let load = Load(identity: identity, preferences: store.preferences, foreground: scenePhase == .active,
                 day: AcademicQueryPolicy.schoolDay(context.date), network: session.networkRevision)
+            let learning = LearningLoad(identity: identity,
+                backgroundLearning: store.preferences.background && store.preferences.backgroundLearning,
+                foreground: load.foreground, day: load.day, network: load.network)
             Color.clear
                 .task(id: identity) {
                     guard !identity.booting else { return }
@@ -43,9 +53,8 @@ struct CampusReminderCoordinator: View {
                     guard !identity.booting, account != nil, load.foreground, load.preferences.enabled else { return }
                     await environment.repository.prepareReminderData(preferences: load.preferences)
                 }
-                .task(id: load) {
-                    guard !identity.booting, account != nil, load.foreground, load.preferences.background,
-                          load.preferences.backgroundLearning else { return }
+                .task(id: learning) {
+                    guard !identity.booting, account != nil, learning.foreground, learning.backgroundLearning else { return }
                     _ = await environment.backgroundRefresh.run(foreground: true)
                 }
                 .task(id: plan) {

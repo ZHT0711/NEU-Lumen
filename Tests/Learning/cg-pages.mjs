@@ -3,10 +3,11 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
-const { chromium } = createRequire(import.meta.url)("playwright");
+const { chromium, webkit } = createRequire(import.meta.url)("playwright");
 const source = readFileSync(new URL("../../NEU-Lumen/Core/Models/CGAssignments.swift", import.meta.url), "utf8");
 const script = source.split('static let browserScript = #"""')[1].split('"""#')[0];
-const browser = await chromium.launch({ headless: true });
+const engine = process.argv.includes("--webkit") ? webkit : chromium;
+const browser = await engine.launch({ headless: true });
 try {
   for (const prefix of ["", "/http/proxy"]) {
     const page = await browser.newPage();
@@ -30,25 +31,34 @@ try {
         '<a href="javascript:openAILeftFrame(\'题目内容\', \'/assignment/problemContent.jsp?problemID=opaque-1\')">取模</a>',
       "index.jsp?assignID=C": '<input type="password">'
     };
-    const { result, requests } = await page.evaluate(async ({ root, original, script, data }) => {
+    const run = data => page.evaluate(async ({ root, original, script, data }) => {
       const NativeAsync = Object.getPrototypeOf(async function () {}).constructor;
       const read = new NativeAsync("rootURL", "originalRootURL", "fetch", script);
-      const requests = [];
-      let reading = false;
+      const requests = [], events = [];
       const result = await read(root, original, async (url, options) => {
-        if (reading || options.credentials !== "include") throw Error("unexpected concurrent or anonymous read");
-        reading = true;
-        await Promise.resolve();
+        const path = String(url).slice(root.length);
         requests.push(String(url));
-        const html = data[String(url).slice(root.length)];
-        reading = false;
+        events.push("start " + path);
+        if (options.credentials !== "include" || (options.method || "GET") !== "GET") throw Error("unexpected read");
+        const html = data[path];
+        if (!html) events.push("503 " + path);
         return {
           ok: Boolean(html), status: html ? 200 : 503, url: String(url), headers: new Headers(),
-          arrayBuffer: async () => new TextEncoder().encode(html).buffer
+          arrayBuffer: async () => {
+            await Promise.resolve();
+            events.push("end " + path);
+            return new TextEncoder().encode(html).buffer;
+          }
         };
       });
-      return { result, requests };
+      return { result, requests, events };
     }, { root, original, script, data });
+    function checkOrder(read, order, failures = []) {
+      assert.deepEqual(read.requests, order.map(path => root + path));
+      assert.deepEqual(read.events, order.flatMap(path => ["start " + path, (failures.includes(path) ? "503 " : "end ") + path]));
+    }
+    const initial = await run(data);
+    const { result } = initial;
     assert.equal(result.error, undefined);
     const [a, b, c] = result.assignments;
     assert.deepEqual(a.problems.map(x => x.title), ["循环", "数组", "字符"]);
@@ -62,10 +72,85 @@ try {
     assert.equal(c.history, true);
     assert.equal(c.loaded, false);
     assert.equal(result.warnings.length, 2);
-    assert.deepEqual(requests, ["", "index.jsp?assignID=A&page=2", "index.jsp?assignId=B", "index.jsp?assignID=C"].map(path => root + path));
+    checkOrder(initial, ["", "index.jsp?assignID=A&page=2", "index.jsp?assignId=B", "index.jsp?assignID=C"]);
+
+    const partial = await run({
+      "": '<div class="col-2"><a class="active" href="index.jsp?assignID=A">实验一</a>' +
+        '<a href="index.jsp?assignID=B&amp;page=1">实验二</a><a href="index.jsp?assignID=C">实验三</a>' +
+        '<a href="index.jsp?assignID=D">实验四</a><a href="index.jsp?assignID=E">实验五</a></div>' +
+        '<a href="programList.jsp?proNum=1">循环</a><a href="?page=2">2</a><a href="?page=3">3</a>',
+      "?page=2": '<h3>服务暂不可用</h3>',
+      "?page=3": '<a href="programList.jsp?proNum=3">数组</a><a href="?page=2">2</a>',
+      "index.jsp?assignID=B&page=1": '<p>共2题</p><table><tr>' +
+        '<td><a href="programList.jsp?proNum=1">1. 排序</a><span class="status">完全正确</span></td>' +
+        '<td><a data-url="problemContent.jsp?problemID=q2">2. 查找</a><span class="status">未提交</span></td>' +
+        '</tr></table>',
+      "index.jsp?assignID=C": '<table><tr><td><a href="programList.jsp?proNum=1">计算</a></td>' +
+        '<td>答案错误 <button data-url="problemContent.jsp?problemID=calc">详情</button></td></tr></table>' +
+        '<a href="index.jsp?page=2">下一页</a>',
+      "index.jsp?page=2": '<a class="active" href="index.jsp?assignID=A">实验一</a>' +
+        '<a href="problemContent.jsp?problemID=foreign">其他作业的题目</a>',
+      "index.jsp?assignID=D": '<a href="programList.jsp?proNum=1">矩阵</a><a href="?page=4">下一页</a>',
+      "index.jsp?assignID=E": '<p>共 0 道题</p>'
+    });
+    assert.deepEqual(partial.result.assignments.map(item => [item.id, item.loaded, item.problems.map(p => p.title)]), [
+      ["A", false, ["循环", "数组"]], ["B", true, ["排序", "查找"]], ["C", false, ["计算"]],
+      ["D", false, ["矩阵"]], ["E", true, []]
+    ]);
+    const [, mixed, panel] = partial.result.assignments;
+    assert.deepEqual(mixed.problems.map(p => p.statusText), ["完全正确", "未提交"]);
+    assert.equal(panel.problems[0].statusText, "答案错误");
+    assert.equal(partial.result.warnings.length, 3);
+    assert.match(partial.result.warnings[2], /HTTP 503/);
+    const order = ["", "?page=2", "?page=3", "index.jsp?assignID=B&page=1", "index.jsp?assignID=C",
+      "index.jsp?page=2", "index.jsp?assignID=D", "index.jsp?page=4", "index.jsp?assignID=E"];
+    checkOrder(partial, order, ["index.jsp?page=4"]);
+
+    // The explicit cross-reference may arrive after both identifiers have already appeared.
+    const overlap = await run({
+      "": '<a class="active" href="index.jsp?assignID=A">实验一</a><p>共2题</p>' +
+        '<a href="programList.jsp?proNum=1">排序</a><a href="problemContent.jsp?problemID=x">查看</a>' +
+        '<div class="col-2"><a href="index.jsp?assignID=A&amp;page=2">下一页</a></div>',
+      "index.jsp?assignID=A&page=2": '<a href="programList.jsp?proNum=1&amp;problemID=x">排序</a>' +
+        '<a href="problemContent.jsp?problemID=y">循环</a>'
+    });
+    assert.deepEqual(overlap.result.assignments[0].problems.map(p => p.title), ["排序", "循环"]);
+    checkOrder(overlap, ["", "index.jsp?assignID=A&page=2"]);
+
+    // On the landing page the pager can be the only indication of the selected assignment.
+    const paged = await run({
+      "": '<h4>实验一</h4><p>共2题</p><a href="problemContent.jsp?problemId=x">排序</a>' +
+        '<a href="index.jsp?assignID=A&amp;page=2">下一页</a>',
+      "index.jsp?assignID=A&page=2": '<a href="programList.jsp?proNum=2">数组</a>' +
+        '<a href="index.jsp?page=2&amp;assignID=A">重复</a>'
+    });
+    checkOrder(paged, ["", "index.jsp?assignID=A&page=2"]);
+    assert.deepEqual(paged.result.assignments[0].problems.map(p => p.title), ["排序", "数组"]);
+    assert.equal(paged.result.assignments[0].loaded, true);
+
+    const unrelated = await run({
+      "": '<a href="index.jsp?assignID=A">实验一</a><a href="programList.jsp?proNum=1">本次作业</a>' +
+        '<a href="index.jsp?assignID=B&amp;page=2">其他作业分页</a>'
+    });
+    checkOrder(unrelated, [""]);
+    assert.deepEqual(unrelated.result.assignments.map(item => item.id), ["A"]);
+
+    const many = { "": '<a class="active" href="index.jsp?assignID=A">实验一</a>' +
+      '<a href="programList.jsp?proNum=1">题目1</a><a href="?page=2">下一页</a>' };
+    const allowed = [""];
+    for (let n = 2; n <= 101; n++) {
+      allowed.push("?page=" + n);
+      many["?page=" + n] = '<a href="programList.jsp?proNum=' + n + '">题目' + n + '</a>' +
+        '<a href="?page=' + (n + 1) + '">下一页</a>';
+    }
+    const capped = await run(many);
+    checkOrder(capped, allowed);
+    assert.equal(capped.result.assignments[0].problems.length, 101);
+    assert.equal(capped.result.assignments[0].loaded, false);
+    assert.match(capped.result.warnings[0], /上限/);
     await page.close();
   }
-  console.log("CG direct + proxy DOM: pagination, duplicate aliases, mixed controls, partial results and read-only routes passed");
+  console.log(engine.name(), "CG direct + proxy DOM: serial pagination, mixed problems, aliases, partial results and read-only routes passed");
 } finally {
   await browser.close();
 }

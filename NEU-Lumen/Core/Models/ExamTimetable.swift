@@ -19,11 +19,20 @@ struct ExamCalendarBatch {
         let start: Date
         let end: Date
         let occurrence: CourseOccurrence
+
+        init?(_ exam: AcademicExam) {
+            guard !exam.id.isEmpty, let start = exam.start, let end = exam.end, start < end,
+                  let occurrence = exam.timetableOccurrence, !occurrence.slot.hasUnpublishedExamEnd else { return nil }
+            self.exam = exam
+            self.start = start
+            self.end = end
+            self.occurrence = occurrence
+        }
     }
     let scheduled: [Entry]
     let unresolved: Int
-    let withdrawn: [CourseOccurrence]
-    let previousOccurrences: [String: CourseOccurrence]
+    let withdrawn: [Entry]
+    let previousEntries: [String: Entry]
 
     init(current: [AcademicExam], previous: [AcademicExam], now: Date) {
         let groups = Dictionary(grouping: current, by: \.id)
@@ -31,27 +40,68 @@ struct ExamCalendarBatch {
         var unresolved = 0
         for exam in current {
             if let end = exam.end, end <= now { continue }
-            guard !exam.id.isEmpty, groups[exam.id]?.count == 1,
-                  let start = exam.start, let end = exam.end, start < end,
-                  let occurrence = exam.timetableOccurrence, !occurrence.slot.hasUnpublishedExamEnd else {
+            guard groups[exam.id]?.count == 1, let item = Entry(exam) else {
                 unresolved += 1
                 continue
             }
-            items.append(Entry(exam: exam, start: start, end: end, occurrence: occurrence))
+            items.append(item)
         }
         self.scheduled = items.sorted { $0.start < $1.start }
         self.unresolved = unresolved
-        let previousEvents = previous.compactMap { exam -> CourseOccurrence? in
-            guard let end = exam.end, end > now else { return nil }
-            return exam.timetableOccurrence
+        let term = current.first?.termCode
+        let sameTerm = term != nil && current.allSatisfy { $0.termCode == term }
+        let oldGroups = Dictionary(grouping: previous, by: \.id)
+        let previousEvents = previous.compactMap { exam -> Entry? in
+            guard oldGroups[exam.id]?.count == 1, let end = exam.end, end > now,
+                  (sameTerm && exam.termCode == term) || (exam.termCode == nil && groups[exam.id] != nil) else { return nil }
+            return Entry(exam)
         }
-        previousOccurrences = Dictionary(previousEvents.compactMap { event in
-            event.slot.examID.map { ($0, event) }
-        }, uniquingKeysWith: { first, _ in first })
-        // A transient blank or partial response cannot authorize a mass removal.
-        withdrawn = current.isEmpty || unresolved > 0 ? [] : previousEvents.filter {
-            guard let id = $0.slot.examID else { return false }
-            return groups[id] == nil
+        previousEntries = Dictionary(uniqueKeysWithValues: previousEvents.map { ($0.exam.id, $0) })
+        // A blank, past-only or incomplete response cannot authorize removal of future exams.
+        withdrawn = items.isEmpty || unresolved > 0 ? [] : previousEvents.filter { groups[$0.exam.id] == nil }
+    }
+}
+
+/// A week is selected by local civil dates. Only published school exams use Shanghai instants.
+struct CalendarWeekExport {
+    struct Item {
+        let occurrence: CourseOccurrence
+        let start: Date
+        let end: Date
+    }
+
+    let items: [Item]
+    let lookup: DateInterval
+    private let week: Range<Date>
+
+    init(_ occurrences: [CourseOccurrence], start: Date, end: Date) {
+        let dates = start..<end
+        week = dates
+        let selected = occurrences.filter { dates.contains($0.date) }
+        let exams = Dictionary(grouping: selected.compactMap(\.slot.examID), by: { $0 })
+        items = selected.compactMap { occurrence in
+            let slot = occurrence.slot
+            if let id = slot.examID {
+                guard !id.isEmpty, exams[id]?.count == 1, slot.startMinutes < slot.endMinutes,
+                      let day = AcademicQueryPolicy.schoolDate(PortalDate.isoDay(occurrence.date)) else { return nil }
+                return Item(occurrence: occurrence, start: day.addingTimeInterval(Double(slot.startMinutes * 60)),
+                            end: day.addingTimeInterval(Double(slot.endMinutes * 60)))
+            }
+            func localTime(_ minutes: Int) -> Date {
+                Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: occurrence.date)
+                    ?? Calendar.current.startOfDay(for: occurrence.date).addingTimeInterval(Double(minutes * 60))
+            }
+            return Item(occurrence: occurrence, start: localTime(slot.startMinutes), end: localTime(slot.endMinutes))
         }
+        // Find existing stable exam markers even after a move across weeks or time zones.
+        let margin: TimeInterval = exams.isEmpty ? 0 : 366 * 86400
+        lookup = DateInterval(start: start.addingTimeInterval(-margin), end: end.addingTimeInterval(margin))
+    }
+
+    /// A weekly course refresh has no authority to withdraw an exam, even when automation is off.
+    func permitsRemoval(_ url: URL?, account: String, at date: Date) -> Bool {
+        guard week.contains(date), !account.isEmpty, let url, url.scheme == "lumen-course", url.host == account,
+              url.path.range(of: #"^/[0-9a-f]{64}$"#, options: .regularExpression) != nil else { return false }
+        return url.absoluteString == "lumen-course://\(account)\(url.path)"
     }
 }

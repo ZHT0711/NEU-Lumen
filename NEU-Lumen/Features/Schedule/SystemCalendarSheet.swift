@@ -27,6 +27,7 @@ final class SystemCalendarController: UIViewController {
     private var exportEvents = true
     private var exportReminders = false
     private var alarmMinutes = 10
+    private var examToggleTask: Task<Void, Never>?
     var onClose: (() -> Void)?
 
     private var bridge: SystemCalendarBridge { repository.systemCalendar }
@@ -79,6 +80,8 @@ final class SystemCalendarController: UIViewController {
     }
 
     private func makeSections() -> [CampusListSection] {
+        let activation = bridge.activationID
+        let connected = repository.hasCurrentLiveActivityAccount && !bridge.accountKey.isEmpty
         let eventCalendars = bridge.eventCalendars
         let reminderCalendars = bridge.reminderCalendars
         let eventIDs = bridge.eventCalendarIDs
@@ -100,7 +103,7 @@ final class SystemCalendarController: UIViewController {
             rows: eventCalendars.isEmpty ? [.text("连接日历后选择来源")] : eventCalendars.map { calendar in
                 let id = calendar.calendarIdentifier
                 return .toggle(calendar.title, isOn: eventIDs.contains(id)) { [weak self] enabled in
-                    guard let self, self.bridge.eventsAllowed else { return }
+                    guard let self, self.bridge.activationID == activation, self.bridge.eventsAllowed else { return }
                     if enabled { self.bridge.eventCalendarIDs.insert(id) }
                     else { self.bridge.eventCalendarIDs.remove(id) }
                 }
@@ -110,15 +113,15 @@ final class SystemCalendarController: UIViewController {
             rows: reminderCalendars.isEmpty ? [.text("连接提醒事项后选择来源")] : reminderCalendars.map { calendar in
                 let id = calendar.calendarIdentifier
                 return .toggle(calendar.title, isOn: reminderIDs.contains(id)) { [weak self] enabled in
-                    guard let self, self.bridge.remindersAllowed else { return }
+                    guard let self, self.bridge.activationID == activation, self.bridge.remindersAllowed else { return }
                     if enabled { self.bridge.reminderCalendarIDs.insert(id) }
                     else { self.bridge.reminderCalendarIDs.remove(id) }
                 }
             })
 
         let loaded = repository.displayWeekIsLoaded(starting: sunday)
-        let count = exportableOccurrences.count
-        let canSync = !bridge.busy && !bridge.accountKey.isEmpty && loaded && (exportEvents || exportReminders)
+        let count = weekExport.items.count
+        let canSync = !bridge.busy && connected && loaded && (exportEvents || exportReminders)
         var rows: [CampusListRow] = [
             .text("\(PortalDate.isoDay(start)) 至 \(PortalDate.isoDay(end.addingTimeInterval(-1))) · \(count) 项"),
             .toggle("同步到系统日历", isOn: exportEvents) { [weak self] value in
@@ -131,25 +134,29 @@ final class SystemCalendarController: UIViewController {
             },
             .custom { [weak self] in self?.alarmMenu() ?? UIView() },
             .text(bridge.busy ? "正在同步…" : "同步当前周课表", icon: "arrow.triangle.2.circlepath",
-                  action: canSync ? { [weak self] in self?.sync() } : nil)
+                  action: canSync ? { [weak self] in self?.sync(activation: activation) } : nil)
         ]
-        if bridge.accountKey.isEmpty {
+        if !connected {
             rows.append(.text("请先在「我的」刷新个人资料，确认账号后重新进入课表。", tint: .systemOrange))
         }
         if !loaded {
             rows.append(.text("请先成功加载完整周课表后再同步。", tint: .systemOrange))
         }
         if let message = bridge.message { rows.append(.text(message)) }
+        let examToggle = CampusListRow.toggle("自动写入系统日历", isOn: bridge.automaticExams) { [weak self] enabled in
+            guard let self, self.bridge.activationID == activation else { return }
+            self.examToggleTask?.cancel()
+            self.examToggleTask = Task { @MainActor [weak self] in
+                guard let self, self.bridge.activationID == activation, self.repository.hasCurrentLiveActivityAccount,
+                      !Task.isCancelled else { return }
+                await self.repository.setAutomaticExamCalendar(enabled)
+                guard self.bridge.activationID == activation, !Task.isCancelled else { return }
+                self.render()
+            }
+        }
         let examSync = CampusListSection(title: "教务考试", footer: bridge.examMessage ??
-            "只同步起止时间已公布的未来考试。改期会更新同一条日历，不影响其他日程。", rows: [
-                .toggle("自动写入系统日历", isOn: bridge.automaticExams) { [weak self, account = bridge.accountKey] enabled in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.bridge.accountKey == account else { return }
-                        await self.repository.setAutomaticExamCalendar(enabled)
-                        self.render()
-                    }
-                }
-            ])
+            "只同步起止时间已公布的未来考试。改期会更新同一条日历，不影响其他日程。",
+            rows: connected ? [examToggle] : [.text("确认校园账号后可开启自动写入。")])
         return [access, examSync, events, reminders, CampusListSection(title: "写入当前周",
             footer: "写入专用的「NEU-Lumen 课表」日历/清单；重复同步更新本周并清理已停课条目，保留提醒事项的完成状态。课表、调课或提醒时间变化后请重新同步。系统日程可在应用内编辑，修改不会回写学校教务。",
             rows: rows)]
@@ -162,16 +169,16 @@ final class SystemCalendarController: UIViewController {
         }
     }
 
-    private var exportableOccurrences: [CourseOccurrence] {
-        repository.displayWeekOccurrences(starting: sunday).filter { !$0.slot.hasUnpublishedExamEnd }
+    private var weekExport: CalendarWeekExport {
+        CalendarWeekExport(repository.displayWeekOccurrences(starting: sunday), start: start, end: end)
     }
 
-    private func sync() {
-        guard repository.displayWeekIsLoaded(starting: sunday) else { return }
-        let occurrences = exportableOccurrences
-        let start = self.start, end = self.end, events = exportEvents, reminders = exportReminders, minutes = alarmMinutes
-        Task { [bridge] in
-            await bridge.sync(occurrences, start: start, end: end, events: events, reminders: reminders, alarmMinutes: minutes)
+    private func sync(activation: UUID) {
+        let events = exportEvents, reminders = exportReminders, minutes = alarmMinutes
+        Task { @MainActor [weak self] in
+            guard let self, self.bridge.activationID == activation, self.repository.hasCurrentLiveActivityAccount,
+                  self.repository.displayWeekIsLoaded(starting: self.sunday), !Task.isCancelled else { return }
+            await self.bridge.sync(self.weekExport, events: events, reminders: reminders, alarmMinutes: minutes)
         }
     }
 

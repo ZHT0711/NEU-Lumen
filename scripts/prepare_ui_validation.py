@@ -187,11 +187,11 @@ extension PortalRepository {
         }
     }
 
-    func verifyLiveActivityPublication() throws {
-        try verifyActivityBoundaries()
-        func require(_ condition: Bool, _ message: String) throws {
-            if !condition { throw NetworkError(message: message) }
-        }
+    private func require(_ condition: Bool, _ message: String) throws {
+        if !condition { throw NetworkError(message: message) }
+    }
+
+    func verifyExamProjection() throws {
         let examDay = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date()))!
         let examDayText = PortalDate.isoDay(examDay)
         let exam = AcademicExam(id: "fixture-exam", title: "合成高数", dateText: examDayText, timeText: "09:00–11:00",
@@ -200,6 +200,11 @@ extension PortalRepository {
             end: AcademicServiceParser.examDate(day: examDayText, time: "11:00"))
         let week = LiveActivityDataPolicy.portalWeekStart(for: examDay)
         let originalWeek = weekCache[week]
+        let originalExams = academicExamCache["fixture-term"]
+        defer {
+            academicExamCache["fixture-term"] = originalExams
+            weekCache[week] = originalWeek
+        }
         let duplicate = CourseOccurrence(date: examDay, slot: .init(weekday: PlannerEvent.mondayBasedWeekday(examDay),
             startMinutes: 9 * 60, endMinutes: 11 * 60, name: "合成高数（考试）", room: "门户考场", kind: "exam"))
         weekCache[week, default: []].append(duplicate)
@@ -209,11 +214,21 @@ extension PortalRepository {
             .filter { $0.slot.examID == exam.id || $0 == duplicate }
         try require(timedExams.count == 1 && timedExams.first?.slot.room == "教务考场", "Timetable duplicated or dropped the official exam")
         try require(timedExams.first.flatMap { scheduleExam(for: $0) }?.exam.seat == "12", "Exam details lost the authoritative seat")
+        guard let examStart = exam.start else { throw NetworkError(message: "Missing fixture exam time") }
+        let beforeExam = examStart.addingTimeInterval(-7200)
+        let notices = reminderSnapshot(preferences: CampusReminderPreferences(), now: beforeExam).planned.filter {
+            $0.kind == .exam && $0.eventAt == examStart && $0.title.contains(exam.title)
+        }
+        try require(notices.count == 1 && notices.first?.sourceKey == "exam:fixture-term" && notices.first?.body.contains("座位 12") == true,
+                    "Duplicate exam notifications or lost official room and seat")
         let saved = CampusScheduleCacheStore.Week(updatedAt: Date(), occurrences: [duplicate])
         let roundTripWeek = try JSONDecoder().decode(CampusScheduleCacheStore.Week.self, from: JSONEncoder().encode(saved))
         try require(roundTripWeek.occurrences == [duplicate], "Saved timetable changed the event's civil date or slot")
-        academicExamCache["fixture-term"] = nil
-        weekCache[week] = originalWeek
+    }
+
+    func verifyLiveActivityPublication() throws {
+        try verifyActivityBoundaries()
+        try verifyExamProjection()
 
         let suite = "live-activity-publication." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -500,14 +515,18 @@ struct UIValidationRoot: View {
                         }
                         if screen == "home" { try verifyUIKitTabs() }
                         if screen == "schedule" {
+                            try environment.repository.verifyExamProjection()
                             let week = Semester.weekStart(of: Semester.displayWeekNumber(containing: Date()))
                             let placements = environment.repository.displayWeekSnapshot(starting: week).days.flatMap(\.placements)
                             guard let exam = placements.first(where: { $0.occurrence.slot.examID == "fixture-timetable:exam" }),
                                   exam.firstPeriod == 5, exam.lastPeriod == 6,
                                   let startOnly = placements.first(where: { $0.occurrence.slot.examID == "fixture-timetable:start-only" }),
                                   startOnly.firstPeriod == 7, startOnly.lastPeriod == 7,
-                                  startOnly.occurrence.slot.hasUnpublishedExamEnd else {
-                                throw NetworkError(message: "Official exam time range or start-only exam is missing from the timetable")
+                                  startOnly.occurrence.slot.hasUnpublishedExamEnd,
+                                  let late = placements.first(where: { $0.occurrence.slot.name == "合成晚课" }),
+                                  late.firstPeriod == TimetableClock.periodStarts.count,
+                                  late.periodText == "20:50-22:00" else {
+                                throw NetworkError(message: "Missing exam range, start-only exam or late class in timetable")
                             }
                         }
                         try ("PASS: screenshot page mounted " + screen).write(to: marker, atomically: true, encoding: .utf8)
@@ -1199,6 +1218,12 @@ extension CampusModelCanvas {
             guard let info = entries.first(where: { $0.building.name == "信息" }) else { throw IndoorNavigationError.catalog }
             let canvas = CampusModelCanvas(mesh: mesh, scene: .site(campus, entries, nil))
             let original = render(canvas)
+            if campus == .nanhu {
+                let chemistry = Set(["HuaXueA", "HuaXueB"])
+                guard canvas.hits.contains(where: { hit in
+                    Set(entries.filter { hit.keys.contains($0.id) }.map { $0.building.id }) == chemistry
+                }) else { throw NetworkError(message: "Shared chemistry footprint lost a building choice") }
+            }
             canvas.camera.rotate(by: .pi / 3, tilt: 0.20)
             guard !original.isEmpty, original != render(canvas), !canvas.hits.isEmpty else {
                 throw NetworkError(message: "3D campus did not rotate or expose selectable buildings")
@@ -1207,7 +1232,7 @@ extension CampusModelCanvas {
             _ = render(canvas)
             indoor.start(at: info.entrance)
             journey.arrive(at: info.entrance)
-            guard canvas.hits.contains(where: { $0.key == info.id }),
+            guard canvas.hits.contains(where: { $0.keys == [info.id] }),
                   indoor.buildingID == info.building.id, indoor.startID == info.entrance.gateID, indoor.endID.isEmpty,
                   journey.destination.buildingID == info.building.id, journey.destination.gateID == info.entrance.gateID,
                   journey.origin.buildingID != journey.destination.buildingID else {

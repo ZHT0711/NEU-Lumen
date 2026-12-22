@@ -57,10 +57,16 @@ struct CGAssignment: Identifiable, Hashable, Codable {
     let loaded: Bool
     let problems: [CGProblem]
     var expectedProblemCount: Int? = nil
+    // Older cache entries have no marker. Only a previously verified detail page can be retained.
+    var retained: Bool? = nil
 
     var completedCount: Int { problems.filter { $0.status == .complete }.count }
     var problemCount: Int { max(problems.count, expectedProblemCount ?? 0) }
-    var isComplete: Bool { loaded && !problems.isEmpty && completedCount == problemCount }
+    // Older snapshots can mark a page loaded after finding just its first question.
+    var hasAllProblems: Bool {
+        loaded && problems.count == problemCount && (!problems.isEmpty || expectedProblemCount == 0)
+    }
+    var isComplete: Bool { hasAllProblems && !problems.isEmpty && completedCount == problemCount }
     var deadline: Date? {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -92,8 +98,12 @@ struct CGAssignmentReport: Codable {
                 late: row["late"] as? Bool ?? false, history: row["history"] as? Bool ?? false,
                 loaded: row["loaded"] as? Bool ?? false, problems: problems, expectedProblemCount: row["expectedCount"] as? Int)
         }
-        guard !assignments.isEmpty else { throw NetworkError(message: "CG 作业列表缺少有效记录") }
-        return CGAssignmentReport(assignments: assignments, warnings: payload["warnings"] as? [String] ?? [])
+        let warnings = payload["warnings"] as? [String] ?? []
+        // A sidebar alone must not replace the saved report when all question reads failed.
+        guard assignments.contains(where: { !$0.problems.isEmpty || $0.hasAllProblems }) else {
+            throw NetworkError(message: warnings.first ?? "未读取到 CG 题目，请打开平台核对后重新同步")
+        }
+        return CGAssignmentReport(assignments: assignments, warnings: warnings)
     }
 
     private static func webURL(_ raw: Any?) -> URL? {
@@ -178,7 +188,7 @@ struct CGAssignmentReport: Codable {
         /^(assignid|courseid|classid|semesterid|termid|groupid)$/i.test(key)
         || (/^(page|pageno|pagenum|pageindex|currentpage|p|offset|start|pagesize)$/i.test(key) && /^\d{1,5}$/.test(value)));
     }
-    const isPager = url => [...url.searchParams.keys()].some(key => /^(page|pageno|pagenum|pageindex|currentpage|p|offset|start)$/i.test(key));
+    const pagerField = /^(page|pageno|pagenum|pageindex|currentpage|p|offset|start)$/i;
     const problemPage = url => /^(?:programList(?:_\w+)?|problemContent(?:_\w+)?)\.jsp$/i.test(url.pathname.split('/').at(-1))
       && ![...url.searchParams.keys()].some(key => /^(?:action|submit|delete|save|method)$/i.test(key));
     function assignment(id, title, url, history = false, late = false) {
@@ -188,6 +198,11 @@ struct CGAssignmentReport: Codable {
         aliases.set(id, new Map());
       }
       return assignments.get(id);
+    }
+    const generic = /^(?:第 .* 题|查看|详情|题目内容)$/;
+    function mergeDetails(problem, name, state) {
+      if (name && generic.test(problem.title)) problem.title = name;
+      if (state.length > problem.statusText.length) problem.statusText = state;
     }
     async function get(url) {
       const controller = new AbortController();
@@ -210,19 +225,25 @@ struct CGAssignmentReport: Codable {
     function parse(doc, pageURL, requestedID) {
       const controls = [...doc.querySelectorAll('span.text-muted, [href], [onclick], [data-href], [data-url]')]
         .map(el => ({el, urls: links(el, pageURL)}));
-      const pages = new Map(), rows = new Map(), ids = new Set();
+      const menu = new Map(), pages = new Map(), rows = new Map(), ids = new Set();
       let activeID = '', history = false;
       for (const {el, urls} of controls) {
         if (el.matches('span.text-muted') && /历史|当前/.test(el.textContent)) history = el.textContent.includes('历史');
         for (const url of urls) {
           const id = assignmentID(url);
           if (listPage(url)) {
-            if (isPager(url)) { pages.set(url.href, url); continue; }
+            // Sidebar assignment links can reset the page number on selection.
+            const page = [...url.searchParams].find(([key]) => pagerField.test(key));
+            const menuStart = page && Number(page[1]) <= 1 && id && el.closest('.col-2') && !el.closest('.pagination');
+            if (page && !menuStart) {
+              pages.set(url.href, url);
+              continue;
+            }
             if (!id) continue;
             if (el.closest('.active,[aria-current="page"]')) activeID = id;
             const copy = el.cloneNode(true);
             copy.querySelectorAll('.badge').forEach(badge => badge.remove());
-            assignment(id, clean(copy.textContent), url.href, history, /补交/.test(el.textContent));
+            if (!menu.has(id)) menu.set(id, [clean(copy.textContent), url.href, history, /补交/.test(el.textContent)]);
           } else if (problemPage(url)) {
             const keys = ['pronum', 'problemid'].flatMap(key => {
               const value = field(url, key);
@@ -232,13 +253,19 @@ struct CGAssignmentReport: Codable {
             if (id) ids.add(id);
             const row = el.closest('tr,.problem-item,.list-group-item') || el;
             if (!rows.has(row)) rows.set(row, []);
-            rows.get(row).push({el, url, keys, id});
+            const name = clean(el.textContent || el.getAttribute('title')).replace(/^\d+[.、]\s*/, '');
+            rows.get(row).push({el, url, keys, id, name});
           }
         }
       }
-      const pageID = assignmentID(new URL(pageURL)) || requestedID || activeID ||
-        (ids.size === 1 ? [...ids][0] : assignments.size === 1 ? [...assignments.keys()][0] : '');
-      if (requestedID && pageID !== requestedID) throw new Error('返回了其他作业页面');
+      const onlyID = items => items.size === 1 ? items.keys().next().value : '';
+      const pagerID = onlyID(new Set([...pages.values()].map(assignmentID).filter(Boolean)));
+      // An unrelated page link must not override the assignment menu or explicit problem IDs.
+      const inferred = !ids.size && (!menu.size || menu.has(pagerID)) ? pagerID : '';
+      const pageID = assignmentID(new URL(pageURL)) || requestedID || activeID || onlyID(ids) || inferred || onlyID(menu);
+      if (requestedID && (pageID !== requestedID || (activeID && activeID !== requestedID) ||
+          (ids.size && !ids.has(requestedID)))) throw new Error('返回了其他作业页面');
+      for (const [id, details] of menu) assignment(id, ...details);
       const title = clean(doc.querySelector('h4,h3')?.textContent);
       const text = clean(doc.body.textContent);
       const time = text.match(/(?:作业时间[:：]?\s*[\d-]+\s+[\d:]+\s*(?:至|到|~|—)|截止时间[:：]?)\s*(\d{4}-\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?)/);
@@ -248,38 +275,57 @@ struct CGAssignmentReport: Codable {
         if (time) item.deadline = time[1];
         if (count) item.expectedCount = Math.max(item.expectedCount || 0, Number(count[1]));
       }
-      for (const [row, entries] of rows) {
+      let found = false;
+      for (const [row, rowLinks] of rows) {
+        const entries = rowLinks.filter(e => !pageID || !e.id || e.id === pageID);
+        if (!entries.length) continue;
         const cells = [...row.children].filter(el => el.tagName === 'TD');
-        const status = cells.filter(cell => !entries.some(e => cell.contains(e.el)))
-          .map(cell => clean(cell.textContent)).filter(s => /提交|得分|正确|错误|失败|通过|测试数据|超时|超限|异常|待公布/.test(s)).join(' ');
+        const statuses = new Map(), rowControls = new Set(rowLinks.map(e => e.el));
+        for (const cell of cells) {
+          let text = cell.textContent;
+          for (const el of rowControls) {
+            if (cell.contains(el)) text = text.replace(el.textContent, '');
+          }
+          if (/提交|得分|正确|错误|失败|通过|测试数据|超时|超限|异常|待公布/.test(text)) statuses.set(cell, clean(text));
+        }
         // One row can have both the older proNum link and an opaque AI-panel
         // problemID. Group aliases only when the row identifies one problem.
-        const single = ['pronum:', 'problemid:'].every(prefix =>
-          new Set(entries.flatMap(e => e.keys).filter(k => k.startsWith(prefix))).size <= 1);
+        const names = new Set(entries.map(e => e.name).filter(name => name && !generic.test(name)));
+        const single = names.size <= 1 && new Set(entries.map(e => e.id || pageID)).size === 1 &&
+          ['pronum:', 'problemid:'].every(prefix =>
+            new Set(entries.flatMap(e => e.keys).filter(k => k.startsWith(prefix))).size <= 1);
+        const status = [...statuses.values()].join(' ') || clean(row.querySelector('.status,.result')?.textContent);
         for (const entry of entries) {
           const id = entry.id || pageID;
-          if (!id || (pageID && pageID !== id)) continue;
+          if (!id) continue;
+          found = true;
           const item = assignment(id, title, pageURL), index = aliases.get(id);
           const keys = single ? entries.flatMap(e => e.keys) : entry.keys;
           const number = entry.keys[0].split(':').slice(1).join(':');
-          const name = clean(entry.el.textContent || entry.el.getAttribute('title'))
-            .replace(/^\d+[.、]\s*/, '');
-          const state = status || clean(row.querySelector('.status,.result')?.textContent);
-          let problem = keys.map(key => index.get(key)).find(Boolean);
+          const name = entry.name;
+          const state = single ? status : statuses.get(entry.el.closest('td')) || '';
+          const matches = new Set(keys.map(key => index.get(key)).filter(Boolean));
+          let problem = matches.values().next().value;
           if (!problem) {
             const collision = item.problems.some(p => p.id === number);
             problem = {id: collision ? entry.keys[0] : number, title: name || ('第 ' + number + ' 题'),
               url: entry.url.href, statusText: state};
             item.problems.push(problem);
           } else {
-            if (name && /^(?:第 .* 题|查看|详情|题目内容)$/.test(problem.title)) problem.title = name;
-            if (state.length > problem.statusText.length) problem.statusText = state;
+            // A later page may be the first to tie two previously separate keys together.
+            if (matches.size > 1) {
+              problem = item.problems.find(p => matches.has(p));
+              for (const p of matches) mergeDetails(problem, p.title, p.statusText);
+              for (const [key, p] of index) if (matches.has(p)) index.set(key, problem);
+              item.problems = item.problems.filter(p => p === problem || !matches.has(p));
+            }
+            mergeDetails(problem, name, state);
           }
           keys.forEach(key => index.set(key, problem));
         }
       }
       const next = [...pages.values()].filter(url => pageID && (!assignmentID(url) || assignmentID(url) === pageID));
-      return {id: pageID, next};
+      return {id: pageID, next, found};
     }
     let remaining = 100;
     const key = (url, id) => {
@@ -297,7 +343,9 @@ struct CGAssignmentReport: Codable {
         remaining--;
         try {
           const page = await get(url.href);
-          queue.push(...parse(page.doc, page.url, id).next);
+          const parsed = parse(page.doc, page.url, id);
+          if (!parsed.found) failures.set(id, '分页未读取到题目');
+          queue.push(...parsed.next);
         } catch (error) { failures.set(id, error.message); }
       }
     }

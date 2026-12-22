@@ -113,6 +113,26 @@ class AcademicContracts(unittest.TestCase):
         self.assertIn('AcademicWebSyncSheet(plan: plan)', plan)
         self.assertIn('repo.restoreAcademicPlan(id)', plan)
 
+def run_exam_calendar(swift):
+    # Exercise the actual bridge logic against in-memory stores, including on non-Apple hosts.
+    sources = [MODELS/'AcademicQueries.swift', MODELS/'AcademicQueryParser.swift', MODELS/'AcademicServices.swift',
+               MODELS/'CourseModels.swift', CORE/'Support/JSONHelpers.swift', MODELS/'ExamTimetable.swift',
+               MODELS/'SystemAgendaReadPolicy.swift', CORE/'Support/LoadState.swift',
+               ROOT/'Tests/ExamCalendar/main.swift']
+    with tempfile.TemporaryDirectory(prefix='lumen-exams-') as tmp:
+        bridge = Path(tmp)/'SystemCalendarBridge.swift'
+        source = (CORE/'Services/SystemCalendarBridge.swift').read_text(encoding='utf-8')
+        source = source.replace('import EventKit', '').replace('import CryptoKit', '')
+        source = source.replace('UserDefaults.standard', 'IsolatedPreferences.standard').replace('SHA256.hash', 'TestLabels.hash')
+        bridge.write_text(source, encoding='utf-8')
+        harness = Path(tmp)/'CalendarFixture.swift'
+        fixture = (ROOT/'Tests/ExamCalendar/CalendarFixture.swift').read_text(encoding='utf-8')
+        settings = REPO[REPO.index('    private var timetableExamTerm:'):REPO.index('    func loadAcademicExams(term:')]
+        harness.write_text(fixture.replace('    // Exam settings methods', settings), encoding='utf-8')
+        binary = Path(tmp)/'exam-calendar-tests'
+        subprocess.run([swift, '-swift-version', '5', '-warnings-as-errors', *map(str, sources), str(bridge), str(harness), '-o', str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, cwd=ROOT)
+
 if __name__ == '__main__':
     args = argparse.ArgumentParser()
     args.add_argument('--require-swift', action='store_true')
@@ -123,6 +143,7 @@ if __name__ == '__main__':
     subprocess.run(['node', str(ROOT/'Tests/Academic/reader.mjs')], check=True, cwd=ROOT)
     swift = shutil.which('swiftc')
     if swift:
+        run_exam_calendar(swift)
         sources = [MODELS/'AcademicQueries.swift', MODELS/'AcademicQueryParser.swift', MODELS/'AcademicPageReader.swift',
                    MODELS/'AcademicPlanPresentation.swift', MODELS/'PersonalAcademicProgram.swift', MODELS/'AcademicServices.swift', CORE/'Persistence/AcademicPlanCacheStore.swift',
                    MODELS/'DataReliability.swift', CORE/'Support/LoadState.swift', CORE/'Support/JSONHelpers.swift',

@@ -28,14 +28,19 @@ struct CGAssignmentRows {
             }
             return result + [CampusListSection(rows: rows)]
         }
-        let total = report.assignments.reduce(0) { $0 + $1.problemCount }
-        let completed = report.assignments.reduce(0) { $0 + $1.completedCount }
+        let current = report.assignments.filter { $0.retained != true }
+        let readCount = current.reduce(0) { $0 + $1.problems.count }
+        let completed = current.reduce(0) { $0 + $1.completedCount }
         let updated = repo.cgUpdatedAt.map { "同步于 \($0.formatted(date: .omitted, time: .shortened))" }
-        rows.append(.text(total == 0 ? "题目数据待同步" : "已完成 \(completed) / \(total) 题", detail: updated))
-        if report.assignments.contains(where: { !$0.loaded }) {
-            rows.append(.text("重新同步未读全的题目", detail: "仅统计已读取的结果", icon: "arrow.clockwise", action: {
-                Task { await repo.loadCGAssignments(force: true) }
-            }))
+        if current.count < report.assignments.count || current.contains(where: { !$0.hasAllProblems }) {
+            rows.append(.text("部分作业未读全，已读取 \(readCount) 题，完成 \(completed) 题", detail: updated))
+            if repo.cgState == .loaded || repo.cgState == .idle {
+                rows.append(.text("重新同步 CG 作业", icon: "arrow.clockwise", action: {
+                    Task { await repo.loadCGAssignments(force: true) }
+                }))
+            }
+        } else {
+            rows.append(.text(readCount == 0 ? "暂无题目" : "已完成 \(completed) / \(readCount) 题", detail: updated))
         }
         rows += report.warnings.map { .text($0, icon: "exclamationmark.triangle", tint: .systemOrange) }
         result.append(CampusListSection(title: "CG 作业进度", rows: rows))
@@ -43,10 +48,21 @@ struct CGAssignmentRows {
         var assignments: [CampusListRow] = []
         for assignment in report.assignments {
             let focused = assignment.id == focus
+            let progress: String
+            if assignment.retained == true {
+                progress = "上次同步数据 · \(assignment.completedCount)/\(assignment.problems.count) 完成"
+            } else if !assignment.hasAllProblems {
+                let read = assignment.problems.count
+                let count = read < assignment.problemCount ? "\(read)/\(assignment.problemCount)" : "\(read)"
+                progress = "未读全 · 已读取 \(count) 题"
+            } else if assignment.problems.isEmpty {
+                progress = "暂无题目"
+            } else {
+                progress = assignment.isComplete ? "全部完成" : "\(assignment.completedCount)/\(assignment.problemCount) 完成"
+            }
             let details = [
                 focused ? "已定位" : "",
-                !assignment.loaded ? "未读全 · 已读取 \(assignment.problems.count) 题" :
-                    assignment.isComplete ? "全部完成" : "\(assignment.completedCount)/\(assignment.problemCount) 完成",
+                progress,
                 assignment.deadlineText.isEmpty ? "截止日期未提供" : "截止 \(assignment.deadlineText)",
                 assignment.late ? "平台允许补交" : "",
                 assignment.history ? "历史作业" : ""
@@ -58,9 +74,9 @@ struct CGAssignmentRows {
             }))
             if isExpanded {
                 if assignment.problems.isEmpty {
-                    assignments.append(.text(assignment.loaded ? "作业尚未发布题目。" : "尚未读取到题目，请打开平台核对。"))
+                    assignments.append(.text(assignment.hasAllProblems ? "平台显示本次作业共 0 题。" : "尚未读取到题目，请打开平台核对。"))
                 }
-                if !assignment.loaded, let url = assignment.url {
+                if !assignment.hasAllProblems || assignment.retained == true, let url = assignment.url {
                     assignments.append(.text("在 CG 网页核对本次作业", icon: "globe", action: { openProblem(url) }))
                 }
                 assignments += assignment.problems.map(problemRow)

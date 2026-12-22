@@ -13,6 +13,7 @@ final class SystemCalendarBridge {
     private(set) var message: String?
     private(set) var updatedAt: Date?
     private(set) var accountKey = ""
+    private(set) var activationID = UUID()
     private(set) var automaticExams = false
     private(set) var examMessage: String?
     var eventCalendarIDs: Set<String> = [] { didSet { if eventCalendarIDs != oldValue { invalidateAgenda() }; saveSelections() } }
@@ -29,6 +30,8 @@ final class SystemCalendarBridge {
 
     func activate(account: String) {
         invalidateAgenda()
+        activationID = UUID()
+        busy = false
         accountKey = account.isEmpty ? "" : SHA256.hash(data: Data(account.utf8)).map { String(format: "%02x", $0) }.joined()
         automaticExams = !accountKey.isEmpty && defaults.bool(forKey: selectionKey("automaticExams"))
         examMessage = nil
@@ -42,14 +45,14 @@ final class SystemCalendarBridge {
     }
 
     func requestAccess(events: Bool) async {
-        let account = accountKey
+        let activation = activationID
         do {
             let granted: Bool
             if events { granted = try await store.requestFullAccessToEvents() }
             else { granted = try await store.requestFullAccessToReminders() }
-            guard account == accountKey else { return }
+            guard activation == activationID, !Task.isCancelled else { return }
             message = granted ? "已连接，请选择要显示的日历或清单" : "未获授权，可在系统设置中开启访问权限"
-        } catch { if account == accountKey { message = error.localizedDescription } }
+        } catch { if activation == activationID, !Task.isCancelled { message = error.localizedDescription } }
     }
 
     func setAutomaticExams(_ enabled: Bool) {
@@ -71,26 +74,29 @@ final class SystemCalendarBridge {
         guard automaticExams, !accountKey.isEmpty, !Task.isCancelled else { return }
         guard eventsAllowed else { examMessage = "日历权限已关闭，自动写入暂停。"; return }
         let pending = batch.unresolved > 0 ? "另有 \(batch.unresolved) 场时间或编号待确认。" : ""
-        guard !batch.scheduled.isEmpty || !batch.withdrawn.isEmpty else {
+        let now = Date()
+        let end = now.addingTimeInterval(2 * 366 * 86400)
+        let scheduled = batch.scheduled.filter { $0.start < end && $0.end > now }
+        guard !scheduled.isEmpty else {
             examMessage = pending.isEmpty ? "暂无需要写入的考试。" : "\(batch.unresolved) 场考试时间或编号待确认，暂未写入。"
             return
         }
         do {
             let calendar = try exportCalendar(for: .event)
-            let now = Date()
-            let end = now.addingTimeInterval(2 * 366 * 86400)
             let predicate = store.predicateForEvents(withStart: now, end: end, calendars: [calendar])
             let existing = store.events(matching: predicate).filter { isCurrentAccountItem($0) }
             var count = 0
             var changed = false
-            for item in batch.scheduled where item.start < end && item.end > now {
+            for item in scheduled {
                 let key = marker(for: item.occurrence)
+                let previous = batch.previousEntries[item.exam.id]
                 var keys = Set([key, legacyMarker(for: item.occurrence)])
-                if let previous = batch.previousOccurrences[item.exam.id] { keys.insert(legacyMarker(for: previous)) }
+                if let previous { keys.insert(legacyMarker(for: previous.occurrence)) }
                 let matches = existing.filter { event in event.url.map { keys.contains($0) } == true }
-                let event = matches.first ?? EKEvent(eventStore: store)
-                let notes = ["NEU-Lumen · 教务考试", item.exam.seat.isEmpty ? "" : "座位号 \(item.exam.seat)"]
-                    .filter { !$0.isEmpty }.joined(separator: "\n")
+                let event = matches.first { $0.url == key } ?? matches.first ?? EKEvent(eventStore: store)
+                let managedNotes = event.notes == nil || event.notes == Self.weekNotes ||
+                    event.notes == previous.map { examNotes($0.exam) }
+                let notes = managedNotes ? examNotes(item.exam) : event.notes
                 if event.url != key || event.startDate != item.start || event.endDate != item.end ||
                     event.title != item.exam.title || (event.location ?? "") != item.exam.place || event.notes != notes {
                     event.calendar = calendar
@@ -104,15 +110,16 @@ final class SystemCalendarBridge {
                     try store.save(event, span: .thisEvent, commit: false)
                     changed = true
                 }
-                for duplicate in matches.dropFirst() {
+                for duplicate in matches where duplicate !== event {
+                    guard unchanged(duplicate, from: item) || previous.map({ unchanged(duplicate, from: $0) }) == true else { continue }
                     try store.remove(duplicate, span: .thisEvent, commit: false)
                     changed = true
                 }
                 count += 1
             }
             for removed in batch.withdrawn {
-                let key = marker(for: removed)
-                for event in existing where event.url == key {
+                let key = marker(for: removed.occurrence)
+                for event in existing where event.url == key && unchanged(event, from: removed) {
                     try store.remove(event, span: .thisEvent, commit: false)
                     changed = true
                 }
@@ -123,6 +130,18 @@ final class SystemCalendarBridge {
             store.reset()
             examMessage = "考试日历写入失败，下拉刷新可重试。" + error.localizedDescription
         }
+    }
+
+    private static let weekNotes = "由 NEU-Lumen 同步。学校调课后请重新同步此周。"
+
+    private func examNotes(_ exam: AcademicExam) -> String {
+        ["NEU-Lumen · 教务考试", exam.seat.isEmpty ? "" : "座位号 \(exam.seat)"]
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    private func unchanged(_ event: EKEvent, from item: ExamCalendarBatch.Entry) -> Bool {
+        event.startDate == item.start && event.endDate == item.end && event.title == item.exam.title &&
+            (event.location ?? "") == item.exam.place && event.notes == examNotes(item.exam)
     }
 
     func invalidateAgenda() {
@@ -167,55 +186,56 @@ final class SystemCalendarBridge {
     }
 
     /// Repeated sync updates by marker and removes only stale entries owned by us in this week.
-    func sync(_ occurrences: [CourseOccurrence], start: Date, end: Date, events: Bool, reminders: Bool, alarmMinutes: Int) async {
-        guard !busy, !accountKey.isEmpty else { return }
+    func sync(_ week: CalendarWeekExport, events: Bool, reminders: Bool, alarmMinutes: Int) async {
+        guard !busy, !accountKey.isEmpty, !Task.isCancelled else { return }
         guard events || reminders else { message = "请选择日历或提醒事项"; return }
+        let activation = activationID
         busy = true
-        defer { busy = false; invalidateAgenda() }
+        defer { if activation == activationID { busy = false; invalidateAgenda() } }
         do {
             if events && !eventsAllowed { throw BridgeError.permission("日历") }
             if reminders && !remindersAllowed { throw BridgeError.permission("提醒事项") }
-            let courses = occurrences.filter { $0.date >= start && $0.date < end }
-            let desired = Set(courses.map { marker(for: $0).absoluteString })
+            let desired = Set(week.items.map { marker(for: $0.occurrence).absoluteString })
             if events {
                 let calendar = try exportCalendar(for: .event)
-                let existing = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: [calendar]))
+                let existing = store.events(matching: store.predicateForEvents(withStart: week.lookup.start, end: week.lookup.end, calendars: [calendar]))
                     .filter { isCurrentAccountItem($0) }
-                for occurrence in courses {
+                for item in week.items {
+                    let occurrence = item.occurrence
                     let marker = marker(for: occurrence)
-                    let event = existing.first { $0.url == marker } ?? EKEvent(eventStore: store)
+                    let event = existingItem(for: occurrence, marker: marker, in: existing) ?? EKEvent(eventStore: store)
                     event.calendar = calendar
                     event.url = marker
                     event.title = occurrence.slot.name
                     event.location = occurrence.slot.room
                     let official = occurrence.slot.examID != nil
-                    event.startDate = time(occurrence.date, minutes: occurrence.slot.startMinutes, official: official)
-                    event.endDate = time(occurrence.date, minutes: occurrence.slot.endMinutes, official: official)
+                    event.startDate = item.start
+                    event.endDate = item.end
                     event.timeZone = official ? TimeZone(identifier: "Asia/Shanghai") : Calendar.current.timeZone
-                    if !official || event.notes == nil { event.notes = "由 NEU-Lumen 同步。学校调课后请重新同步此周。" }
+                    if !official || event.notes == nil { event.notes = Self.weekNotes }
                     event.alarms = alarmMinutes < 0 ? [] : [EKAlarm(relativeOffset: -Double(alarmMinutes * 60))]
                     try store.save(event, span: .thisEvent, commit: false)
                 }
                 for event in existing where !desired.contains(event.url?.absoluteString ?? "") {
-                    if automaticExams, event.url?.path.hasPrefix("/exam/") == true { continue }
+                    guard week.permitsRemoval(event.url, account: accountKey, at: event.startDate) else { continue }
                     try store.remove(event, span: .thisEvent, commit: false)
                 }
                 try store.commit()
             }
             if reminders {
                 let calendar = try exportCalendar(for: .reminder)
-                let account = accountKey
-                let existing = try await fetchReminders(in: [calendar]).filter { isCurrentAccountItem($0) }
-                guard account == accountKey else { throw CancellationError() }
-                let desired = Set(courses.map { legacyMarker(for: $0).absoluteString })
-                for occurrence in courses {
-                    let marker = legacyMarker(for: occurrence)
-                    let reminder = existing.first { $0.url == marker } ?? EKReminder(eventStore: store)
+                let fetched = try await fetchReminders(in: [calendar])
+                guard activation == activationID, !Task.isCancelled else { return }
+                let existing = fetched.filter { isCurrentAccountItem($0) }
+                for item in week.items {
+                    let occurrence = item.occurrence
+                    let marker = marker(for: occurrence)
+                    let reminder = existingItem(for: occurrence, marker: marker, in: existing) ?? EKReminder(eventStore: store)
                     reminder.calendar = calendar
                     reminder.url = marker
                     reminder.title = occurrence.slot.name
                     reminder.location = occurrence.slot.room
-                    let date = time(occurrence.date, minutes: occurrence.slot.startMinutes)
+                    let date = item.start
                     reminder.dueDateComponents = Calendar.current.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute], from: date)
                     reminder.notes = "由 NEU-Lumen 同步。完成状态在重复同步时保留。"
                     reminder.alarms = alarmMinutes < 0 ? [] : [EKAlarm(absoluteDate: date.addingTimeInterval(-Double(alarmMinutes * 60)))]
@@ -224,16 +244,25 @@ final class SystemCalendarBridge {
                 for reminder in existing {
                     guard let components = reminder.dueDateComponents,
                           let date = components.date ?? Calendar.current.date(from: components),
-                          date >= start && date < end, !desired.contains(reminder.url?.absoluteString ?? "") else { continue }
+                          week.permitsRemoval(reminder.url, account: accountKey, at: date),
+                          !desired.contains(reminder.url?.absoluteString ?? "") else { continue }
                     try store.remove(reminder, commit: false)
                 }
                 try store.commit()
             }
-            message = "已同步 \(courses.count) 项；重复同步会更新本周内容。"
+            message = "已同步 \(week.items.count) 项；重复同步会更新本周内容。"
         } catch {
+            guard activation == activationID else { return }
             store.reset()
             message = "同步未全部完成，可重试：" + error.localizedDescription
         }
+    }
+
+    private func existingItem<Item: EKCalendarItem>(for occurrence: CourseOccurrence, marker: URL, in items: [Item]) -> Item? {
+        if let current = items.first(where: { $0.url == marker }) { return current }
+        guard occurrence.slot.examID != nil else { return nil }
+        let previous = legacyMarker(for: occurrence)
+        return items.first { $0.url == previous }
     }
 
     private func fetchReminders(in calendars: [EKCalendar]) async throws -> [EKReminder] {
@@ -290,14 +319,6 @@ final class SystemCalendarBridge {
         defaults.set(calendar.calendarIdentifier, forKey: key)
         cachedExportIDs = nil
         return calendar
-    }
-
-    private func time(_ date: Date, minutes: Int, official: Bool = false) -> Date {
-        if official, let day = AcademicQueryPolicy.schoolDate(PortalDate.isoDay(date)) {
-            return day.addingTimeInterval(TimeInterval(minutes * 60))
-        }
-        return Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: date)
-            ?? Calendar.current.startOfDay(for: date).addingTimeInterval(TimeInterval(minutes * 60))
     }
 
     private enum BridgeError: LocalizedError {

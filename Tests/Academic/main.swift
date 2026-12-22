@@ -81,7 +81,7 @@ let laterExam = try AcademicServiceParser.exams(["code": 0, "datas": [
 ]], term: "synthetic")
 let changedBatch = ExamCalendarBatch(current: laterExam, previous: exams, now: beforeExams)
 precondition(changedBatch.scheduled.count == 1 && changedBatch.withdrawn.isEmpty)
-precondition(changedBatch.previousOccurrences[laterExam[0].id] == exams[0].timetableOccurrence)
+precondition(changedBatch.previousEntries[laterExam[0].id]?.occurrence == exams[0].timetableOccurrence)
 let moved = changedBatch.scheduled[0]
 precondition(moved.occurrence.slot.examID == exams[0].id && moved.occurrence.slot.weekday == 7)
 precondition(moved.end.timeIntervalSince(moved.start) == 90 * 60)

@@ -90,6 +90,7 @@ final class PortalRepository: Sendable {
     private var academicExamDates: [String: Date] = [:]
     private var academicExamErrors: [String: String] = [:]
     private var academicExamRequests: [String: UUID] = [:]
+    @ObservationIgnored private var examCalendarRequest = UUID()
     private var academicExamTasks: [String: Task<Void, Never>] = [:]
 
     private(set) var cgReport: CGAssignmentReport?
@@ -105,6 +106,8 @@ final class PortalRepository: Sendable {
     private var assignmentRequests: [LearningPlatform: UUID] = [:]
     private var assignmentBrowsers: [LearningPlatform: PortalBrowser] = [:]
     private var moocTask: Task<LearningAssignmentReport, Error>?
+    // Only an interactive read may be retried through the interactive login flow.
+    private var savedSessionReads: Set<LearningPlatform> = []
     private(set) var campusOverride: Campus?
     var suggestedCampus: Campus? { Campus.inferred(from: session.user?.department ?? "") }
     var campus: Campus { campusOverride ?? suggestedCampus ?? .nanhu }
@@ -244,6 +247,8 @@ final class PortalRepository: Sendable {
         session.onSessionScopeInvalidated = { [weak self] in
             self?.planner.activate(account: nil)
             self?.moocTask?.cancel()
+            self?.cgBrowser?.close()
+            self?.assignmentBrowsers.values.forEach { $0.close() }
             self?.withdrawWidgetSnapshot()
         }
     }
@@ -380,6 +385,7 @@ final class PortalRepository: Sendable {
         cgState = .idle
         cgUpdatedAt = nil
         assignmentRequests = [:]
+        savedSessionReads = []
         moocTask?.cancel()
         moocTask = nil
         for browser in assignmentBrowsers.values { browser.webView.stopLoading() }
@@ -538,11 +544,11 @@ final class PortalRepository: Sendable {
         for (key, state) in academicStates where interrupted(state) || academicWarnings[key] != nil {
             work.append(Task { await self.loadAcademicQuery(key, force: true) })
         }
-        if interrupted(cgState) {
+        if interrupted(cgState), !savedSessionReads.contains(.cg) {
             cgRequestID = UUID(); cgBrowser?.close(); cgBrowser = nil; cgState = .idle
             work.append(Task { await self.loadCGAssignments(force: true) })
         }
-        for (platform, state) in assignmentStates where interrupted(state) {
+        for (platform, state) in assignmentStates where interrupted(state) && !savedSessionReads.contains(platform) {
             assignmentRequests[platform] = UUID(); assignmentBrowsers[platform]?.close(); assignmentBrowsers[platform] = nil
             if platform == .mooc { moocTask?.cancel(); moocTask = nil }
             assignmentStates[platform] = .idle
@@ -1222,10 +1228,13 @@ final class PortalRepository: Sendable {
         return URL(string: "http://neucsecg.neu.edu.cn")!
     }
 
-    func loadCGAssignments(force: Bool = false, background: Bool = false) async {
+    @discardableResult
+    func loadCGAssignments(force: Bool = false, background: Bool = false) async -> Bool {
+        let epoch = session.requestEpoch
         await ensureLoadedForCurrentUser()
-        guard let context = requestContext, !Task.isCancelled else { return }
-        if cgState == .loading || (!force && cgReport != nil) { return }
+        guard session.requestEpoch == epoch, let context = requestContext, !Task.isCancelled else { return false }
+        if cgState == .loading || (!force && cgReport != nil) { return false }
+        if background { savedSessionReads.insert(.cg) } else { savedSessionReads.remove(.cg) }
         cgState = .loading
         let request = UUID()
         cgRequestID = request
@@ -1234,42 +1243,94 @@ final class PortalRepository: Sendable {
                 guard isCurrent(context), request == cgRequestID, !Task.isCancelled else { throw CancellationError() }
                 let browser = PortalBrowser()
                 self.cgBrowser = browser
-                defer { if background { browser.close() } }
-                if background { try await browser.startSavedLearning(.cg, session: session) }
-                else { await browser.start(self.cgEntryURL, client: self.session.client, session: self.session) }
+                if background {
+                    defer { browser.close() }
+                    return try await withTaskCancellationHandler {
+                        try await browser.startSavedLearning(.cg, session: session)
+                        try Task.checkCancellation()
+                        return try await browser.syncCGAssignments()
+                    } onCancel: {
+                        Task { @MainActor [weak self] in self?.cancelSavedRead(.cg, request: request) }
+                    }
+                }
+                await browser.start(self.cgEntryURL, client: self.session.client, session: self.session)
                 return try await browser.syncCGAssignments()
             }
             let report: CGAssignmentReport
             if background { report = try await read() }
             else { report = try await withRecovery(read) }
             guard isCurrent(context), request == cgRequestID, !Task.isCancelled else { throw CancellationError() }
-            if background, !report.assignments.contains(where: { $0.loaded && !$0.history }), cgReport != nil {
+            if background, !report.assignments.contains(where: { !$0.history && ($0.hasAllProblems || !$0.problems.isEmpty) }) {
                 throw NetworkError(message: "当前作业未读全，已保留之前的 CG 作业。")
             }
-            applyCGReport(report)
+            let verified = report.assignments.contains { !$0.history && $0.hasAllProblems && !$0.problems.isEmpty }
+            applyCGReport(background ? retainingUnreadAssignments(in: report) : report, updateTimestamp: !background || verified)
+            return true
         } catch {
-            guard isCurrent(context), request == cgRequestID else { return }
-            cgState = NetworkError.isCancellation(error) ? (cgReport == nil ? .idle : .loaded) : .failed(NetworkError.from(error).message)
+            guard isCurrent(context), request == cgRequestID else { return false }
+            cgState = Task.isCancelled || NetworkError.isCancellation(error)
+                ? (cgReport == nil ? .idle : .loaded) : .failed(NetworkError.from(error).message)
+            cgBrowser = nil
+            return false
         }
-        cgBrowser = nil
     }
 
-    func applyCGReport(_ report: CGAssignmentReport) {
+    private func retainingUnreadAssignments(in report: CGAssignmentReport) -> CGAssignmentReport {
+        guard let previous = cgReport, report.assignments.contains(where: { !$0.hasAllProblems && !$0.history }) else { return report }
+        // Retain a verified row only when this list still contains its ID and its detail page failed.
+        let saved = Dictionary(previous.assignments.filter { $0.hasAllProblems && !$0.problems.isEmpty && !$0.history }.map { ($0.id, $0) },
+                               uniquingKeysWith: { first, _ in first })
+        var warnings = report.warnings
+        let rows = report.assignments.map { item -> CGAssignment in
+            guard !item.hasAllProblems, item.problems.isEmpty, !item.history, let old = saved[item.id] else { return item }
+            warnings.append("\(item.title) 未读全，已保留上次结果。")
+            // Cached questions are available for inspection but must not confirm submission or cancel an existing alert.
+            return CGAssignment(id: item.id, title: item.title, url: item.url, deadlineText: item.deadlineText,
+                                late: item.late, history: item.history, loaded: old.loaded, problems: old.problems,
+                                expectedProblemCount: item.expectedProblemCount ?? old.expectedProblemCount, retained: true)
+        }
+        return .init(assignments: rows, warnings: warnings)
+    }
+
+    private func cancelSavedRead(_ platform: LearningPlatform, request: UUID) {
+        guard savedSessionReads.contains(platform) else { return }
+        if platform == .cg {
+            guard request == cgRequestID else { return }
+            cgRequestID = UUID()
+            cgBrowser?.close()
+            cgBrowser = nil
+            cgState = cgReport == nil ? .idle : .loaded
+        } else {
+            guard assignmentRequests[platform] == request else { return }
+            assignmentRequests[platform] = nil
+            assignmentBrowsers.removeValue(forKey: platform)?.close()
+            if platform == .mooc { moocTask?.cancel(); moocTask = nil }
+            assignmentStates[platform] = assignmentReports[platform] == nil ? .idle : .loaded
+        }
+        savedSessionReads.remove(platform)
+    }
+
+    func applyCGReport(_ report: CGAssignmentReport, updateTimestamp: Bool = true) {
+        savedSessionReads.remove(.cg)
         cgRequestID = UUID()
         cgBrowser?.webView.stopLoading()
         cgBrowser = nil
         cgReport = report
         cgState = .loaded
-        cgUpdatedAt = Date()
+        if updateTimestamp { cgUpdatedAt = Date() }
         saveAssignmentCache()
         session.persistWebSession()
     }
 
-    func loadAssignments(_ platform: LearningPlatform, force: Bool = false, background: Bool = false) async {
-        if platform == .cg { await loadCGAssignments(force: force, background: background); return }
+    /// True only when this request wrote a report. A partial CG list may leave the progress timestamp unchanged.
+    @discardableResult
+    func loadAssignments(_ platform: LearningPlatform, force: Bool = false, background: Bool = false) async -> Bool {
+        if platform == .cg { return await loadCGAssignments(force: force, background: background) }
+        let epoch = session.requestEpoch
         await ensureLoadedForCurrentUser()
-        guard let context = requestContext, !Task.isCancelled else { return }
-        if assignmentStates[platform] == .loading || (!force && assignmentReports[platform] != nil) { return }
+        guard session.requestEpoch == epoch, let context = requestContext, !Task.isCancelled else { return false }
+        if assignmentStates[platform] == .loading || (!force && assignmentReports[platform] != nil) { return false }
+        if background { savedSessionReads.insert(platform) } else { savedSessionReads.remove(platform) }
         let request = UUID()
         assignmentRequests[platform] = request
         assignmentStates[platform] = .loading
@@ -1293,30 +1354,51 @@ final class PortalRepository: Sendable {
                     return report
                 }
                 moocTask = task
-                report = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+                report = try await withTaskCancellationHandler { try await task.value } onCancel: {
+                    task.cancel()
+                    if background {
+                        Task { @MainActor [weak self] in self?.cancelSavedRead(platform, request: request) }
+                    }
+                }
             } else {
                 let browser = PortalBrowser()
                 assignmentBrowsers[platform] = browser
-                defer { if background { browser.close() } }
-                if background { try await browser.startSavedLearning(platform, session: session) }
-                else { await browser.start(platform.entryURL, client: session.client, session: session) }
-                report = try await browser.syncAssignments(platform, previous: previous)
+                if background {
+                    defer { browser.close() }
+                    report = try await withTaskCancellationHandler {
+                        try await browser.startSavedLearning(platform, session: session)
+                        try Task.checkCancellation()
+                        return try await browser.syncAssignments(platform, previous: previous)
+                    } onCancel: {
+                        Task { @MainActor [weak self] in self?.cancelSavedRead(platform, request: request) }
+                    }
+                } else {
+                    await browser.start(platform.entryURL, client: session.client, session: session)
+                    report = try await browser.syncAssignments(platform, previous: previous)
+                }
             }
             guard isCurrent(context), assignmentRequests[platform] == request, !Task.isCancelled else { throw CancellationError() }
+            // Chaoxing can return progress or a course end date even if every homework page failed.
+            if background, !report.courses.isEmpty, report.refreshedCourseKeys.isEmpty {
+                throw NetworkError(message: report.warnings.first ?? "作业未读全，已保留上次结果。")
+            }
             applyAssignments(report, platform: platform)
+            return true
         } catch {
-            guard isCurrent(context), assignmentRequests[platform] == request else { return }
+            guard isCurrent(context), assignmentRequests[platform] == request else { return false }
             if platform == .mooc { moocTask = nil }
-            if NetworkError.isCancellation(error) {
+            if Task.isCancelled || NetworkError.isCancellation(error) {
                 assignmentStates[platform] = previous == nil ? .idle : .loaded
             } else {
                 assignmentStates[platform] = .failed(NetworkError.from(error).message)
             }
             assignmentBrowsers[platform] = nil
+            return false
         }
     }
 
     func applyAssignments(_ report: LearningAssignmentReport, platform: LearningPlatform) {
+        savedSessionReads.remove(platform)
         assignmentRequests[platform] = UUID()
         if platform == .mooc { moocTask?.cancel(); moocTask = nil }
         assignmentBrowsers[platform]?.webView.stopLoading()
@@ -2187,6 +2269,7 @@ extension PortalRepository {
     var timetableExamStatus: String? {
         guard let term = timetableExamTerm else {
             if case .failed = academicState(for: .terms) { return "暂未同步教务考试，课表保留已读取的安排。" }
+            if academicState(for: .terms) == .loaded { return "学校暂未返回学期，未能同步考试。可下拉刷新重试。" }
             return nil
         }
         if academicExamsError(term: term.code) != nil {
@@ -2198,16 +2281,24 @@ extension PortalRepository {
     private func loadScheduleExams(force: Bool) async {
         let epoch = session.requestEpoch
         await loadAcademicQuery(.terms, force: force)
-        guard !Task.isCancelled, session.requestEpoch == epoch, let term = timetableExamTerm else { return }
+        guard !Task.isCancelled, session.requestEpoch == epoch else { return }
+        guard let term = timetableExamTerm, !term.code.isEmpty else {
+            if timetableExamStatus != nil { systemCalendar.examReadFailed() }
+            return
+        }
         await loadAcademicExams(term: term.code, force: force)
     }
 
     func setAutomaticExamCalendar(_ enabled: Bool, term: String? = nil) async {
-        guard let context = requestContext else { return }
+        guard let context = requestContext, !Task.isCancelled else { return }
+        // The timetable and exam list share this setting. A permission sheet
+        // can outlive a newer choice made from the other screen.
+        let request = UUID()
+        examCalendarRequest = request
         if enabled && !systemCalendar.eventsAllowed {
             await systemCalendar.requestAccess(events: true)
         }
-        guard isCurrent(context), !Task.isCancelled else { return }
+        guard isCurrent(context), examCalendarRequest == request, !Task.isCancelled else { return }
         systemCalendar.setAutomaticExams(enabled)
         guard enabled, systemCalendar.automaticExams else { return }
         if let term, !term.isEmpty { await loadAcademicExams(term: term, force: true) }
@@ -2268,7 +2359,11 @@ extension PortalRepository {
         var output = CampusReminderSnapshot()
         let start = Calendar.current.startOfDay(for: now)
         let end = Calendar.current.date(byAdding: .day, value: CampusReminderPolicy.horizonDays, to: start)!
-        let occurrences = (effectivePortalOccurrences(from: start, to: end) + localOccurrences(from: start, to: end)).mergeConsecutive()
+        // Match portal duplicates exactly as the timetable does. The term loop
+        // below supplies the official reminder, including start-only exams.
+        let portal = timetableOccurrences(from: start, to: end, includeExamsWithoutEnd: true)
+            .filter { $0.slot.examID == nil }
+        let occurrences = portal + localOccurrences(from: start, to: end)
         output.readySources = Set(weekCache.keys.map { "week:" + AcademicQueryPolicy.schoolDay($0) }).union(["planner", "daily"])
         let schedule = LiveActivitySchedule.snapshot(occurrences, from: start, to: end, at: now, portalLoaded: true)
         func timed(_ id: String, _ kind: CampusReminderKind, _ title: String, _ body: String, _ event: Date, _ lead: Int, _ destination: String, _ source: String) {

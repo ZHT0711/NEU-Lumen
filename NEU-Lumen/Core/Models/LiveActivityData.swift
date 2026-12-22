@@ -277,11 +277,12 @@ struct LiveActivityAssignments {
             if !cg.warnings.isEmpty { partial.insert(.cg) }
             var seen = Set<String>()
             for assignment in cg.assignments where !assignment.history {
-                guard assignment.loaded, assignment.problemCount > 0,
-                      assignment.problems.count >= assignment.problemCount else { partial.insert(.cg); continue }
+                guard assignment.hasAllProblems, assignment.problemCount > 0 else { partial.insert(.cg); continue }
                 guard seen.insert(assignment.id).inserted else { continue }
+                let retained = assignment.retained == true
+                if retained { partial.insert(.cg) }
                 rows.append(.init(target: .init(platform: .cg, itemID: assignment.id), title: assignment.title,
-                                  deadline: assignment.deadline, completed: assignment.isComplete))
+                                  deadline: assignment.deadline, completed: assignment.isComplete, retained: retained))
             }
         }
         for platform in [LearningPlatform.mooc, .chaoxing] {

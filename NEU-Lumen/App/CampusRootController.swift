@@ -115,6 +115,7 @@ final class CampusRootController: UIViewController {
             environment.backgroundRefresh.schedule()
         }
         if previousState?.sessionEpoch != state.sessionEpoch || previousState?.downloadAccount != state.downloadAccount {
+            environment.backgroundRefresh.cancelObsoleteWork()
             BrowserDownloadStore.shared.activate(account: state.downloadAccount, epoch: state.sessionEpoch)
         }
         if previousState?.widgets != state.widgets {

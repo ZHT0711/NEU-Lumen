@@ -99,6 +99,13 @@ let lateClasses = [(1165,1250), (1250,1320), (1110,1320)].enumerated().map { ind
 let evening = TimetablePlacement.layout(lateClasses, on: first)
 precondition(evening.count == 3 && evening.allSatisfy { $0.laneCount == 2 })
 precondition(evening.first?.lastPeriod == TimetableClock.periodStarts.count && evening.first?.firstPeriod == 9)
+let night = CourseOccurrence(date: first, slot: CourseSlot(weekday: 1, startMinutes: 1260, endMinutes: 1320,
+                                                         name: "晚间实验", room: "A102"))
+let lastBlock = TimetablePlacement.layout([night], on: first)[0]
+precondition(lastBlock.periodCount == 1 && lastBlock.periodText == "21:00-22:00")
+precondition(evening.first?.periodText == "18:30-22:00")
+precondition(TimetablePlacement.layout([lateClasses[0]], on: first)[0].periodText == nil)
+precondition(TimetableClock.timetableBands.flatMap { $0 } == Array(TimetableClock.periodStarts.indices))
 for periods in [startPeriods, endPeriods] {
     precondition(periods == periods.sorted(), "Later clock times must not move upward in the timetable")
     precondition(periods.first == 1 && periods.last == TimetableClock.periodStarts.count)

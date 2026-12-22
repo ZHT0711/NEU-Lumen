@@ -134,6 +134,17 @@ struct TimetablePlacement: Identifiable {
 
     var id: String { occurrence.id }
     var periodCount: Int { lastPeriod - firstPeriod + 1 }
+    var periodText: String? {
+        let slot = occurrence.slot
+        // The evening band has no teaching period number. Its actual time may
+        // start later than the band and cannot be inferred from the grid.
+        if periodCount == 1 {
+            return lastPeriod > TimetableClock.teachingPeriodCount && !slot.hasUnpublishedExamEnd ? slot.timeText : nil
+        }
+        if slot.kind == "exam" { return "考试 · " + slot.timeText }
+        if lastPeriod > TimetableClock.teachingPeriodCount { return slot.timeText }
+        return "第\(firstPeriod)–\(lastPeriod)节"
+    }
 
     static func layout(_ occurrences: [CourseOccurrence], on date: Date) -> [TimetablePlacement] {
         let calendar = Calendar.current

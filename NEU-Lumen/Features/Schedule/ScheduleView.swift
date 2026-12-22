@@ -801,27 +801,27 @@ private final class TimetableBlockButton: UIButton {
         accentBar.translatesAutoresizingMaskIntoConstraints = false
         addSubview(accentBar)
 
+        let periodText = placement.periodText
+        let compactTime = placement.periodCount == 1 && periodText != nil
         nameLabel.text = occurrence.slot.name
         nameLabel.font = .systemFont(ofSize: 10.5, weight: .bold)
-        nameLabel.numberOfLines = placement.periodCount > 2 ? 5 : 3
+        nameLabel.numberOfLines = compactTime ? 1 : (placement.periodCount > 2 ? 5 : 3)
 
         roomLabel.text = occurrence.slot.hasUnpublishedExamEnd
             ? TimetableClock.hm(occurrence.slot.startMinutes) + " 开考"
             : occurrence.slot.room
         roomLabel.font = .systemFont(ofSize: 9, weight: .medium)
-        roomLabel.numberOfLines = 2
+        roomLabel.numberOfLines = compactTime ? 1 : 2
         roomLabel.isHidden = roomLabel.text?.isEmpty == true
 
-        if exam { periodLabel.text = "考试 · " + occurrence.slot.timeText }
-        else if placement.lastPeriod > TimetableClock.teachingPeriodCount { periodLabel.text = occurrence.slot.timeText }
-        else { periodLabel.text = "第\(placement.firstPeriod)–\(placement.lastPeriod)节" }
-        periodLabel.font = .systemFont(ofSize: 8.5, weight: .regular)
+        periodLabel.text = compactTime ? periodText?.replacingOccurrences(of: "-", with: "\n") : periodText
+        periodLabel.font = .systemFont(ofSize: compactTime ? 8 : 8.5, weight: .regular)
         periodLabel.numberOfLines = 2
-        periodLabel.isHidden = placement.periodCount < 2
+        periodLabel.isHidden = periodText == nil
 
         let stack = UIStackView(arrangedSubviews: [nameLabel, roomLabel, periodLabel])
         stack.axis = .vertical
-        stack.spacing = 2.5
+        stack.spacing = compactTime ? 0 : 2.5
         stack.isUserInteractionEnabled = false
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -830,10 +830,10 @@ private final class TimetableBlockButton: UIButton {
             accentBar.topAnchor.constraint(equalTo: topAnchor),
             accentBar.bottomAnchor.constraint(equalTo: bottomAnchor),
             accentBar.widthAnchor.constraint(equalToConstant: 3),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 5.5),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: compactTime ? 2 : 5.5),
             stack.leadingAnchor.constraint(equalTo: accentBar.trailingAnchor, constant: 4.5),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -4.5)
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: compactTime ? -2 : -4.5)
         ])
 
         let day = occurrence.date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).year().month().day().weekday(.wide))
