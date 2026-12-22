@@ -104,7 +104,6 @@ struct NativeServiceHost: View {
         case .agenda: NativeAgendaView(active: active)
         case .downloads:
             BrowserDownloadsView(store: .shared, embedded: true)
-                .padding(.horizontal, AppTheme.sectionCardInset)
         case .analysis: NativeGradeAnalysisView(active: active, embedded: true)
         case .map: NativeCampusMapView(active: active)
         case .library:

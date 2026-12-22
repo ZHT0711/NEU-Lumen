@@ -76,6 +76,7 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
     private let embedded: Bool
     private let search = UISearchBar()
     private let filters = UIButton(type: .system)
+    private let summary = UILabel()
     private var data: DataSource?
     private var records: [UUID: BrowserDownloadRecord] = [:]
     private var storageError: String?
@@ -95,17 +96,23 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
     required init?(coder: NSCoder) { nil }
 
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        guard !(cell is BrowserDownloadCell) else { return }
         AppTheme.styleSectionRow(cell, in: tableView, at: indexPath)
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "下载管理"
+        title = "下载中心"
         navigationItem.largeTitleDisplayMode = .never
         if !embedded {
             navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.onClose?() })
         }
         tableView.keyboardDismissMode = .interactive
+        tableView.separatorStyle = .none
+        tableView.estimatedRowHeight = 122
+        tableView.sectionHeaderTopPadding = 4
+        tableView.tintColor = AppTheme.interactiveTint
+        tableView.register(BrowserDownloadCell.self, forCellReuseIdentifier: "File")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "Download")
         data = DataSource(tableView: tableView) { [weak self] table, index, row in
             self?.cell(for: row, table: table, index: index)
@@ -116,32 +123,36 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        guard let header = tableView.tableHeaderView, header.frame.width != tableView.bounds.width else { return }
-        header.frame.size.width = tableView.bounds.width
+        guard let header = tableView.tableHeaderView, tableView.bounds.width > 0 else { return }
+        let width = tableView.bounds.width
+        let fit = header.systemLayoutSizeFitting(CGSize(width: width, height: 0),
+            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+        let size = CGSize(width: width, height: ceil(fit.height))
+        guard header.frame.size != size else { return }
+        header.frame.size = size
         tableView.tableHeaderView = header
     }
 
     private func buildSearch() {
-        search.placeholder = "筛选下载文件"
+        search.placeholder = "搜索文件名"
         search.autocorrectionType = .no
         search.searchBarStyle = .minimal
         search.delegate = self
-        filters.setImage(UIImage(systemName: "line.3.horizontal.decrease"), for: .normal)
         filters.accessibilityLabel = "筛选与排序"
         filters.showsMenuAsPrimaryAction = true
         filters.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        filters.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         let row = UIStackView(arrangedSubviews: [search, filters])
-        row.translatesAutoresizingMaskIntoConstraints = false
-        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 56))
-        AppTheme.styleSectionCard(row)
-        header.addSubview(row)
-        let inset = embedded ? 0 : AppTheme.sectionCardInset
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: inset),
-            row.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -inset),
-            row.topAnchor.constraint(equalTo: header.topAnchor),
-            row.bottomAnchor.constraint(equalTo: header.bottomAnchor)
-        ])
+        summary.font = AppTheme.font(.subheadline, weight: .medium, monospacedDigits: true)
+        summary.adjustsFontForContentSizeCategory = true
+        summary.numberOfLines = 0
+        summary.textColor = .secondaryLabel
+        let header = UIStackView(arrangedSubviews: [row, summary])
+        header.axis = .vertical
+        header.spacing = 6
+        header.isLayoutMarginsRelativeArrangement = true
+        header.directionalLayoutMargins = .init(top: 4, leading: 16, bottom: 10, trailing: 16)
+        header.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 84)
         tableView.tableHeaderView = header
         updateFilters()
     }
@@ -184,6 +195,15 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
             return $0.id.uuidString < $1.id.uuidString
         }
         var snapshot = NSDiffableDataSourceSnapshot<Section, Row>()
+        let completed = visible.filter { $0.state == .completed }
+        let bytes = completed.reduce(Int64(0)) { sum, file in
+            let size = sum.addingReportingOverflow(max(0, file.receivedBytes))
+            return size.overflow ? .max : size.partialValue
+        }
+        let scope = fileType == "全部" ? "共" : fileType
+        summary.text = "\(scope) \(visible.count) 项  ·  已保存 \(completed.count) 份  ·  \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
+        summary.isHidden = records.isEmpty
+        tableView.setNeedsLayout()
         var messages: [Row] = storageError == nil ? [] : [.storage]
         if records.isEmpty { messages.append(.empty) }
         else if visible.isEmpty { messages.append(.noResults) }
@@ -205,6 +225,8 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
 
     private func updateFilters() {
         filters.accessibilityValue = fileType
+        filters.setImage(UIImage(systemName: fileType == "全部" && !sortByName ?
+            "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"), for: .normal)
         let types = ["全部", "PDF", "图片", "文档", "其他"].map { type in
             UIAction(title: type, state: fileType == type ? .on : .off) { [weak self] _ in
                 self?.fileType = type
@@ -218,11 +240,7 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
             self?.applySnapshot()
         }
         let reset = UIAction(title: "重置筛选") { [weak self] _ in
-            self?.search.text = nil
-            self?.fileType = "全部"
-            self?.sortByName = false
-            self?.updateFilters()
-            self?.applySnapshot()
+            self?.clearFilters()
         }
         filters.menu = UIMenu(children: [UIMenu(title: "文件类型", options: .singleSelection, children: types), sort, reset])
     }
@@ -240,6 +258,11 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
     }
 
     private func cell(for row: Row, table: UITableView, index: IndexPath) -> UITableViewCell {
+        if case .download(let id) = row, let record = records[id],
+           let card = table.dequeueReusableCell(withIdentifier: "File", for: index) as? BrowserDownloadCell {
+            card.configure(record, category: category(record.filename), statusText: status(record), actions: actions(for: record))
+            return card
+        }
         let cell = table.dequeueReusableCell(withIdentifier: "Download", for: index)
         var value = UIListContentConfiguration.subtitleCell()
         value.textProperties.numberOfLines = 0
@@ -248,18 +271,7 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
         cell.selectionStyle = .none
         cell.accessibilityIdentifier = nil
         switch row {
-        case .download(let id):
-            if let record = records[id] {
-                value.text = record.filename
-                let kind = record.kind == .webpagePDF ? "网页导出 PDF · 非原文件" : "原始文件"
-                let date = record.createdAt.formatted(.dateTime.year().month().day().hour().minute())
-                value.secondaryText = [kind, date, status(record), record.failure?.message].compactMap { $0 }.joined(separator: "\n")
-                value.image = UIImage(systemName: record.state == .completed ? "doc.fill" : "arrow.down.doc")
-                value.imageProperties.tintColor = record.state == .failed ? .systemOrange : AppTheme.tintColor
-                cell.accessoryView = actions(for: record)
-                cell.selectionStyle = record.state == .completed ? .default : .none
-                cell.accessibilityIdentifier = "browser-download-\(record.state.rawValue)"
-            }
+        case .download: break
         case .empty:
             value.text = "暂无下载"
             value.secondaryText = hasAccount ? "网页附件和原始 PDF 将保存在这里。" : "登录后可查看当前账号的下载。"
@@ -270,21 +282,20 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
             value.image = UIImage(systemName: "exclamationmark.triangle")
         case .noResults:
             value.text = "没有匹配的文件"
-            value.textProperties.color = .secondaryLabel
+            value.secondaryText = "轻点以清空搜索和筛选条件"
+            value.image = UIImage(systemName: "magnifyingglass")
+            cell.selectionStyle = .default
         case .help:
+            value.image = UIImage(systemName: "lock.shield")
+            value.text = "仅在本机保存"
             value.secondaryText = "文件仅对当前账号可见并保存在本机。关闭网页不会主动取消下载。应用被系统挂起时，下载可能中断，可回原网页重新下载。"
         }
         cell.contentConfiguration = value
         return cell
     }
 
-    private func actions(for record: BrowserDownloadRecord) -> UIView {
+    private func actions(for record: BrowserDownloadRecord) -> UIMenu {
         let scope = store.scope
-        let menu = UIButton(type: .system)
-        menu.frame.size = CGSize(width: 44, height: 44)
-        menu.setImage(UIImage(systemName: "ellipsis.circle"), for: .normal)
-        menu.accessibilityLabel = "管理下载：\(record.filename)"
-        menu.showsMenuAsPrimaryAction = true
         var choices: [UIAction] = []
         if record.state == .downloading {
             choices.append(UIAction(title: "取消下载", image: UIImage(systemName: "xmark.circle")) { [weak self] _ in
@@ -303,27 +314,31 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
         choices.append(UIAction(title: "删除", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
             self?.confirmDeletion(record, scope: scope)
         })
-        menu.menu = UIMenu(children: choices)
-        guard record.state == .downloading else { return menu }
-        let accessory = UIStackView(arrangedSubviews: [menu])
-        accessory.axis = .vertical
-        accessory.alignment = .fill
-        accessory.spacing = 2
-        accessory.frame.size = CGSize(width: 50, height: 52)
-        if let fraction = record.fraction {
-            let progress = UIProgressView(progressViewStyle: .default)
-            progress.progress = Float(fraction)
-            accessory.addArrangedSubview(progress)
-        } else {
-            let spinner = UIActivityIndicatorView(style: .medium)
-            spinner.startAnimating()
-            accessory.addArrangedSubview(spinner)
-        }
-        return accessory
+        return UIMenu(children: choices)
+    }
+
+    override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
+                            point: CGPoint) -> UIContextMenuConfiguration? {
+        guard case .download(let id)? = data?.itemIdentifier(for: indexPath), let record = records[id] else { return nil }
+        let menu = actions(for: record)
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+    }
+
+    private func clearFilters() {
+        search.text = nil
+        search.resignFirstResponder()
+        fileType = "全部"
+        sortByName = false
+        updateFilters()
+        applySnapshot()
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        if data?.itemIdentifier(for: indexPath) == .noResults {
+            clearFilters()
+            return
+        }
         guard case .download(let id)? = data?.itemIdentifier(for: indexPath),
               let record = records[id], record.state == .completed else { return }
         open(record, scope: displayedScope, sharing: false)

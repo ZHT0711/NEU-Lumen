@@ -90,6 +90,18 @@ class DownloadContracts(unittest.TestCase):
             self.assertTrue(path.is_file())
             self.assertNotIn(path.name, project.split('membershipExceptions = (', 1)[1].split(');', 1)[0])
 
+    def test_download_cards_have_independent_spacing_and_reusable_state(self):
+        cell = (VIEW.parent / "BrowserDownloadCell.swift").read_text(encoding="utf-8")
+        screen = VIEW.read_text(encoding="utf-8")
+        for token in ("card.topAnchor", "card.bottomAnchor", "constant: 6", "constant: -6",
+                      "progress.isHidden", "spinner.stopAnimating()", "menu.menu = actions",
+                      "adjustsFontForContentSizeCategory", "accessibilityLabel"):
+            self.assertIn(token, cell)
+        self.assertIn("tableView.separatorStyle = .none", screen)
+        self.assertIn("snapshot.reconfigureItems", screen)
+        self.assertIn("search.text = nil", screen)
+        self.assertIn("self?.fileType", screen)
+
     @unittest.skipUnless(SWIFTC, 'requires macOS swiftc/Foundation/CryptoKit; not a Linux native-pass claim')
     def test_native_foundation_behaviour(self):
         with tempfile.TemporaryDirectory(prefix='browser-download-tests-') as directory:

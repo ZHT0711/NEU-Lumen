@@ -363,6 +363,9 @@ private final class FixtureSceneDelegate: UIResponder, UIWindowSceneDelegate {
     guard let home = roots[0] as? CampusHomeController, home.verifyHomeHeader() else {
         throw NetworkError(message: "Home header lost a host, its appearance or the portal gesture")
     }
+    guard BrowserDownloadCell.verifyReuse() else {
+        throw NetworkError(message: "Download card spacing or progress did not survive cell reuse")
+    }
     guard let schedule = roots[1] as? CampusScheduleController, schedule.verifyDayNavigation() else {
         throw NetworkError(message: "Daily timetable selection, Sunday rollover or return to today failed")
     }
@@ -1167,6 +1170,38 @@ def service_fixture(relative, signature, insertion, extension=''):
     if source.count(signature) != 1:
         raise RuntimeError(f'Native service fixture hook changed: {signature}')
     path.write_text(source.replace(signature, signature + insertion) + extension, encoding='utf-8')
+
+service_fixture('NEU-Lumen/Features/Web/BrowserDownloadCell.swift', 'import UIKit', '', r'''
+
+extension BrowserDownloadCell {
+    static func verifyReuse() -> Bool {
+        let cell = BrowserDownloadCell(style: .default, reuseIdentifier: "File")
+        cell.frame = CGRect(x: 0, y: 0, width: 342, height: 180)
+        var record = BrowserDownloadRecord(filename: "合成测试.pdf")
+        func update() {
+            cell.configure(record, category: "PDF", statusText: "合成状态", actions: UIMenu(children: []))
+            cell.setNeedsLayout()
+            cell.layoutIfNeeded()
+            cell.contentView.layoutIfNeeded()
+        }
+        update()
+        guard cell.spinner.isAnimating, cell.progress.isHidden, abs(cell.card.frame.minY - 6) < 0.5,
+              abs(cell.contentView.bounds.maxY - cell.card.frame.maxY - 6) < 0.5 else { return false }
+        record.totalBytes = 128
+        record.receivedBytes = 32
+        update()
+        guard !cell.spinner.isAnimating, !cell.progress.isHidden, cell.progress.progress == 0.25 else { return false }
+        record.state = .failed
+        record.failure = .network
+        update()
+        guard !cell.failure.isHidden, cell.progress.isHidden else { return false }
+        record.state = .completed
+        record.failure = nil
+        update()
+        return cell.failure.isHidden && cell.progress.isHidden && !cell.spinner.isAnimating
+    }
+}
+''')
 
 service_fixture('NEU-Lumen/Features/Home/HomeView.swift', 'import Observation', '', r'''
 
