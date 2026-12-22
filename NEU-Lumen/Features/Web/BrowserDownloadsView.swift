@@ -163,7 +163,8 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observeStore() }
         }
-        if let displayedScope, displayedScope != scope {
+        let scopeChanged = displayedScope != scope
+        if displayedScope != nil, scopeChanged {
             preview = nil
             presentedViewController?.dismiss(animated: false)
             search.text = nil
@@ -177,7 +178,8 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
         records = Dictionary(uniqueKeysWithValues: downloads.map { ($0.id, $0) })
         storageError = error
         hasAccount = account != nil
-        applySnapshot(reconfiguring: downloads.filter { previous[$0.id] != $0 }.map { .download($0.id) })
+        // A fresh login can restore identical records. Their button actions still capture the old scope.
+        applySnapshot(reconfiguring: downloads.filter { scopeChanged || previous[$0.id] != $0 }.map { .download($0.id) })
     }
 
     private func applySnapshot(reconfiguring changed: [Row] = []) {
@@ -205,8 +207,9 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
         summary.isHidden = records.isEmpty
         tableView.setNeedsLayout()
         var messages: [Row] = storageError == nil ? [] : [.storage]
-        if records.isEmpty { messages.append(.empty) }
-        else if visible.isEmpty { messages.append(.noResults) }
+        if records.isEmpty {
+            if storageError == nil { messages.append(.empty) }
+        } else if visible.isEmpty { messages.append(.noResults) }
         if !messages.isEmpty { snapshot.appendSections([.status]); snapshot.appendItems(messages) }
         let groups: [(Section, [BrowserDownloadRecord.State])] = [
             (.downloading, [.downloading]), (.completed, [.completed]), (.incomplete, [.failed, .cancelled, .interrupted])
@@ -295,7 +298,7 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
     }
 
     private func actions(for record: BrowserDownloadRecord) -> UIMenu {
-        let scope = store.scope
+        guard let scope = displayedScope, scope == store.scope else { return UIMenu(children: []) }
         var choices: [UIAction] = []
         if record.state == .downloading {
             choices.append(UIAction(title: "取消下载", image: UIImage(systemName: "xmark.circle")) { [weak self] _ in
@@ -348,8 +351,11 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
         let bytes = ByteCountFormatter.string(fromByteCount: record.receivedBytes, countStyle: .file)
         switch record.state {
         case .downloading:
-            if let total = record.totalBytes { return "\(bytes) / \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))" }
-            return "已下载 \(bytes)"
+            guard let total = record.totalBytes, total > 0 else { return "已下载 \(bytes)" }
+            // Floor the exact ratio without rounding down 29/100 or overflowing on large byte counts.
+            let received = min(total, max(0, record.receivedBytes))
+            let percent = total.dividingFullWidth(received.multipliedFullWidth(by: 100)).quotient
+            return "\(percent)%  ·  \(bytes) / \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))"
         case .completed: return "已完成 · \(bytes)"
         case .failed: return "下载失败 · \(bytes)"
         case .cancelled: return "已取消 · \(bytes)"

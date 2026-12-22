@@ -86,6 +86,7 @@ final class BrowserDownloadCell: UITableViewCell {
 
     func configure(_ record: BrowserDownloadRecord, category: String, statusText: String, actions: UIMenu) {
         let downloading = record.state == .downloading
+        let fraction = downloading ? record.fraction : nil
         let symbol: String
         switch category {
         case "PDF": symbol = "doc.richtext"
@@ -94,17 +95,16 @@ final class BrowserDownloadCell: UITableViewCell {
         default: symbol = "doc"
         }
         icon.image = UIImage(systemName: downloading ? "arrow.down" : symbol)
-        icon.isHidden = downloading && record.fraction == nil
+        icon.isHidden = downloading && fraction == nil
         if icon.isHidden { spinner.startAnimating() } else { spinner.stopAnimating() }
         name.text = record.filename
         let kind = record.kind == .webpagePDF ? "网页导出 PDF · 非原文件" : category == "其他" ? "原始文件" : category
         let date = record.createdAt.formatted(.dateTime.year().month().day().hour().minute())
         metadata.text = "\(kind)  ·  \(date)"
         status.textColor = record.state == .failed ? .systemOrange : downloading ? AppTheme.interactiveTint : .secondaryLabel
-        progress.isHidden = !downloading || record.fraction == nil
-        progress.progress = Float(record.fraction ?? 0)
-        let percent = downloading ? record.fraction.map { "\(Int($0 * 100))%  ·  " } : nil
-        status.text = (percent ?? "") + statusText
+        progress.isHidden = fraction == nil
+        progress.progress = Float(fraction ?? 0)
+        status.text = statusText
         failure.text = record.failure?.message
         failure.isHidden = record.failure == nil
         menu.menu = actions

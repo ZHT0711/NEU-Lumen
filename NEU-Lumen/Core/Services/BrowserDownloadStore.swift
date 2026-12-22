@@ -46,7 +46,8 @@ final class BrowserDownloadStore: NSObject, WKDownloadDelegate {
         // Omitted epoch is neutral for the same account (anonymous fixtures/browser callers).
         // A supplied new epoch also invalidates same-account re-login and coalesced A-B-A changes.
         let nextEpoch = next == accountKey ? (epoch ?? sessionEpoch) : epoch
-        guard next != accountKey || nextEpoch != sessionEpoch else { return }
+        // A failed activation can be retried without a new login.
+        guard next != accountKey || nextEpoch != sessionEpoch || (next != nil && !ready) else { return }
         sessionEpoch = nextEpoch
         scope = UUID() // invalidate FIRST, including startDownload completion handlers
         pending.removeAll()
@@ -54,7 +55,8 @@ final class BrowserDownloadStore: NSObject, WKDownloadDelegate {
         progressTask = nil
         let oldJobs = Array(jobs.values)
         jobs.removeAll()
-        if let old = accountKey {
+        // Until activation succeeds, records may be empty because the manifest was unreadable.
+        if ready, let old = accountKey {
             for index in records.indices where records[index].state == .downloading {
                 records[index].state = .interrupted
                 records[index].finishedAt = Date()
