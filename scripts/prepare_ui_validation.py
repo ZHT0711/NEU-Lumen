@@ -182,7 +182,8 @@ extension PortalRepository {
                 item.deadline.map { IntelligenceAssignmentFact(id: item.id, title: item.title, platform: item.platform, deadline: $0) }
             }
             intelligenceAssignments = CampusIntelligenceInput.dueSoon(facts, now: Date())
-            intelligence.request(.assignments(intelligenceAssignments, partial: false, now: Date()), for: .assignments)
+            intelligenceAssignmentPartial = source.hasUnreadData || source.loadedPlatformCount < LearningPlatform.allCases.count
+            intelligence.request(.assignments(intelligenceAssignments, partial: intelligenceAssignmentPartial, now: Date()), for: .assignments)
             intelligence.request(.news(news.prefix(3).map { IntelligenceNewsFact(title: $0.title, date: $0.date, text: "") }), for: .news)
         }
     }
@@ -841,7 +842,7 @@ func runBrowserChecks(_ browser: PortalBrowser, client: PortalClient) async {
         try await waitFor { browser.title == "CG 作业" && !browser.isLoading }
         let cg = try await browser.syncCGAssignments()
         guard cg.assignments.count == 3, cg.warnings.count == 1,
-              let first = cg.assignments.first(where: { $0.id == "1" }), first.completedCount == 1,
+              let first = cg.assignments.first(where: { $0.id == "1" }), first.problems.count == 2, first.completedCount == 1,
               first.problems[1].status == .notSubmitted, first.deadlineText == "2026-11-10 23:59:59",
               let second = cg.assignments.first(where: { $0.id == "2" }), second.late, second.loaded,
               second.deadlineText == first.deadlineText, second.expectedProblemCount == 2,

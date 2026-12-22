@@ -103,6 +103,7 @@ launch_screenshot_page() {
     campus-journey) rm -f "$CONTAINER/Documents/campus-entrances-screenshot.txt" ;;
     services-art) rm -f "$CONTAINER/Documents/services-panel-state.txt" ;;
     native-affairs) rm -f "$CONTAINER/Documents/affairs-page-state.txt" ;;
+    native-downloads) rm -f "$CONTAINER/Documents/download-screenshot.txt" ;;
   esac
   xcrun simctl launch --terminate-running-process "$SIM_ID" edu.neu.lumen "--screen=$SCREEN" "$@"
   wait_ui_marker screen-ready.txt 60
@@ -202,6 +203,8 @@ xcrun simctl launch --terminate-running-process "$SIM_ID" edu.neu.lumen --live-a
 wait_ui_marker live-activity-layout-checks.txt 180
 
 # Existing real running download list, not a static mock.
+xcrun simctl terminate "$SIM_ID" edu.neu.lumen >/dev/null 2>&1 || true
+rm -f "$CONTAINER/Documents/download-screenshot.txt"
 xcrun simctl launch --terminate-running-process "$SIM_ID" edu.neu.lumen --screen=downloads
 for _ in $(seq 1 60); do
   if [[ -f "$CONTAINER/Documents/download-screenshot.txt" ]]; then break; fi

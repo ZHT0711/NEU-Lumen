@@ -579,8 +579,17 @@ class UIPreviewTests(unittest.TestCase):
         self.assertIn('weekUpdatedAt[key] = Date()', generated)
         self.assertIn('cardBalance = CardBalance(balance: 66.50', generated)
         self.assertIn('billsCache["\\(billsYear)-\\(billsMonth)"] = cardBills', generated)
+        seed = generated.split('func seedUIValidation() {', 1)[1].split('private func require(', 1)[0]
+        coverage = ('intelligenceAssignmentPartial = source.hasUnreadData || '
+                    'source.loadedPlatformCount < LearningPlatform.allCases.count')
+        self.assertIn(coverage, (root / repository).read_text())
+        self.assertLess(seed.index(coverage),
+                        seed.index('.assignments(intelligenceAssignments, partial: intelligenceAssignmentPartial,'))
         self.assertIn('func seedScreenshotSession()', (destination / session).read_text())
         app = (destination / 'NEU-Lumen/App/NEULumenApp.swift').read_text()
+        cg_guard = app.split('guard cg.assignments.count == 3,', 1)[1].split('else {', 1)[0]
+        self.assertLess(cg_guard.index('first.problems.count == 2,'),
+                        cg_guard.index('first.problems[1].status == .notSubmitted'))
         self.assertLess(app.index('environment.session.seedScreenshotSession()'), app.index('environment.repository.seedUIValidation()'))
         self.assertNotIn('browser.sharedFile', app)
         self.assertIn('struct NativeMailNavigationFixture: View', app)
@@ -662,6 +671,55 @@ class UIPreviewTests(unittest.TestCase):
         (self.path / 'downloads-light.png').unlink()
         with self.assertRaises(FileNotFoundError):
             preview.package(self.path, self.env)
+
+    @unittest.skipUnless(os.name == 'posix', 'Requires the CI bash runtime')
+    def test_download_screens_require_fresh_markers_between_launches(self):
+        source = Path(__file__).with_name('validate_ui.sh').read_text()
+        wait = source[source.index('wait_ui_marker() {'):source.index('python3 "$ROOT/scripts/ui_fixture_server.py"')]
+        launch = source[source.index('launch_screenshot_page() {'):source.index('xcrun simctl status_bar')]
+        capture = source[source.index('# Existing real running download list'):].split('\n\n', 1)[0]
+        # A terminating process can still publish a PASS after an early cleanup.
+        script = r'''
+set -euo pipefail
+CONTAINER=$1; OUTPUT=$1; MODE=$2; SIM_ID=test
+marker="$CONTAINER/Documents/download-screenshot.txt"
+echo 'PASS: previous run' > "$marker"
+sleep() { :; }
+xcrun() {
+  case "$2" in
+    terminate)
+      echo terminate >> "$OUTPUT/events"
+      echo 'PASS: late writer' > "$marker" ;;
+    launch)
+      local screen="${6#--screen=}"
+      if [[ -f "$marker" ]]; then echo stale >> "$OUTPUT/events"; fi
+      echo "$screen" >> "$OUTPUT/events"
+      echo "PASS: screenshot page mounted $screen" > "$CONTAINER/Documents/screen-ready.txt"
+      case "$screen:$MODE" in
+        native-downloads:*) echo 'PASS: native-downloads' > "$marker" ;;
+        downloads:fresh) echo 'PASS: current downloads' > "$marker" ;;
+        downloads:fail) echo 'FAIL: current downloads' > "$marker" ;;
+      esac ;;
+    io) echo screenshot >> "$OUTPUT/events" ;;
+  esac
+}
+''' + wait + launch + '\nlaunch_screenshot_page native-downloads\n' + capture
+        for mode in ('fresh', 'missing', 'fail'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'Documents').mkdir()
+                run = subprocess.run(['bash', '-c', script, 'download-test', tmp, mode],
+                                     capture_output=True, text=True, timeout=10)
+                events = ['terminate', 'native-downloads', 'terminate', 'downloads']
+                if mode == 'fresh':
+                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                    self.assertEqual((root / 'download-screenshot.txt').read_text(), 'PASS: current downloads\n')
+                    events.append('screenshot')
+                else:
+                    self.assertNotEqual(run.returncode, 0, 'Only a current download PASS may allow capture')
+                    with self.assertRaises((FileNotFoundError, ValueError)):
+                        preview.check_info(root, ('download-screenshot.txt',))
+                self.assertEqual((root / 'events').read_text().splitlines(), events)
 
     def test_readme_and_workflow_contract(self):
         root = Path(__file__).resolve().parents[1]
