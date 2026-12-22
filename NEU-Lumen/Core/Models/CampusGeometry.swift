@@ -16,7 +16,19 @@ struct CampusMesh {
         let rings: [[CGPoint]]
         let bounds: CGRect
 
-        var center: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
+        var center: CGPoint { CampusMesh.center(of: bounds) }
+    }
+
+    // Foundation provides scalar coordinates on all supported platforms. Keep
+    // extent calculations independent of the CoreGraphics drawing extensions.
+    private static func extent(of points: [CGPoint]) -> CGRect {
+        let xs = points.map(\.x), ys = points.map(\.y)
+        let x = xs.min() ?? 0, y = ys.min() ?? 0
+        return CGRect(x: x, y: y, width: (xs.max() ?? x) - x, height: (ys.max() ?? y) - y)
+    }
+
+    private static func center(of box: CGRect) -> CGPoint {
+        CGPoint(x: box.origin.x + box.size.width / 2, y: box.origin.y + box.size.height / 2)
     }
 
     private struct Record: Decodable {
@@ -28,17 +40,15 @@ struct CampusMesh {
 
         func solid() throws -> Solid {
             guard bottom < top, bottom >= -100, top < 200, !rings.isEmpty else { throw IndoorNavigationError.catalog }
-            var box = CGRect.null
             let loops: [[CGPoint]] = try rings.map { row in
                 guard row.count >= 6, row.count.isMultiple(of: 2),
                       row.allSatisfy({ $0.isFinite && abs($0) < 1500 }) else { throw IndoorNavigationError.catalog }
-                return stride(from: 0, to: row.count, by: 2).map { i in
-                    let point = CGPoint(x: row[i], y: row[i + 1])
-                    box = box.union(CGRect(origin: point, size: .zero))
-                    return point
+                return stride(from: 0, to: row.endIndex, by: 2).map { (i: Int) -> CGPoint in
+                    CGPoint(x: row[i], y: row[i + 1])
                 }
             }
-            guard box.width > 0, box.height > 0 else { throw IndoorNavigationError.catalog }
+            let box = CampusMesh.extent(of: loops.flatMap { $0 })
+            guard box.size.width > 0, box.size.height > 0 else { throw IndoorNavigationError.catalog }
             return Solid(kind: kind, owners: owners, bottom: bottom, top: top, rings: loops, bounds: box)
         }
     }
@@ -81,8 +91,8 @@ struct CampusMesh {
     func anchor(for building: String, gates: [CampusEntrance], campus: Campus) -> CGPoint? {
         let parts = blocks.compactMap(\.first).filter { $0.owners.contains(building) }
         if let part = parts.first, part.owners.count == 1 {
-            let box = parts.reduce(CGRect.null) { $0.union($1.bounds) }
-            return CGPoint(x: box.midX, y: box.midY)
+            if parts.count == 1 { return part.center }
+            return Self.center(of: Self.extent(of: parts.flatMap { $0.rings[0] }))
         }
         // A shared footprint can have distinct doors. Where there is no footprint
         // (Materials), show only the recorded entrance, never a guessed building.
@@ -97,7 +107,7 @@ struct CampusCamera {
     var angle: CGFloat = -0.24
     private(set) var elevation: CGFloat = 0.88
     private(set) var zoom: CGFloat = 1
-    var target = CGPoint.zero
+    var target = CGPoint(x: 0, y: 0)
 
     mutating func rotate(by delta: CGFloat, tilt: CGFloat) {
         angle = (angle + delta).truncatingRemainder(dividingBy: 2 * .pi)

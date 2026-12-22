@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 func require(_ value: @autoclosure () -> Bool, _ detail: String) {
     guard value() else { fatalError(detail) }
