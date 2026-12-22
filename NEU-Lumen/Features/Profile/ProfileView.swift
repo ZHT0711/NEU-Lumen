@@ -36,7 +36,11 @@ final class CampusProfileController: CampusListController {
         refreshButton.accessibilityLabel = "刷新个人资料"
         // Badge images are rendered in the resolved tint for the current traits.
         tableView.registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (table: UITableView, _) in
-            guard let rows = table.indexPathsForVisibleRows, !rows.isEmpty else { return }
+            // Include prepared cells just outside the viewport as well.
+            let rows = (0..<table.numberOfSections).flatMap { section in
+                (0..<table.numberOfRows(inSection: section)).map { IndexPath(row: $0, section: section) }
+            }
+            guard !rows.isEmpty else { return }
             table.reconfigureRows(at: rows)
         }
         observe()

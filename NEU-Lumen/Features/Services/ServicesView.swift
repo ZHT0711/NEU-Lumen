@@ -140,13 +140,16 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         toolsScroll.alwaysBounceHorizontal = true
         toolsScroll.clipsToBounds = false
         toolsScroll.addSubview(tools)
+        // Clearing the search collapses the scroll view, but its content keeps its height.
+        let toolsHeight = tools.heightAnchor.constraint(equalTo: toolsScroll.frameLayoutGuide.heightAnchor)
+        toolsHeight.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             tools.topAnchor.constraint(equalTo: toolsScroll.contentLayoutGuide.topAnchor),
             tools.bottomAnchor.constraint(equalTo: toolsScroll.contentLayoutGuide.bottomAnchor),
             tools.leadingAnchor.constraint(equalTo: toolsScroll.contentLayoutGuide.leadingAnchor),
             tools.trailingAnchor.constraint(equalTo: toolsScroll.contentLayoutGuide.trailingAnchor),
-            tools.heightAnchor.constraint(equalTo: toolsScroll.frameLayoutGuide.heightAnchor),
-            toolsScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 36)
+            toolsHeight,
+            tools.heightAnchor.constraint(greaterThanOrEqualToConstant: 36)
         ])
 
         let header = UIStackView(arrangedSubviews: [scope, toolsScroll])
@@ -639,11 +642,14 @@ private final class DirectoryCardCell: UICollectionViewCell {
         serviceContainer.spacing = 8
         serviceContainer.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(serviceContainer)
+        // This stack stays mounted when the same cell hosts a shorter action row.
+        let serviceBottom = serviceContainer.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -11)
+        serviceBottom.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             serviceContainer.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 13),
             serviceContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 13),
             serviceContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -11),
-            serviceContainer.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -11)
+            serviceBottom
         ])
     }
 
@@ -688,9 +694,12 @@ private final class DirectoryCardCell: UICollectionViewCell {
         actionContainer.spacing = 12
         actionContainer.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(actionContainer)
+        // A hidden action stack can be wider than a compact app tile.
+        let actionTrailing = actionContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14)
+        actionTrailing.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             actionContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
-            actionContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
+            actionTrailing,
             actionContainer.centerYAnchor.constraint(equalTo: contentView.centerYAnchor)
         ])
     }

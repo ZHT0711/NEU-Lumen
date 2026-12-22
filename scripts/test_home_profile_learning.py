@@ -10,9 +10,56 @@ HOME = (APP / "Features/Home/HomeView.swift").read_text(encoding="utf-8")
 PROFILE = (APP / "Features/Profile/ProfileView.swift").read_text(encoding="utf-8")
 LEARNING = (APP / "Features/Grades/GradesView.swift").read_text(encoding="utf-8")
 LIST = (APP / "Components/CampusListPage.swift").read_text(encoding="utf-8")
+SERVICES = (APP / "Features/Services/ServicesView.swift").read_text(encoding="utf-8")
 
 
 class HomeProfileLearningTests(unittest.TestCase):
+    def test_appearance_and_learning_controls_across_account_loading(self):
+        callback = PROFILE.split("(table: UITableView, _) in", 1)[1].split("\n        }\n        observe()", 1)[0]
+        render = LEARNING[LEARNING.index("private func render("):LEARNING.index("private func focusedRow(")]
+        harness = (APP.parent / "Tests/Home/Rendering.swift").read_text(encoding="utf-8")
+        harness += "\nfunc appearanceChanged(_ table: UITableView) {" + callback + "\n}\n"
+        harness += "extension LearningHarness {\n" + render + "\n}\n"
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "Rendering.swift"
+            source.write_text(harness, encoding="utf-8")
+            binary = source.with_suffix("")
+            subprocess.run(["swiftc", "-swift-version", "5", "-warnings-as-errors", "-parse-as-library",
+                            APP / "Core/Models/AssignmentTarget.swift", source, "-o", binary], check=True)
+            result = subprocess.run([binary], check=True, timeout=20, capture_output=True, encoding="utf-8")
+        lines = result.stdout.splitlines()
+        with self.subTest("appearance change while other cells are prefetched"):
+            self.assertEqual(lines[:2], ["refreshed before scroll 10 10", "empty 0"])
+        with self.subTest("grades, account pending, assignments, account ready, grades"):
+            self.assertEqual(lines[2:], [
+                "grade hidden 教务网页 true 刷新成绩",
+                "正在读取成绩… hidden 教务网页 true 刷新成绩",
+                "正在读取作业… hidden hidden false 刷新作业",
+                "正在读取作业… hidden hidden false 刷新作业",
+                "reveal 慕课",
+                "assignments chips 慕课 true 刷新慕课作业",
+                "assignments chips hidden true 刷新已有数据的作业平台",
+                "grade hidden 教务网页 true 刷新成绩",
+                "正在读取成绩… hidden 教务网页 false 刷新成绩",
+            ])
+
+    def test_service_filters_can_collapse_when_clearing_city_search(self):
+        tools = SERVICES.split("toolsScroll.addSubview(tools)", 1)[1].split("let header =", 1)[0]
+        self.assertIn("toolsScroll.isHidden = !listing", SERVICES)
+        self.assertNotIn("toolsScroll.heightAnchor.constraint(greaterThanOrEqualToConstant:", tools)
+        self.assertIn("toolsHeight.priority = UILayoutPriority(999)", tools)
+        self.assertIn("tools.heightAnchor.constraint(greaterThanOrEqualToConstant: 36)", tools)
+
+    def test_hidden_directory_stacks_fit_the_other_cell_sizes(self):
+        # The inactive stacks remain constrained because they are direct contentView children.
+        # The service stack alone needs 13 + 30 + 8 + 11 pt in a 52 pt action cell.
+        # The action stack needs 14 + 28 + 3 * 12 + 14 pt in an 89 pt app tile at 320 pt.
+        for edge, anchor in (("serviceBottom", "serviceContainer.bottomAnchor"),
+                             ("actionTrailing", "actionContainer.trailingAnchor")):
+            with self.subTest(edge):
+                self.assertIn(f"let {edge} = {anchor}.constraint(", SERVICES)
+                self.assertIn(f"{edge}.priority = UILayoutPriority(999)", SERVICES)
+
     def test_home_actions_in_order_across_presentations_reuse_and_account_change(self):
         self.assertIn(".custom(plainBackground: true)", HOME)
         self.assertNotIn(".customView(", HOME)

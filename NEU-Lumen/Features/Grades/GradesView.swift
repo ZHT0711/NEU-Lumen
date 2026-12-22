@@ -80,8 +80,7 @@ final class CampusLearningController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        render()
-        revealSelectedPlatform()
+        render(revealPlatform: true)
         clockTask?.cancel()
         clockTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -228,8 +227,7 @@ final class CampusLearningController: UIViewController {
         if platform == .cg, let itemID { expanded.insert(itemID) }
         loadIfNeeded(epoch: environment.session.requestEpoch)
         scrollToTop()
-        render()
-        revealSelectedPlatform()
+        render(revealPlatform: true)
     }
 
     private func revealSelectedPlatform() {
@@ -292,20 +290,24 @@ final class CampusLearningController: UIViewController {
         }
     }
 
-    private func render() {
+    private func render(revealPlatform: Bool = false) {
+        let ready = repo.hasCurrentLiveActivityAccount
+        let wasHidden = platformScroll.isHidden
         sectionPicker.selectedSegmentIndex = section.rawValue
-        platformScroll.isHidden = section == .grades
-        webButton.isHidden = section == .assignments && platform == nil
+        platformScroll.isHidden = section == .grades || !ready
+        webButton.isHidden = section == .assignments && (!ready || platform == nil)
         var sections: [CampusListSection]
         var targetRow: IndexPath?
         if section == .grades {
-            sections = gradeSections
+            // The previous account's grades may still be cached while identity is loading.
+            sections = ready ? gradeSections : [.init(rows: [.unavailable("正在读取成绩…", symbol: "arrow.clockwise", spinning: true)])]
             refreshButton.isEnabled = repo.gradesState != .loading
             refreshButton.accessibilityLabel = "刷新成绩"
             webButton.accessibilityLabel = "教务网页"
-        } else if !repo.hasCurrentLiveActivityAccount {
+        } else if !ready {
             sections = [.init(rows: [.unavailable("正在读取作业…", symbol: "arrow.clockwise", spinning: true)])]
             refreshButton.isEnabled = false
+            refreshButton.accessibilityLabel = "刷新作业"
         } else {
             let epoch = environment.session.requestEpoch
             let openTask: (AssignmentTarget) -> Void = { [weak self] target in
@@ -335,6 +337,7 @@ final class CampusLearningController: UIViewController {
             }
         }
         list.apply(sections: sections, refresh: { [weak self] in await self?.refresh() }, scrollActivity: scrollActivity)
+        if !platformScroll.isHidden && (wasHidden || revealPlatform) { revealSelectedPlatform() }
         if needsFocusScroll, let targetRow, viewIfLoaded?.window != nil {
             list.tableView.layoutIfNeeded()
             list.tableView.scrollToRow(at: targetRow, at: .middle, animated: false)
