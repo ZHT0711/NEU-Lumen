@@ -2,6 +2,29 @@ import Foundation
 
 func date(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
 let now = date("2026-11-14T04:00:00Z")
+precondition(MathExamPortal.page(URL(string: "http://mathe.neu.edu.cn:8080/main/xkxt/chooseExam")!) == .selection)
+precondition(MathExamPortal.page(URL(string: "http://mathe.neu.edu.cn:8080/main/xkxt/ViewExam")!) == .booked)
+for invalid in ["http://mathe.neu.edu.cn:8080/login", "http://mathe.neu.edu.cn:8080.evil.test/main/xkxt",
+                "https://mathe.neu.edu.cn/main/xkxt", "http://evil.test@mathe.neu.edu.cn:8080/main/xkxt",
+                "http://mathe.neu.edu.cn.test:8080/main/xkxt", "file:///main/xkxt/chooseExam"] {
+    if let url = URL(string: invalid) { precondition(MathExamPortal.page(url) == nil) }
+}
+let range = ["title": "高数/第一单元", "first": "2026-11-16", "last": "2026-11-19"]
+let signup = MathExamPortal.events([range, range], on: .selection)
+precondition(signup.count == 2 && signup.first?.kind == .first && signup.last?.kind == .last)
+precondition(signup[0].date == date("2026-11-15T16:00:00Z") && !signup[0].kind.includesTime)
+precondition(MathExamPortal.events([["first":"2026-11-22","last":"2026-11-19"],
+    ["first":"2026-02-30","last":"2026-03-01"]], on: .selection).isEmpty)
+let booked = ["title":"线性代数", "day":"2026-11-19", "start":"09:00:00", "end":"10:30", "place":"合成机房 23"]
+let sessions = MathExamPortal.events([booked,booked], on: .booked)
+precondition(sessions.count == 1 && sessions[0].kind == .booked && sessions[0].place == "合成机房 23")
+precondition(sessions[0].suggestedFire(now: now) == date("2026-11-19T00:00:00Z"))
+precondition(sessions[0].suggestedFire(now: date("2026-11-19T02:00:00Z")) == nil)
+precondition(MathExamPortal.events([range,["day":"2026-11-19","start":"21:00","end":"20:00"],
+    ["day":"2026-11-19","start":"10:00","end":"25:00"]], on: .booked).isEmpty)
+let personalMath = CampusPersonalReminder(title: "线代机考", date: sessions[0].date, destination: MathExamPortal.destination)
+precondition(personalMath.candidate.url.absoluteString == "neulumen://activity/math-exams")
+print("Math appointments: trusted school paths, civil days vs. booked clocks, duplicate rows, invalid and elapsed sessions passed")
 var learningSettings = CampusReminderPreferences()
 func refreshPlan(_ sessions: Set<LearningPlatform>, manual: Bool = false, foreground: Bool = false) -> LearningRefreshPlan {
     LearningRefreshPlan(preferences: learningSettings, sessions: sessions, manual: manual,

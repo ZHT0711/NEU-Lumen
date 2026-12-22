@@ -131,7 +131,7 @@ struct CampusReminderCandidate: Identifiable, Codable, Equatable {
         switch destination {
         case "mail", "affairs", "academic", "news":
             return URL(string: "neulumen://activity/services?native=" + destination)!
-        case "course", "card", "learning", "profile", "reminders":
+        case "course", "card", "learning", "profile", "reminders", "math-exams":
             return URL(string: "neulumen://activity/" + destination)!
         default: return URL(string: "neulumen://activity/reminders")!
         }

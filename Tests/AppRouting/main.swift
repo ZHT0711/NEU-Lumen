@@ -14,6 +14,7 @@ check("card", .init(destination: .card))
 check("reminders", .init(destination: .reminders))
 check("widget-settings", .init(destination: .widgetSettings))
 check("exams", .init(destination: .exams))
+check("math-exams", .init(tab: .services, destination: .hosted(.mathExams)))
 check("services", .init(tab: .services))
 check("services?native=unknown&native=mail", .init(tab: .services))
 for service in NativeCampusService.allCases {

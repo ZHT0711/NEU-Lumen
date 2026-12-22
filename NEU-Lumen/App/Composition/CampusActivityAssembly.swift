@@ -49,6 +49,7 @@ struct CampusActivityAssembly {
     @ViewBuilder private func activityContent(_ destination: CampusActivityRoute.HostedDestination) -> some View {
         switch destination {
         case .settings: LiveActivitySettingsView()
+        case .mathExams: MathExamReminderView()
         case .service(let service): NativeServiceHost(initial: service)
         }
     }

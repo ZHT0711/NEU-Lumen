@@ -20,7 +20,7 @@ struct ServicesView: UIViewControllerRepresentable {
 }
 
 final class ServiceDirectoryController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate, UISearchResultsUpdating {
-    private enum Command { case favorites, directory, resetCategory, smartSearch, retry }
+    private enum Command { case favorites, directory, resetCategory, smartSearch, retry, mathExams }
     private enum Item {
         case service(NativeCampusService), app(PortalApp), action(String, String, Command), info(String)
     }
@@ -282,6 +282,11 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
                 let rows = services.filter { !word.isEmpty || $0.group == group }.map(Item.service)
                 if !rows.isEmpty { display.append(Section(title: group, layout: .service, items: rows)) }
             }
+            var more: [Item] = []
+            if word.isEmpty || "数学机考预约提醒 选考 高数 线性代数".localizedCaseInsensitiveContains(word) {
+                more.append(.action("数学机考预约提醒", "calendar.badge.clock", .mathExams))
+            }
+            if !more.isEmpty { display.append(Section(title: "校园与生活", layout: .single, items: more)) }
         }
         let favorites = favoriteIDs.compactMap { id in apps.first { $0.id == id } }
         if listing {
@@ -460,6 +465,7 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         case .app(let app): if let destination = AppDestination.service(app) { open(destination) }
         case .action(_, _, let command):
             switch command {
+            case .mathExams: environment.pendingActivityURL = MathExamPortal.route
             case .favorites: editFavorites()
             case .directory: setDirectory(true)
             case .resetCategory: chooseCategory(nil)

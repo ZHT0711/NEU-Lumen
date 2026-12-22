@@ -102,9 +102,11 @@ final class CampusReminderStore {
     func refreshAuthorization() async { authorization = await center.notificationSettings().authorizationStatus }
     func setEnabled(_ enabled: Bool) async {
         if enabled {
+            let owner = accountKey, epoch = generation
             do { _ = try await center.requestAuthorization(options: [.alert, .badge, .sound]) }
-            catch { message = error.localizedDescription }
+            catch { if accountKey == owner, generation == epoch { message = error.localizedDescription } }
             await refreshAuthorization()
+            guard accountKey == owner, generation == epoch, !Task.isCancelled else { return }
             preferences.enabled = authorized
             if !authorized { message = "通知尚未获准，请在系统设置中允许 NEU-Lumen 发送通知。" }
         } else { preferences.enabled = false; await cancelPending() }
@@ -209,7 +211,11 @@ final class CampusReminderStore {
             upcoming = []; persist()
         }
     }
-    func add(_ reminder: CampusPersonalReminder) { personal.append(reminder); persist() }
+    func add(_ reminder: CampusPersonalReminder) {
+        if let index = personal.firstIndex(where: { $0.id == reminder.id }) { personal[index] = reminder }
+        else { personal.append(reminder) }
+        persist()
+    }
     func removePersonal(_ id: String) { personal.removeAll { $0.id == id }; persist() }
     func markAllRead() { for index in history.indices { history[index].read = true }; persist() }
     func clearOpenRequest() { openRequest = nil }

@@ -54,6 +54,7 @@ class CampusReminderTests(unittest.TestCase):
             binary = Path(temporary)/'reminder-tests'
             subprocess.run([swift, '-swift-version', '5', '-warnings-as-errors',
                             str(ROOT/'NEU-Lumen/Core/Models/AssignmentTarget.swift'),
+                            str(ROOT/'NEU-Lumen/Core/Models/MathExamPortal.swift'),
                             str(ROOT/'NEU-Lumen/Core/Models/CampusReminders.swift'), str(ROOT/'Tests/Notifications/main.swift'),
                             '-o', str(binary)], check=True)
             subprocess.run([str(binary)], check=True)

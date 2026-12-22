@@ -331,7 +331,10 @@ final class AcademicExamsController: UIViewController, UISearchBarDelegate {
             query.isEmpty || [$0.title, $0.place, $0.type].contains { $0.localizedCaseInsensitiveContains(query) }
         }.sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
         var rows: [CampusListRow] = [
-            .text("查询其他考试与报名业务", icon: "square.grid.2x2", action: { [weak self] in self?.openDirectory() })
+            .text("查询其他考试与报名业务", icon: "square.grid.2x2", action: { [weak self] in self?.openDirectory() }),
+            .text("数学机考预约提醒", icon: "calendar.badge.clock", action: { [weak self] in
+                self?.environment.pendingActivityURL = MathExamPortal.route
+            })
         ]
         if repo.hasCurrentLiveActivityAccount {
             let epoch = environment.session.requestEpoch

@@ -8,7 +8,7 @@ struct CampusActivityRoute: Equatable {
     }
 
     enum HostedDestination: Equatable {
-        case settings, service(NativeCampusService)
+        case settings, mathExams, service(NativeCampusService)
     }
 
     var tab: AppTab? = nil
@@ -31,6 +31,7 @@ struct CampusActivityRoute: Equatable {
         case "/reminders": return .init(destination: .reminders)
         case "/widget-settings": return .init(destination: .widgetSettings)
         case "/exams": return .init(destination: .exams)
+        case "/math-exams": return .init(tab: .services, destination: .hosted(.mathExams))
         case "/services":
             let name = parameters.first { $0.name == "native" }?.value
             let destination: Destination? = name.flatMap(NativeCampusService.init(rawValue:)).map { .hosted(.service($0)) }
