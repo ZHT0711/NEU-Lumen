@@ -94,8 +94,8 @@ func legacyLayout(_ occurrences: [CourseOccurrence], on date: Date) -> [Timetabl
     var assigned: [(CourseOccurrence, Int, Int, Int)] = []
     var laneEnds: [Int] = []
     for item in daily {
-        let first = Semester.periodOf(startMinutes: item.slot.startMinutes)
-        let last = max(first, Semester.endPeriod(of: item.slot.endMinutes))
+        let first = TimetableClock.periodOf(startMinutes: item.slot.startMinutes)
+        let last = max(first, TimetableClock.endPeriod(of: item.slot.endMinutes))
         let lane = laneEnds.firstIndex { $0 < first } ?? laneEnds.count
         if lane == laneEnds.count { laneEnds.append(last) } else { laneEnds[lane] = last }
         assigned.append((item, first, last, lane))

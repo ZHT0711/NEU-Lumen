@@ -166,8 +166,8 @@ struct LiveActivitySchedule {
             append("教师", slot.teacher)
             let week = Semester.displayWeekNumber(containing: item.occurrence.date)
             var teaching = (1...Semester.totalWeeks).contains(week) ? "第\(week)周" : "非教学周"
-            if let first = Semester.periodStarts.firstIndex(of: slot.startMinutes),
-               let last = Semester.periodEnds.firstIndex(of: slot.endMinutes), first <= last {
+            if let first = TimetableClock.periodStarts.firstIndex(of: slot.startMinutes),
+               let last = TimetableClock.periodEnds.firstIndex(of: slot.endMinutes), first <= last {
                 teaching += first == last ? " · 第\(first + 1)节" : " · 第\(first + 1)–\(last + 1)节"
             }
             append("周节", teaching)

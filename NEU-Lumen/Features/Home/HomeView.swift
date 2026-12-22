@@ -673,13 +673,13 @@ private final class CampusHomeCourseRow: UIControl {
         let accent = isExam ? UIColor.systemRed : UIColor(AppTheme.courseColor(for: slot.name))
 
         let startLabel = UILabel()
-        startLabel.text = Semester.hm(slot.startMinutes)
+        startLabel.text = TimetableClock.hm(slot.startMinutes)
         startLabel.font = AppTheme.font(.caption1, weight: .medium, monospacedDigits: true)
         startLabel.adjustsFontForContentSizeCategory = true
         startLabel.textColor = .label
 
         let endLabel = UILabel()
-        endLabel.text = Semester.hm(slot.endMinutes)
+        endLabel.text = TimetableClock.hm(slot.endMinutes)
         endLabel.font = AppTheme.font(.caption2, weight: .regular, monospacedDigits: true)
         endLabel.adjustsFontForContentSizeCategory = true
         endLabel.textColor = .secondaryLabel
@@ -768,7 +768,7 @@ private final class CampusHomeCourseRow: UIControl {
         accessibilityLabel = slot.name
         accessibilityHint = "打开安排详情"
         accessibilityValue = [
-            "\(Semester.hm(slot.startMinutes))–\(Semester.hm(slot.endMinutes))",
+            "\(TimetableClock.hm(slot.startMinutes))–\(TimetableClock.hm(slot.endMinutes))",
             slot.room,
             isExam ? "考试" : "",
             occurrence.isOngoing ? "进行中" : ""

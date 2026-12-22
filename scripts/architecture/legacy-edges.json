@@ -21,9 +21,6 @@
   "NEU-Lumen/Core/Models/CardBalanceDocument.swift": {
     "pure-outward: NetworkError": 1
   },
-  "NEU-Lumen/Core/Models/CourseModels.swift": {
-    "pure-outward: Semester": 3
-  },
   "NEU-Lumen/Core/Models/IndoorNavigation.swift": {
     "pure-file-read: Data(contentsOf:)": 2
   },
@@ -35,7 +32,7 @@
     "pure-import: WebKit": 1
   },
   "NEU-Lumen/Core/Models/LiveActivityData.swift": {
-    "pure-outward: Semester": 4
+    "pure-outward: Semester": 2
   },
   "NEU-Lumen/Core/Models/LiveActivityPresentation.swift": {
     "pure-import: CoreGraphics": 1

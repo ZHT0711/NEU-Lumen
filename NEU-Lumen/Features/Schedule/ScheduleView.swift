@@ -618,8 +618,8 @@ private final class TimetableGridView: UIView {
         let calendar = Calendar.current
         let names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
         clockLabels = (0..<5).map { pair in
-            let start = Semester.hm(Semester.periodStarts[pair * 2])
-            let end = Semester.hm(Semester.periodEnds[pair * 2 + 1])
+            let start = TimetableClock.hm(TimetableClock.periodStarts[pair * 2])
+            let end = TimetableClock.hm(TimetableClock.periodEnds[pair * 2 + 1])
             let label = UILabel()
             label.numberOfLines = 0
             label.textAlignment = .center
@@ -747,18 +747,18 @@ private final class TimetableGridView: UIView {
         let components = Calendar.current.dateComponents([.hour, .minute], from: date)
         guard let hour = components.hour, let minute = components.minute else { return nil }
         let now = hour * 60 + minute
-        guard let first = Semester.periodStarts.first, let last = Semester.periodEnds.last,
+        guard let first = TimetableClock.periodStarts.first, let last = TimetableClock.periodEnds.last,
               now >= first - 15 && now <= last + 15 else { return nil }
         if now <= first { return 0 }
-        if now >= last { return CGFloat(Semester.periodStarts.count) }
-        for index in Semester.periodStarts.indices {
-            let start = Semester.periodStarts[index]
-            let end = Semester.periodEnds[index]
+        if now >= last { return CGFloat(TimetableClock.periodStarts.count) }
+        for index in TimetableClock.periodStarts.indices {
+            let start = TimetableClock.periodStarts[index]
+            let end = TimetableClock.periodEnds[index]
             if now <= end {
                 let span = max(1, end - start)
                 return CGFloat(index) + CGFloat(max(0, now - start)) / CGFloat(span)
             }
-            if index + 1 < Semester.periodStarts.count, now < Semester.periodStarts[index + 1] {
+            if index + 1 < TimetableClock.periodStarts.count, now < TimetableClock.periodStarts[index + 1] {
                 return CGFloat(index + 1)
             }
         }
@@ -800,7 +800,7 @@ private final class TimetableBlockButton: UIButton {
         nameLabel.numberOfLines = placement.periodCount > 2 ? 5 : 3
 
         roomLabel.text = occurrence.slot.hasUnpublishedExamEnd
-            ? Semester.hm(occurrence.slot.startMinutes) + " 开考"
+            ? TimetableClock.hm(occurrence.slot.startMinutes) + " 开考"
             : occurrence.slot.room
         roomLabel.font = .systemFont(ofSize: 9, weight: .medium)
         roomLabel.numberOfLines = 2
@@ -837,7 +837,7 @@ private final class TimetableBlockButton: UIButton {
             time = interval.start.formatted(date: .omitted, time: .shortened) + " 至 " +
                 interval.end.formatted(date: endDate, time: .shortened)
         } else {
-            time = Semester.hm(occurrence.slot.startMinutes) + " 至 " + Semester.hm(occurrence.slot.endMinutes)
+            time = TimetableClock.hm(occurrence.slot.startMinutes) + " 至 " + TimetableClock.hm(occurrence.slot.endMinutes)
         }
         accessibilityLabel = "\(day)，\(exam ? "考试：" : "")\(occurrence.slot.name)，\(time)，\(occurrence.slot.room)"
         accessibilityHint = "打开安排详情"

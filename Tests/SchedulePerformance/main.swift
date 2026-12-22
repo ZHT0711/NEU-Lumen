@@ -28,7 +28,7 @@ let due = SystemAgendaItem(id: "due", title: "提醒", date: first, end: nil, al
                            location: "", source: "", isReminder: true)
 precondition(due.occurs(on: first) && !due.occurs(on: sunday))
 func item(_ date: Date, _ index: Int) -> CourseOccurrence {
-    let start = Semester.periodStarts[index % 10]
+    let start = TimetableClock.periodStarts[index % 10]
     return CourseOccurrence(date: date, slot: CourseSlot(weekday: PlannerEvent.mondayBasedWeekday(date),
         startMinutes: start, endMinutes: start + 45, name: "课程\(index % 8)", room: "A\(index % 3)",
         teacher: "教师\(index % 2)", kind: index % 11 == 0 ? "exam" : "course"))
@@ -86,17 +86,17 @@ for endMinute in [Int.max - 35, Int.max - 1, Int.max] {
     precondition([occurrence, occurrence].mergeConsecutive() == [occurrence])
 }
 
-let startPeriods = (0..<1440).map { Semester.periodOf(startMinutes: $0) }
-let endPeriods = (0..<1440).map { Semester.endPeriod(of: $0) }
+let startPeriods = (0..<1440).map { TimetableClock.periodOf(startMinutes: $0) }
+let endPeriods = (0..<1440).map { TimetableClock.endPeriod(of: $0) }
 for periods in [startPeriods, endPeriods] {
     precondition(periods == periods.sorted(), "Later clock times must not move upward in the timetable")
-    precondition(periods.first == 1 && periods.last == Semester.periodStarts.count)
+    precondition(periods.first == 1 && periods.last == TimetableClock.periodStarts.count)
 }
-for (index, (start, end)) in zip(Semester.periodStarts, Semester.periodEnds).enumerated() {
+for (index, (start, end)) in zip(TimetableClock.periodStarts, TimetableClock.periodEnds).enumerated() {
     precondition(startPeriods[start] == index + 1 && endPeriods[end] == index + 1)
-    if index + 1 < Semester.periodStarts.count {
+    if index + 1 < TimetableClock.periodStarts.count {
         precondition(startPeriods[end] == index + 2)
-        precondition(endPeriods[Semester.periodStarts[index + 1]] == index + 1)
+        precondition(endPeriods[TimetableClock.periodStarts[index + 1]] == index + 1)
     }
 }
 

@@ -50,7 +50,7 @@ final class CourseDetailController: CampusListController {
         var rows: [CampusListRow] = [
             .text("名称", detail: slot.name),
             .text("日期", detail: PortalDate.isoDay(occurrence.date)),
-            .text("时间", detail: slot.hasUnpublishedExamEnd ? slot.timeText : "\(Semester.hm(slot.startMinutes)) – \(Semester.hm(slot.endMinutes))"),
+            .text("时间", detail: slot.hasUnpublishedExamEnd ? slot.timeText : "\(TimetableClock.hm(slot.startMinutes)) – \(TimetableClock.hm(slot.endMinutes))"),
             .text("地点", detail: slot.room)
         ]
         let selection: ScheduledLiveActivitySelection?
@@ -202,13 +202,13 @@ final class AddEventController: UIViewController, UITextFieldDelegate {
     }
 
     private func configurePeriods() {
-        configure(startButton, title: "开始节次", selected: startPeriod, range: 1...10, minutes: Semester.periodStarts) { [weak self] period in
+        configure(startButton, title: "开始节次", selected: startPeriod, range: 1...10, minutes: TimetableClock.periodStarts) { [weak self] period in
             guard let self else { return }
             self.startPeriod = period
             self.endPeriod = max(period, self.endPeriod)
             self.configurePeriods()
         }
-        configure(endButton, title: "结束节次", selected: endPeriod, range: startPeriod...10, minutes: Semester.periodEnds) { [weak self] period in
+        configure(endButton, title: "结束节次", selected: endPeriod, range: startPeriod...10, minutes: TimetableClock.periodEnds) { [weak self] period in
             self?.endPeriod = period
             self?.configurePeriods()
         }
@@ -231,14 +231,14 @@ final class AddEventController: UIViewController, UITextFieldDelegate {
         })
     }
 
-    private func periodTitle(_ period: Int, minutes: [Int]) -> String { "第\(period)节 \(Semester.hm(minutes[period - 1]))" }
+    private func periodTitle(_ period: Int, minutes: [Int]) -> String { "第\(period)节 \(TimetableClock.hm(minutes[period - 1]))" }
     private var eventName: String { (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     private func updateSave() { save.isEnabled = !eventName.isEmpty }
 
     private func saveEvent() {
         guard save.isEnabled, !eventName.isEmpty else { return }
         let result = onAdd(PlannerEvent(name: eventName, dateIso: PortalDate.isoDay(date.date),
-            startMinutes: Semester.periodStarts[startPeriod - 1], endMinutes: Semester.periodEnds[endPeriod - 1],
+            startMinutes: TimetableClock.periodStarts[startPeriod - 1], endMinutes: TimetableClock.periodEnds[endPeriod - 1],
             room: locationField.text ?? "", note: noteField.text ?? ""))
         switch result {
         case .saved:

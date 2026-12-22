@@ -145,7 +145,7 @@ extension PortalRepository {
             let date = Calendar.current.date(byAdding: .day, value: day, to: start)!
             for period in 0..<4 {
                 items.append(CourseOccurrence(date: date, slot: CourseSlot(weekday: day,
-                    startMinutes: Semester.periodStarts[period], endMinutes: Semester.periodEnds[period],
+                    startMinutes: TimetableClock.periodStarts[period], endMinutes: TimetableClock.periodEnds[period],
                     name: day == 2 ? "程序设计基础" : "高等数学", room: "浑南 A101")))
             }
         }

@@ -1,5 +1,26 @@
 import Foundation
 
+enum TimetableClock {
+    // 10 个小节：(开始分钟, 结束分钟)，来自门户课表真实时间（浑南上午）。
+    static let periodStarts: [Int] = [510, 565, 630, 685, 840, 895, 960, 1015, 1110, 1165]
+    static let periodEnds: [Int] = [555, 610, 675, 730, 885, 940, 1005, 1060, 1155, 1250]
+
+    static func hm(_ minutes: Int) -> String {
+        String(format: "%02d:%02d", minutes / 60, minutes % 60)
+    }
+
+    /// 从首个尚未结束的小节开始，课间开始的考试放在下一节。
+    static func periodOf(startMinutes: Int) -> Int {
+        guard let index = periodEnds.firstIndex(where: { $0 > startMinutes }) else { return periodEnds.count }
+        return index + 1
+    }
+
+    /// 到最后一个已开始的小节结束，结束时间恰好等于下一节开始时不占下一节。
+    static func endPeriod(of endMinutes: Int) -> Int {
+        (periodStarts.lastIndex { $0 < endMinutes } ?? 0) + 1
+    }
+}
+
 /// 一条课表事件（按周模板存放：weekday 1=周一 … 7=周日）。
 struct CourseSlot: Codable, Hashable {
     var weekday: Int
@@ -24,7 +45,7 @@ struct CourseSlot: Codable, Hashable {
     var hasUnpublishedExamEnd: Bool { examID != nil && startMinutes == endMinutes }
 
     var timeText: String {
-        if hasUnpublishedExamEnd { return Semester.hm(startMinutes) + " 开始 · 结束待公布" }
+        if hasUnpublishedExamEnd { return TimetableClock.hm(startMinutes) + " 开始 · 结束待公布" }
         return String(format: "%02d:%02d-%02d:%02d", startMinutes / 60, startMinutes % 60, endMinutes / 60, endMinutes % 60)
     }
 }
@@ -122,8 +143,8 @@ struct TimetablePlacement: Identifiable {
         var assigned: [(CourseOccurrence, Int, Int, Int)] = []
         var laneEnds: [Int] = []
         for occurrence in daily {
-            let first = Semester.periodOf(startMinutes: occurrence.slot.startMinutes)
-            let last = Swift.max(first, Semester.endPeriod(of: occurrence.slot.endMinutes))
+            let first = TimetableClock.periodOf(startMinutes: occurrence.slot.startMinutes)
+            let last = Swift.max(first, TimetableClock.endPeriod(of: occurrence.slot.endMinutes))
             let lane = laneEnds.firstIndex { $0 < first } ?? laneEnds.count
             if lane == laneEnds.count { laneEnds.append(last) } else { laneEnds[lane] = last }
             assigned.append((occurrence, first, last, lane))
