@@ -73,10 +73,13 @@ final class BrowserDownloadStore: NSObject, WKDownloadDelegate {
             var manifest = try files.load(account: next)
             let abandoned = manifest.interruptUnfinished()
             for id in abandoned { try files.remove(id, account: next) }
+            // A decoded history remains browsable even when an individual file is temporarily unavailable.
             records = manifest.records
             for index in records.indices where records[index].state == .completed {
-                let record = records[index]
-                if (try? files.finish(record, account: next, requirePDF: false)) == nil {
+                do {
+                    _ = try files.finish(records[index], account: next, requirePDF: false)
+                } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                    // Permission and file-protection errors are retryable. Never persist those as a lost file.
                     records[index].state = .failed
                     records[index].failure = .missingFile
                 }
@@ -95,7 +98,7 @@ final class BrowserDownloadStore: NSObject, WKDownloadDelegate {
         guard accepts(token), let accountKey else { download.cancel(nil); return }
         let record = BrowserDownloadRecord()
         records.insert(record, at: 0)
-        guard persist() else { registrationFailed(record.id); download.cancel(nil); return }
+        guard persist(registering: record.id) else { download.cancel(nil); return }
         attach(download, webView: webView, id: record.id, token: token, account: accountKey, requirePDF: requirePDF)
     }
 
@@ -106,7 +109,7 @@ final class BrowserDownloadStore: NSObject, WKDownloadDelegate {
               (request.httpMethod ?? "GET").uppercased() == "GET" else { return }
         let record = BrowserDownloadRecord(filename: requirePDF ? "原始文档.pdf" : "下载文件")
         records.insert(record, at: 0)
-        guard persist() else { registrationFailed(record.id); return }
+        guard persist(registering: record.id) else { return }
         pending.insert(record.id)
         webView.startDownload(using: request) { [weak self, webView] download in
             guard let self, self.accepts(token), self.pending.remove(record.id) != nil,
@@ -134,12 +137,21 @@ final class BrowserDownloadStore: NSObject, WKDownloadDelegate {
     func delete(_ id: UUID) {
         guard let key = accountKey, records.contains(where: { $0.id == id }) else { return }
         cancel(id)
+        do { try files.remove(id, account: key) }
+        catch { storageError = "无法删除文件，请稍后重试。"; return }
         do {
-            try files.remove(id, account: key)
             let remaining = records.filter { $0.id != id }
             try files.save(remaining, account: key)
             records = remaining
-        } catch { storageError = "无法删除文件，请稍后重试。" }
+            if ready { storageError = nil }
+        } catch {
+            // Keep the row available for a retry, without offering a preview of the removed file.
+            if let index = records.firstIndex(where: { $0.id == id && $0.state == .completed }) {
+                records[index].state = .failed
+                records[index].failure = .missingFile
+            }
+            storageError = "文件已移除，但下载记录删除失败，请稍后重试。"
+        }
     }
 
     func previewURL(for id: UUID) -> URL? {
@@ -153,6 +165,7 @@ final class BrowserDownloadStore: NSObject, WKDownloadDelegate {
     @discardableResult
     func saveWebpagePDF(_ data: Data, title: String, scope token: UUID) -> Bool {
         guard accepts(token), let key = accountKey else { return false }
+        let warning = "网页 PDF 保存失败，请检查可用空间后重试。"
         var record = BrowserDownloadRecord(filename: BrowserDownloadNames.sanitize(title, pdf: true), kind: .webpagePDF)
         record.mimeType = "application/pdf"
         do {
@@ -167,15 +180,15 @@ final class BrowserDownloadStore: NSObject, WKDownloadDelegate {
             record.state = .completed
             record.finishedAt = Date()
             records.insert(record, at: 0)
-            guard persist() else {
-                registrationFailed(record.id)
+            guard persist(registering: record.id) else {
                 try? files.remove(record.id, account: key)
                 return false
             }
+            if storageError == warning { storageError = nil }
             return true
         } catch {
             try? files.remove(record.id, account: key)
-            storageError = "网页 PDF 保存失败，请检查可用空间后重试。"
+            storageError = warning
             return false
         }
     }
@@ -269,19 +282,29 @@ final class BrowserDownloadStore: NSObject, WKDownloadDelegate {
         }
     }
 
-    private func registrationFailed(_ id: UUID) {
-        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
-        records[index].state = .failed
-        records[index].failure = .storage
-        records[index].finishedAt = Date()
-    }
-
     @discardableResult
-    private func persist() -> Bool {
+    private func persist(registering id: UUID? = nil) -> Bool {
         guard let accountKey else { return false }
-        do { try files.save(records, account: accountKey); return true }
-        catch {
-            storageError = "下载记录保存失败，请检查可用空间。未保存的记录可能在重启后丢失。"
+        let warning = "下载记录保存失败，请检查可用空间。未保存的记录可能在重启后丢失。"
+        do {
+            try files.save(records, account: accountKey)
+            // This writes all records. It does not retry an unrelated file removal.
+            if storageError == warning { storageError = nil }
+            return true
+        } catch {
+            if let id, let index = records.firstIndex(where: { $0.id == id }) {
+                // Manifest validation rejects an overfull list. Keeping the rejected rows
+                // would make even a one-at-a-time deletion impossible after two retries.
+                if (error as? CocoaError)?.code == .fileReadCorruptFile {
+                    records.remove(at: index)
+                    storageError = "无法添加下载记录，请清理部分历史记录后重试。"
+                    return false
+                }
+                records[index].state = .failed
+                records[index].failure = .storage
+                records[index].finishedAt = Date()
+            }
+            storageError = warning
             return false
         }
     }

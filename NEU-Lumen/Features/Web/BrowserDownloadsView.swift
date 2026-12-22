@@ -53,8 +53,9 @@ struct BrowserDownloadsView: UIViewControllerRepresentable {
 
 final class BrowserDownloadsController: UITableViewController, UISearchBarDelegate, QLPreviewControllerDataSource {
     private final class PreviewItem: NSObject, QLPreviewItem {
-        let previewItemURL: URL?
+        private(set) var previewItemURL: URL?
         init(_ url: URL?) { previewItemURL = url }
+        func invalidate() { previewItemURL = nil }
     }
 
     private enum Section: String, Hashable {
@@ -67,7 +68,9 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
 
     private final class DataSource: UITableViewDiffableDataSource<Section, Row> {
         override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-            let name = snapshot().sectionIdentifiers[section].rawValue
+            let sections = snapshot().sectionIdentifiers
+            guard sections.indices.contains(section) else { return nil }
+            let name = sections[section].rawValue
             return name.isEmpty ? nil : name
         }
     }
@@ -83,7 +86,9 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
     private var hasAccount = false
     private var fileType = "全部"
     private var sortByName = false
-    private var preview: URL?
+    private var preview: PreviewItem?
+    private weak var fileSheet: UIViewController?
+    private var presentedFileID: UUID?
     private var displayedScope: UUID?
     var onClose: (() -> Void)?
 
@@ -165,13 +170,18 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
         }
         let scopeChanged = displayedScope != scope
         if displayedScope != nil, scopeChanged {
-            preview = nil
+            invalidateFilePresentation()
             presentedViewController?.dismiss(animated: false)
             search.text = nil
             fileType = "全部"
             sortByName = false
             updateFilters()
             if !embedded { onClose?() }
+        } else if let id = presentedFileID, !downloads.contains(where: { $0.id == id && $0.state == .completed }) {
+            // Another download list may delete the file while a sheet is open here.
+            let sheet = fileSheet
+            invalidateFilePresentation()
+            if presentedViewController === sheet { sheet?.dismiss(animated: false) }
         }
         displayedScope = scope
         let previous = records
@@ -183,7 +193,7 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
     }
 
     private func applySnapshot(reconfiguring changed: [Row] = []) {
-        guard let data else { return }
+        guard displayedScope == store.scope, let data else { return }
         let query = (search.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let visible = records.values.filter { record in
             (query.isEmpty || record.filename.localizedStandardContains(query)) &&
@@ -227,22 +237,26 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
     }
 
     private func updateFilters() {
+        let scope = store.scope
         filters.accessibilityValue = fileType
         filters.setImage(UIImage(systemName: fileType == "全部" && !sortByName ?
             "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"), for: .normal)
         let types = ["全部", "PDF", "图片", "文档", "其他"].map { type in
             UIAction(title: type, state: fileType == type ? .on : .off) { [weak self] _ in
+                guard self?.store.scope == scope else { return }
                 self?.fileType = type
                 self?.updateFilters()
                 self?.applySnapshot()
             }
         }
         let sort = UIAction(title: "按文件名排序", state: sortByName ? .on : .off) { [weak self] _ in
+            guard self?.store.scope == scope else { return }
             self?.sortByName.toggle()
             self?.updateFilters()
             self?.applySnapshot()
         }
         let reset = UIAction(title: "重置筛选") { [weak self] _ in
+            guard self?.store.scope == scope else { return }
             self?.clearFilters()
         }
         filters.menu = UIMenu(children: [UIMenu(title: "文件类型", options: .singleSelection, children: types), sort, reset])
@@ -338,6 +352,7 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        guard displayedScope == store.scope else { return }
         if data?.itemIdentifier(for: indexPath) == .noResults {
             clearFilters()
             return
@@ -364,7 +379,7 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
     }
 
     private func confirmDeletion(_ record: BrowserDownloadRecord, scope: UUID) {
-        guard store.scope == scope else { return }
+        guard store.scope == scope, presentedViewController == nil else { return }
         let alert = UIAlertController(title: "删除这条下载及其本机文件？", message: record.filename, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "取消", style: .cancel, handler: nil))
         alert.addAction(UIAlertAction(title: "删除下载", style: .destructive) { [weak self] _ in
@@ -375,28 +390,49 @@ final class BrowserDownloadsController: UITableViewController, UISearchBarDelega
     }
 
     private func open(_ record: BrowserDownloadRecord, scope: UUID?, sharing: Bool) {
-        guard scope == store.scope, let url = store.previewURL(for: record.id) else {
-            let alert = UIAlertController(title: "无法打开文件", message: "文件已不存在或当前账号已改变，请回原网页重新下载。", preferredStyle: .alert)
+        guard scope == store.scope, presentedViewController == nil else { return }
+        invalidateFilePresentation()
+        guard let url = store.previewURL(for: record.id) else {
+            let alert = UIAlertController(title: "无法打开文件", message: "文件已不存在或暂时无法读取，请稍后重试。", preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "好", style: .cancel, handler: nil))
             present(alert, animated: true)
             return
         }
+        presentedFileID = record.id
         if sharing {
             let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            fileSheet = sheet
             sheet.popoverPresentationController?.sourceView = view
             sheet.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
             present(sheet, animated: true)
         } else {
-            preview = url
             let controller = QLPreviewController()
+            preview = PreviewItem(url)
+            fileSheet = controller
             controller.dataSource = self
             present(controller, animated: true)
         }
     }
 
-    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { preview == nil ? 0 : 1 }
+    private func invalidateFilePresentation() {
+        preview?.invalidate()
+        preview = nil
+        (fileSheet as? QLPreviewController)?.dataSource = nil
+        fileSheet = nil
+        presentedFileID = nil
+    }
+
+    // Quick Look can ask before an observation callback, or after another preview has opened.
+    private func currentPreview(in controller: QLPreviewController) -> PreviewItem? {
+        guard controller === fileSheet, displayedScope == store.scope, let id = presentedFileID,
+              store.records.contains(where: { $0.id == id && $0.state == .completed }) else { return nil }
+        return preview
+    }
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { currentPreview(in: controller) == nil ? 0 : 1 }
 
     func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
-        PreviewItem(preview)
+        guard index == 0, let item = currentPreview(in: controller) else { return PreviewItem(nil) }
+        return item
     }
 }

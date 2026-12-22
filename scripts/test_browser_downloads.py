@@ -108,8 +108,9 @@ class DownloadContracts(unittest.TestCase):
         store = STORE.read_text(encoding='utf-8')
         fixture = (ROOT / 'Tests/BrowserDownloads/DownloadActivation.swift').read_text(encoding='utf-8')
         activation = store[store.index('    func activate(account:'):store.index('    /// Called for WebKit')]
-        persist = store[store.index('    private func persist()'):store.index('    private func startProgress()')]
-        self.run_swift_probe(fixture + '\nextension ActivationProbe {\n' + activation + persist + '}\n')
+        files = store[store.index('    func cancel(_ id:'):store.index('    private func attach(')]
+        persist = store[store.index('    private func persist('):store.index('    private func startProgress()')]
+        self.run_swift_probe(fixture + '\nextension ActivationProbe {\n' + activation + files + persist + '}\n')
 
     @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable')
     def test_download_presentation_events(self):
@@ -123,11 +124,14 @@ class DownloadContracts(unittest.TestCase):
             index = source.index(start)
             return source[index:source.index(end, index)]
 
-        methods = [between(view, '    private enum Section:', '    private final class DataSource:'),
-                   between(view, '    private func observeStore()', '    private func updateFilters()'),
+        fixture = fixture.replace('    // Download view state', between(view, '    private var records:', '    var onClose:'))
+        header = between(view, '        override func tableView(_ tableView: UITableView, titleForHeaderInSection', '\n    }')
+        fixture = fixture.replace('        // Download section title', header.replace('override func', 'func'))
+        methods = [between(view, '    private final class PreviewItem:', '    private final class DataSource:'),
+                   between(view, '    private func observeStore()', '    func searchBar('),
                    between(view, '    private func category(', '    private func cell('),
                    between(view, '    private func actions(', '    override func tableView('),
-                   between(view, '    private func clearFilters()', '    private func confirmDeletion(')
+                   between(view, '    private func clearFilters()', '\n}')
                    .replace('    override func tableView(', '    private func tableView(')]
         fixture += '\nextension ListProbe {\n' + ''.join(methods) + '}\n'
         fixture += 'extension CardProbe {\n' + between(cell, '    func configure(', '    override func setHighlighted(') + '}\n'
