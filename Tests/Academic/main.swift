@@ -8,8 +8,12 @@ precondition(serviceMenus.count == 2 && serviceMenus[0].category == "合成培�
 precondition(serviceMenus[0].url?.path == "/jwapp/sys/pyfagl/*default/index.do" && serviceMenus[0].url?.fragment == "/pyfacxcd")
 precondition(serviceMenus[1].url?.port == 8080 && serviceMenus[1].url?.fragment == "tab")
 precondition(AcademicServiceParser.schoolURL("javascript:alert(1)") == nil)
-let examData: [String: Any] = ["code": 0, "datas": [["taskId": "synthetic-exam", "courseDesc": "合成高等数学", "examDate": "2026-12-01", "startTime": "14:00", "examTimeDescription": "14:00–16:00", "examPlace": "A101", "examSeatNo": 12]]]
-let exams = try AcademicServiceParser.exams(examData, term: "synthetic")
+let examRow: [String: Any] = ["taskId": "synthetic-exam", "courseDesc": "合成高等数学", "examDate": "2026-12-01",
+                              "startTime": "14:00", "examTimeDescription": "14:00–16:00", "examPlace": "A101", "examSeatNo": 12]
+func parseExams(_ rows: [[String: Any]]) throws -> [AcademicExam] {
+    try AcademicServiceParser.exams(["code": 0, "datas": rows], term: "synthetic")
+}
+let exams = try parseExams([examRow])
 precondition(exams.count == 1 && exams[0].seat == "12" && exams[0].start != nil)
 precondition(exams[0].end == AcademicServiceParser.examDate(day: "2026-12-01", time: "16:00"))
 let incompleteExam = try AcademicServiceParser.exams(["code": 0, "datas": [
@@ -90,9 +94,50 @@ let partialBatch = ExamCalendarBatch(current: incompleteExam, previous: exams, n
 precondition(partialBatch.unresolved == 2 && partialBatch.scheduled.count == 1 && partialBatch.withdrawn.isEmpty)
 precondition(incompleteExam[0].timetableOccurrence?.slot.hasUnpublishedExamEnd == true)
 precondition(ExamCalendarBatch(current: [], previous: exams, now: beforeExams).withdrawn.isEmpty)
-precondition(ExamCalendarBatch(current: exams + exams, previous: [], now: beforeExams).scheduled.isEmpty)
+// Compare complete service records before projecting them to the minute-level timetable.
+let repeated = try parseExams([examRow, examRow])
+precondition(repeated == exams + exams)
+let previousExam = [incompleteExam[1]]
+precondition(ExamCalendarBatch(current: exams, previous: previousExam, now: beforeExams).withdrawn.map(\.exam) == previousExam)
+for previous in [[], previousExam] {
+    let batch = ExamCalendarBatch(current: repeated, previous: previous, now: beforeExams)
+    precondition(batch.scheduled.map(\.exam) == exams && batch.unresolved == 0 && batch.withdrawn.isEmpty)
+    let entry = batch.scheduled[0]
+    precondition(entry.start == exams[0].start && entry.end == exams[0].end && entry.occurrence == exams[0].timetableOccurrence)
+}
+
+func examVariant(_ changes: [String: Any]) throws -> AcademicExam {
+    try parseExams([examRow.merging(changes) { _, new in new }])[0]
+}
+let invalidEnd = try examVariant(["examTimeDescription": "", "endTime": "13:00"])
+let untimed = try examVariant(["examTimeDescription": "待定", "startTime": ""])
+precondition(invalidEnd.start == exams[0].start && invalidEnd.end == nil && untimed.start == nil && untimed.end == nil)
+let independent = try examVariant(["taskId": "independent"])
+let shifted = try examVariant(["startTime": "14:00:30", "endTime": "16:00"])
+precondition(shifted.start == exams[0].start?.addingTimeInterval(30) && shifted.end == exams[0].end)
+let conflicts = try [laterExam[0], examVariant(["examSeatNo": 13]), examVariant(["examPlace": "A102"]),
+                     shifted, examVariant(["examType": "补考"]), invalidEnd, untimed]
+for conflict in conflicts {
+    precondition(conflict.id == exams[0].id && conflict != exams[0])
+    for rows in [exams + [conflict], [conflict] + exams, repeated + [conflict]] {
+        let batch = ExamCalendarBatch(current: rows + [independent], previous: previousExam, now: beforeExams)
+        precondition(batch.scheduled.map(\.exam) == [independent] && batch.unresolved == rows.count)
+        precondition(batch.withdrawn.isEmpty, "A conflicting group cannot authorize deleting another exam")
+    }
+}
+for invalid in [invalidEnd, untimed] {
+    let batch = ExamCalendarBatch(current: [invalid, invalid], previous: previousExam, now: beforeExams)
+    precondition(batch.scheduled.isEmpty && batch.unresolved == 2 && batch.withdrawn.isEmpty)
+}
+for invalid in [["courseDesc": ""], ["termCode": "other"]] {
+    do {
+        _ = try parseExams([examRow, examRow.merging(invalid) { _, new in new }])
+        preconditionFailure("An invalid service row must reject the entire response")
+    } catch AcademicQueryError.invalid { }
+}
 precondition(ExamCalendarBatch(current: exams, previous: [], now: moved.start).scheduled.isEmpty)
 precondition(ExamCalendarBatch(current: [incompleteExam[1]], previous: exams, now: beforeExams).withdrawn.count == 1)
+print("Academic calendar: exact repeats, conflicting sittings, invalid rows and withdrawal protection passed")
 print("Academic directory/exams: full role tree, original ports/fragments, safe protocols, seat fields and strict school clocks passed")
 
 var checks = 0
