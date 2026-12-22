@@ -117,7 +117,7 @@ struct LiveActivitySettingsView: View {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
             } footer: {
-                Text("点按实时活动可打开对应来源。作业后台同步使用已登录的中国大学 MOOC 会话，其他学习平台及自定义变量使用已同步的数据。iOS 决定后台刷新时机和活动展示时长。")
+                Text("点按实时活动可打开对应来源。在“提醒与通知”中开启自动刷新作业，可复用已登录的 CG、慕课与学习通会话。iOS 决定后台刷新时机和活动展示时长。")
             }
             if #available(iOS 26.0, *) { scheduledCountdownSection(manager) }
             Section {

@@ -1222,25 +1222,34 @@ final class PortalRepository: Sendable {
         return URL(string: "http://neucsecg.neu.edu.cn")!
     }
 
-    func loadCGAssignments(force: Bool = false) async {
+    func loadCGAssignments(force: Bool = false, background: Bool = false) async {
         await ensureLoadedForCurrentUser()
+        guard let context = requestContext, !Task.isCancelled else { return }
         if cgState == .loading || (!force && cgReport != nil) { return }
         cgState = .loading
-        let generation = accountGeneration
         let request = UUID()
         cgRequestID = request
         do {
-            let report = try await withRecovery {
+            func read() async throws -> CGAssignmentReport {
+                guard isCurrent(context), request == cgRequestID, !Task.isCancelled else { throw CancellationError() }
                 let browser = PortalBrowser()
                 self.cgBrowser = browser
-                await browser.start(self.cgEntryURL, client: self.session.client, session: self.session)
+                defer { if background { browser.close() } }
+                if background { try await browser.startSavedLearning(.cg, session: session) }
+                else { await browser.start(self.cgEntryURL, client: self.session.client, session: self.session) }
                 return try await browser.syncCGAssignments()
             }
-            guard generation == accountGeneration, request == cgRequestID else { return }
+            let report: CGAssignmentReport
+            if background { report = try await read() }
+            else { report = try await withRecovery(read) }
+            guard isCurrent(context), request == cgRequestID, !Task.isCancelled else { throw CancellationError() }
+            if background, !report.assignments.contains(where: { $0.loaded && !$0.history }), cgReport != nil {
+                throw NetworkError(message: "当前作业未读全，已保留之前的 CG 作业。")
+            }
             applyCGReport(report)
         } catch {
-            guard generation == accountGeneration, request == cgRequestID else { return }
-            cgState = NetworkError.isCancellation(error) ? .idle : .failed(NetworkError.from(error).message)
+            guard isCurrent(context), request == cgRequestID else { return }
+            cgState = NetworkError.isCancellation(error) ? (cgReport == nil ? .idle : .loaded) : .failed(NetworkError.from(error).message)
         }
         cgBrowser = nil
     }
@@ -1257,7 +1266,7 @@ final class PortalRepository: Sendable {
     }
 
     func loadAssignments(_ platform: LearningPlatform, force: Bool = false, background: Bool = false) async {
-        if platform == .cg { await loadCGAssignments(force: force); return }
+        if platform == .cg { await loadCGAssignments(force: force, background: background); return }
         await ensureLoadedForCurrentUser()
         guard let context = requestContext, !Task.isCancelled else { return }
         if assignmentStates[platform] == .loading || (!force && assignmentReports[platform] != nil) { return }
@@ -1288,7 +1297,9 @@ final class PortalRepository: Sendable {
             } else {
                 let browser = PortalBrowser()
                 assignmentBrowsers[platform] = browser
-                await browser.start(platform.entryURL, client: session.client, session: session)
+                defer { if background { browser.close() } }
+                if background { try await browser.startSavedLearning(platform, session: session) }
+                else { await browser.start(platform.entryURL, client: session.client, session: session) }
                 report = try await browser.syncAssignments(platform, previous: previous)
             }
             guard isCurrent(context), assignmentRequests[platform] == request, !Task.isCancelled else { throw CancellationError() }

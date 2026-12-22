@@ -2,6 +2,25 @@ import Foundation
 
 func date(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
 let now = date("2026-11-14T04:00:00Z")
+var learningSettings = CampusReminderPreferences()
+func refreshPlan(_ sessions: Set<LearningPlatform>, manual: Bool = false, foreground: Bool = false) -> LearningRefreshPlan {
+    LearningRefreshPlan(preferences: learningSettings, sessions: sessions, manual: manual,
+                        foreground: foreground, updated: [.cg: now, .mooc: now.addingTimeInterval(-3600)], now: now)
+}
+precondition(!learningSettings.enabled && refreshPlan([.cg]).platforms == [.cg])
+precondition(refreshPlan([.chaoxing]).platforms == [.chaoxing])
+precondition(refreshPlan([]).platforms.isEmpty)
+learningSettings.set(.assignment, enabled: false)
+let allPlatforms = Set(LearningPlatform.allCases)
+precondition(refreshPlan(allPlatforms).platforms == LearningPlatform.allCases)
+precondition(refreshPlan(allPlatforms, foreground: true).platforms == [.mooc, .chaoxing])
+precondition(refreshPlan(allPlatforms).summary(fresh: [.cg]).contains("学习通"))
+learningSettings.background = false
+precondition(refreshPlan(allPlatforms).platforms.isEmpty)
+precondition(refreshPlan(allPlatforms, manual: true).platforms == LearningPlatform.allCases)
+learningSettings.backgroundLearning = false
+precondition(refreshPlan(allPlatforms, manual: true).platforms.isEmpty)
+print("Learning sync: CG, MOOC and Chaoxing eligibility, opt-outs, stale-only catch-up and notification independence passed")
 var preferences = CampusReminderPreferences()
 preferences.enabled = true
 func item(_ id: String, _ fire: Date, _ kind: CampusReminderKind = .course) -> CampusReminderCandidate {

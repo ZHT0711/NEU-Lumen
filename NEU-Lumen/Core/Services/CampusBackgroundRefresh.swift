@@ -78,9 +78,9 @@ final class CampusBackgroundRefresh {
         let activity = refreshableActivity(environment, account: account)
         let reminderBackground = store.accountKey == CampusReminderStore.key(account) && store.preferences.background
         let remindersEnabled = reminderBackground && store.preferences.enabled && store.authorized
-        let moocEnabled = reminderBackground && store.preferences.backgroundLearning
-            && canRefreshMOOC(savedLearningCookies(account: account, user: user), account: account)
-        guard activity != nil || remindersEnabled || moocEnabled else {
+        let learningEnabled = reminderBackground && store.preferences.backgroundLearning
+            && !learningSessions(account: account, user: user, manual: false).isEmpty
+        guard activity != nil || remindersEnabled || learningEnabled else {
             if pending != nil { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.identifier) }
             return
         }
@@ -106,7 +106,7 @@ final class CampusBackgroundRefresh {
         return environment.liveActivityManager.refreshableActivity(for: account)
     }
 
-    func run(manual: Bool = false) async -> Bool {
+    func run(manual: Bool = false, foreground: Bool = false) async -> Bool {
         guard !running, let environment else { return false }
         let session = environment.session
         let repository = environment.repository
@@ -115,7 +115,9 @@ final class CampusBackgroundRefresh {
         if session.phase == .booting { await session.restoreSession(validatePortal: manual) }
         guard let account = environment.liveActivityAccount, let user = session.user, !Task.isCancelled else { return false }
         let epoch = session.requestEpoch
-        let retainedCookies = session.client.browserCookies().filter { !LearningPlatform.mooc.ownsCookie($0) }
+        let retainedCookies = session.client.browserCookies().filter { cookie in
+            !LearningPlatform.allCases.contains { $0.ownsCookie(cookie) }
+        }
         defer {
             if session.phase == .loggedIn, session.requestEpoch == epoch {
                 session.client.retainMissingCookies(retainedCookies)
@@ -127,25 +129,34 @@ final class CampusBackgroundRefresh {
         guard session.requestEpoch == epoch, !Task.isCancelled else { return false }
         let preferences = store.preferences
         let reminderBackground = store.accountKey == CampusReminderStore.key(account) && (preferences.background || manual)
-        let remindersEnabled = reminderBackground && preferences.enabled && store.authorized
+        let remindersEnabled = !foreground && reminderBackground && preferences.enabled && store.authorized
         let activitySettings = environment.dynamicIslandStore
         let activityKind = activitySettings.kind
-        let activityEnabled = !manual && refreshableActivity(environment, account: account) != nil
+        let activityEnabled = !manual && !foreground && refreshableActivity(environment, account: account) != nil
         let refreshActivityAssignments = activityEnabled && activityKind == .assignments
-        let learningEnabled = reminderBackground && preferences.backgroundLearning
-        let learningCookies = learningEnabled || refreshActivityAssignments ? savedLearningCookies(account: account, user: user) : []
-        let moocEligible = manual ? learningCookies.contains(where: LearningPlatform.mooc.ownsCookie)
-            : canRefreshMOOC(learningCookies, account: account)
-        let moocEnabled = learningEnabled && moocEligible
-        guard remindersEnabled || moocEnabled || activityEnabled else { return false }
-        let syncsReminders = remindersEnabled || moocEnabled
+        if foreground && (!reminderBackground || !preferences.backgroundLearning ||
+            Date().timeIntervalSince(store.lastBackgroundAttempt ?? .distantPast) < 5 * 60) { return false }
+        await repository.ensureLoadedForCurrentUser()
+        guard session.requestEpoch == epoch, environment.liveActivityAccount == account, !Task.isCancelled else { return false }
+        var lastReads = repository.assignmentUpdatedAt
+        lastReads[.cg] = repository.cgUpdatedAt
+        let sessions: Set<LearningPlatform> = reminderBackground && preferences.backgroundLearning
+            ? learningSessions(account: account, user: user, manual: manual) : []
+        let plan = LearningRefreshPlan(preferences: preferences, sessions: sessions, manual: manual,
+                                       foreground: foreground, updated: lastReads)
+        let syncsReminders = remindersEnabled || !plan.platforms.isEmpty
+        guard syncsReminders || activityEnabled else {
+            if manual {
+                store.recordBackground(started: false, message: "暂无可同步来源，请先登录学习平台或开启提醒。")
+            }
+            return false
+        }
         if syncsReminders {
             store.setSyncing(true)
-            store.recordBackground(started: true, manual: manual)
+            store.recordBackground(started: true, manual: manual, foreground: foreground)
         }
-        defer { if syncsReminders { store.setSyncing(false) } }
+        defer { if syncsReminders, store.accountKey == CampusReminderStore.key(account) { store.setSyncing(false) } }
         let started = Date()
-        await repository.ensureLoadedForCurrentUser()
         session.restoreLearningSession()
         let publishActivity: @MainActor () async -> Bool = {
             guard activityEnabled, !Task.isCancelled, session.requestEpoch == epoch,
@@ -157,7 +168,7 @@ final class CampusBackgroundRefresh {
             return request.state?.isExpired(at: Date()) == false
         }
         // Publish outside the view lifecycle, while iOS still grants background time.
-        // Learning uses its existing native MOOC reader and saved session.
+        // Each platform publishes independently, even if a different reader times out.
         var activityUpdated = false
         // Publish each completed source while the OS lease is still available.
         // A slow/expired learning reader must not gate already-fetched portal data.
@@ -167,7 +178,7 @@ final class CampusBackgroundRefresh {
             await store.apply(repository.reminderSnapshot(preferences: store.preferences))
         }
         var jobs: [Task<Void, Never>] = []
-        if activityEnabled && !(refreshActivityAssignments && moocEligible) {
+        if activityEnabled && !(refreshActivityAssignments && !plan.platforms.isEmpty) {
             jobs.append(Task { @MainActor in
                 await repository.prepareLiveActivityData(for: activitySettings)
                 activityUpdated = await publishActivity() || activityUpdated
@@ -178,13 +189,12 @@ final class CampusBackgroundRefresh {
                 await repository.prepareReminderData(preferences: preferences, background: true, onUpdate: applyAvailable)
             })
         }
-        for platform in LearningPlatform.allCases where learningCookies.contains(where: platform.ownsCookie) {
-            let eligible = platform == .mooc ? (moocEnabled || (refreshActivityAssignments && moocEligible))
-                : (learningEnabled && remindersEnabled && preferences.allows(.assignment))
-            guard eligible else { continue }
+        for platform in plan.platforms {
             jobs.append(Task { @MainActor in
-                await repository.loadAssignments(platform, force: true, background: !manual)
-                if platform == .mooc && refreshActivityAssignments {
+                guard session.requestEpoch == epoch, !Task.isCancelled, store.preferences.backgroundLearning,
+                      manual || store.preferences.background else { return }
+                await repository.loadAssignments(platform, force: true, background: true)
+                if refreshActivityAssignments {
                     activityUpdated = await publishActivity() || activityUpdated
                 }
                 await applyAvailable()
@@ -203,29 +213,44 @@ final class CampusBackgroundRefresh {
         guard !Task.isCancelled, session.phase == .loggedIn, session.requestEpoch == epoch else { return false }
         guard syncsReminders, store.accountKey == CampusReminderStore.key(account) else { return activityUpdated }
         await applyAvailable()
-        guard !Task.isCancelled else { return false }
+        guard !Task.isCancelled, session.requestEpoch == epoch, store.accountKey == CampusReminderStore.key(account) else { return false }
         let reminderUpdates = [repository.gradesUpdatedAt, repository.cardUpdatedAt, repository.netUpdatedAt,
             repository.electricUpdatedAt, repository.todosUpdatedAt, repository.newsUpdatedAt,
-            repository.cgUpdatedAt, repository.latestAcademicExamUpdate, repository.latestReminderWeekUpdate, store.lastMailRefreshAt] + Array(repository.assignmentUpdatedAt.values).map(Optional.some)
-        let updated = remindersEnabled ? reminderUpdates : [repository.assignmentUpdatedAt[.mooc]]
-        let fresh = updated.contains { $0.map { $0 >= started } == true }
-        let message: String
+            repository.latestAcademicExamUpdate, repository.latestReminderWeekUpdate, store.lastMailRefreshAt]
+        let freshLearning = Set(plan.platforms.filter { platform in
+            let date = platform == .cg ? repository.cgUpdatedAt : repository.assignmentUpdatedAt[platform]
+            return date.map { $0 >= started } ?? false
+        })
+        let fresh = !freshLearning.isEmpty || (remindersEnabled && reminderUpdates.contains { $0.map { $0 >= started } == true })
+        var message = plan.summary(fresh: freshLearning)
         if remindersEnabled {
-            message = fresh
+            message += fresh
                 ? (manual ? "手动同步完成，已更新可用提醒。" : "后台读取完成，已更新可用提醒；需重新认证的来源保留上次记录。")
                 : "本次未取得新数据，保留已有提醒；可打开应用查看连接与认证状态。"
-        } else {
-            message = fresh ? "已同步慕课作业。" : "本次未取得新的慕课作业，已保留上次同步结果。"
         }
         store.recordBackground(started: false, success: fresh,
             message: message)
         return fresh || activityUpdated
     }
 
-    private func savedLearningCookies(account: String, user: PortalUser) -> [HTTPCookie] {
+    private func learningSessions(account: String, user: PortalUser, manual: Bool) -> Set<LearningPlatform> {
         guard let saved = KeychainWebSessionStore(account: "learning." + account).load(),
               saved.user.isSameAccount(as: user) else { return [] }
-        return saved.restoredCookies()
+        let cookies = saved.restoredCookies().filter { !$0.value.isEmpty && ($0.expiresDate ?? .distantFuture) > Date() }
+        var result = Set<LearningPlatform>()
+        if manual ? cookies.contains(where: LearningPlatform.mooc.ownsCookie) : canRefreshMOOC(cookies, account: account) {
+            result.insert(.mooc)
+        }
+        if cookies.contains(where: { LearningPlatform.chaoxing.ownsCookie($0) && ["_uid", "UID"].contains($0.name) }) {
+            result.insert(.chaoxing)
+        }
+        // A general WebVPN ticket alone does not establish a CG session.
+        let cg = cookies.filter(LearningPlatform.cg.ownsCookie)
+        if cg.contains(where: { $0.domain.lowercased().hasSuffix("neucsecg.neu.edu.cn") }) ||
+            (!cg.isEmpty && AssignmentCacheStore(account: account).load()?.cg != nil) {
+            result.insert(.cg)
+        }
+        return result
     }
 
     private func canRefreshMOOC(_ cookies: [HTTPCookie], account: String) -> Bool {

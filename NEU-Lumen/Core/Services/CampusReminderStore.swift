@@ -72,6 +72,7 @@ final class CampusReminderStore {
         fingerprints = [:]; lastAlerts = [:]; openRequest = nil
         lastBackgroundAttempt = nil; lastBackgroundSuccess = nil; backgroundMessage = nil; lastTrigger = nil; message = nil
         lastMailRefreshAt = nil
+        syncing = false
         accountKey = key
         if !key.isEmpty, let data = defaults.data(forKey: storageKey), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             preferences = saved.preferences; personal = saved.personal; history = saved.history
@@ -249,8 +250,9 @@ final class CampusReminderStore {
             destination: "mail", updatedAt: Date())
         await apply(.init(planned: upcoming, changes: [change]))
     }
-    func recordBackground(started: Bool, success: Bool = false, message: String? = nil, manual: Bool = false) {
-        if started { lastBackgroundAttempt = Date(); lastTrigger = manual ? "手动同步" : "系统后台任务" }
+    func recordBackground(started: Bool, success: Bool = false, message: String? = nil, manual: Bool = false,
+                          foreground: Bool = false) {
+        if started { lastBackgroundAttempt = Date(); lastTrigger = manual ? "手动同步" : foreground ? "前台补刷作业" : "系统后台任务" }
         if success { lastBackgroundSuccess = Date() }
         backgroundMessage = message; persist()
     }

@@ -31,6 +31,22 @@ class CampusReminderTests(unittest.TestCase):
             self.assertIn(key, source)
         self.assertNotIn('registerForRemoteNotifications', source)
 
+    def test_learning_refresh_is_read_only_and_independent_of_notifications(self):
+        background = (ROOT / "NEU-Lumen/Core/Services/CampusBackgroundRefresh.swift").read_text(encoding="utf-8")
+        browser = (ROOT / "NEU-Lumen/Features/Web/PortalWebView.swift").read_text(encoding="utf-8")
+        self.assertIn("activity != nil || remindersEnabled || learningEnabled", background)
+        loop = background.split("for platform in plan.platforms {", 1)[1].split("if remindersEnabled,", 1)[0]
+        self.assertIn("loadAssignments(platform, force: true, background: true)", loop)
+        self.assertNotIn("store.authorized", loop)
+        self.assertIn("store.preferences.backgroundLearning", loop)
+        self.assertIn("session.requestEpoch == epoch", loop)
+        start = browser.split("func startSavedLearning", 1)[1].split("func start(_ url", 1)[0]
+        self.assertIn("filter(platform.ownsCookie)", start)
+        self.assertIn("== snapshot", start)
+        self.assertNotIn("useLearningProfile", start)
+        finish = browser.split("didFinish navigation:", 1)[1].split("private func recoverCampusLoginIfNeeded", 1)[0]
+        self.assertLess(finish.index("guard savedLearningSnapshot == nil"), finish.index("recoverCampusLoginIfNeeded()"))
+
     def test_actual_foundation_policy(self):
         swift = shutil.which('swiftc')
         if not swift: self.skipTest('Swift compiler unavailable on this host')

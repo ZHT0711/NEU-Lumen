@@ -618,6 +618,7 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
     @ObservationIgnored private weak var client: PortalClient?
     @ObservationIgnored private weak var session: SessionStore?
     @ObservationIgnored private var learningPlatform: LearningPlatform?
+    @ObservationIgnored private var savedLearningSnapshot: Set<SavedWebSession.Cookie>?
     @ObservationIgnored private var cookieSaveTask: Task<Void, Never>?
     @ObservationIgnored private var clientEpoch: UUID?
     @ObservationIgnored private var entryURL: URL?
@@ -696,6 +697,44 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
         webView.scrollView.contentInset = previous.scrollView.contentInset
         webView.scrollView.verticalScrollIndicatorInsets = previous.scrollView.verticalScrollIndicatorInsets
         observeWebView()
+    }
+
+    /// Automatic refresh has no visible sign-in UI. Use the browser's ephemeral
+    /// store, never the user's open tabs, and only the chosen platform's cookies.
+    func startSavedLearning(_ platform: LearningPlatform, session: SessionStore) async throws {
+        guard !started, session.phase == .loggedIn, session.hasConfirmedIdentity else { throw CancellationError() }
+        let client = session.client
+        let cookies = client.browserCookies().filter(platform.ownsCookie)
+        guard !cookies.isEmpty else { throw NetworkError(message: "请先登录\(platform.title)") }
+        started = true
+        self.session = session
+        self.client = client
+        clientEpoch = client.sessionGeneration
+        downloadSessionEpoch = session.requestEpoch
+        learningPlatform = platform
+        savedLearningSnapshot = Set(cookies.map(SavedWebSession.Cookie.init))
+        webView.uiDelegate = nil
+        webView.customUserAgent = client.browserUserAgent ?? HTTPClient.userAgent
+        webView.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let store = webView.configuration.websiteDataStore.httpCookieStore
+        for cookie in cookies {
+            try Task.checkCancellation()
+            await store.setCookie(cookie)
+        }
+        try checkSavedLearning()
+        let direct = platform == .cg ? platform.entryURL.appendingPathComponent("assignment", isDirectory: true) : platform.entryURL
+        let destination = client.browserDestination(for: direct)
+        entryURL = destination
+        webView.load(URLRequest(url: destination, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12))
+    }
+
+    private func checkSavedLearning() throws {
+        try Task.checkCancellation()
+        guard let snapshot = savedLearningSnapshot else { return }
+        guard !isClosed, let client, client.sessionGeneration == clientEpoch, let platform = learningPlatform,
+              let session, session.phase == .loggedIn, session.requestEpoch == downloadSessionEpoch,
+              Set(client.browserCookies().filter(platform.ownsCookie).map(SavedWebSession.Cookie.init)) == snapshot
+        else { throw CancellationError() }
     }
 
     func start(_ url: URL, client: PortalClient, session: SessionStore? = nil, service: NativeCampusService? = nil) async {
@@ -855,6 +894,14 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
                  preferences: WKWebpagePreferences, decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         preferences.preferredContentMode = desktopMode ? .desktop : .mobile
         guard let url = navigationAction.request.url else { decisionHandler(.cancel, preferences); return }
+        if savedLearningSnapshot != nil {
+            let source = WebVPN.unwrap(url) ?? url
+            let allowed = ["http", "https"].contains(url.scheme?.lowercased() ?? "") &&
+                learningPlatform?.accepts(source) == true && navigationAction.targetFrame?.isMainFrame == true &&
+                !navigationAction.shouldPerformDownload && (navigationAction.request.httpMethod ?? "GET") == "GET"
+            decisionHandler(allowed ? .allow : .cancel, preferences)
+            return
+        }
         // Gateway HTML rewrites most links; handle absolute links and popups that escape that rewriting.
         // Never replay a POST: WebKit may not expose its body, and reloading it could lose a login form.
         if navigationAction.targetFrame?.isMainFrame != false,
@@ -945,7 +992,7 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
         let attachment = disposition.split(separator: ";", maxSplits: 1).first?
             .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "attachment"
-        if !response.canShowMIMEType || attachment { return .download }
+        if !response.canShowMIMEType || attachment { return savedLearningSnapshot == nil ? .download : .cancel }
         if response.isForMainFrame {
             documentMIMEType = BrowserDownloadNames.mime(response.response.mimeType)
             documentResponseURL = response.response.url
@@ -969,6 +1016,7 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pendingDocumentRequest = nil
         updateState()
+        guard savedLearningSnapshot == nil else { return }
         Task {
             await syncCookies()
             if attemptedCampusRecovery, let session {
@@ -1201,7 +1249,8 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
             arguments: ["rootURL": root.absoluteString, "originalRootURL": direct.absoluteString], in: nil, contentWorld: .page)
         guard client.sessionGeneration == clientEpoch, !Task.isCancelled else { throw CancellationError() }
         let report = try CGAssignmentReport.decode(raw ?? [:])
-        await syncCookies()
+        try checkSavedLearning()
+        if savedLearningSnapshot == nil { await syncCookies() }
         return report
     }
 
@@ -1219,7 +1268,8 @@ final class PortalBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, WKHTTPC
         }
         let report = try await LearningWebReader(webView: webView).read(platform, previous: previous)
         guard client.sessionGeneration == clientEpoch, !Task.isCancelled else { throw CancellationError() }
-        await syncCookies()
+        try checkSavedLearning()
+        if savedLearningSnapshot == nil { await syncCookies() }
         return report
     }
 

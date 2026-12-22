@@ -63,6 +63,32 @@ struct CampusReminderPreferences: Codable, Equatable {
     }
 }
 
+/// Notification permission only governs publishing, never reading saved learning sessions.
+struct LearningRefreshPlan {
+    let platforms: [LearningPlatform]
+
+    init(preferences: CampusReminderPreferences, sessions: Set<LearningPlatform>, manual: Bool,
+         foreground: Bool = false, updated: [LearningPlatform: Date] = [:], now: Date = Date()) {
+        guard (manual || preferences.background) && preferences.backgroundLearning else {
+            platforms = []
+            return
+        }
+        platforms = LearningPlatform.allCases.filter { platform in
+            guard sessions.contains(platform) else { return false }
+            guard foreground, let date = updated[platform] else { return true }
+            return now.timeIntervalSince(date) >= 30 * 60
+        }
+    }
+
+    func summary(fresh: Set<LearningPlatform>) -> String {
+        func names(_ items: [LearningPlatform]) -> String { items.map { $0 == .cg ? "CG" : $0.title }.joined(separator: "、") }
+        let success = platforms.filter(fresh.contains)
+        let failed = platforms.filter { !fresh.contains($0) }
+        return (success.isEmpty ? "" : "\(names(success)) 作业已更新。")
+            + (failed.isEmpty ? "" : "\(names(failed)) 未取得新数据，保留上次结果，请检查登录状态。")
+    }
+}
+
 struct CampusReminderCandidate: Identifiable, Codable, Equatable {
     var id: String
     var kind: CampusReminderKind

@@ -43,6 +43,11 @@ struct CampusReminderCoordinator: View {
                     guard !identity.booting, account != nil, load.foreground, load.preferences.enabled else { return }
                     await environment.repository.prepareReminderData(preferences: load.preferences)
                 }
+                .task(id: load) {
+                    guard !identity.booting, account != nil, load.foreground, load.preferences.background,
+                          load.preferences.backgroundLearning else { return }
+                    _ = await environment.backgroundRefresh.run(foreground: true)
+                }
                 .task(id: plan) {
                     guard !identity.booting, let account, store.accountKey == CampusReminderStore.key(account),
                           environment.repository.hasCurrentReminderAccount else { return }
@@ -202,7 +207,7 @@ final class CampusReminderController: CampusListController {
     private var backgroundSection: CampusListSection {
         var rows: [CampusListRow] = [
             toggle("允许后台自动加载", key: \.background),
-            toggle("复用已登录学习平台会话", key: \.backgroundLearning),
+            toggle("自动刷新作业", key: \.backgroundLearning),
             toggle("复用已登录学校邮箱会话", key: \.backgroundMail),
             .text("系统后台刷新", detail: backgroundStatus)
         ]
@@ -213,13 +218,14 @@ final class CampusReminderController: CampusListController {
         if store.syncing {
             rows.append(.text("正在同步来源与安排提醒…", icon: "arrow.clockwise"))
         } else {
-            let sync: (() -> Void)? = store.preferences.enabled ? { [refresh = environment.backgroundRefresh] in
+            let sync: (() -> Void)? = store.preferences.enabled || store.preferences.backgroundLearning ? { [refresh = environment.backgroundRefresh] in
                 Task { _ = await refresh.run(manual: true) }
             } : nil
-            rows.append(.text("立即同步并更新提醒", icon: "arrow.triangle.2.circlepath", action: sync))
+            rows.append(.text(store.preferences.enabled ? "立即同步并更新提醒" : "立即同步作业",
+                              icon: "arrow.triangle.2.circlepath", action: sync))
         }
         return CampusListSection(title: "后台自动刷新",
-            footer: "iOS 决定后台运行时机，通常只有短暂执行时间，无法保证固定间隔或实时推送。保持登录并允许系统“后台 App 刷新”后，可复用已保存会话读取校园数据、学习任务与邮件；失效会话等待你正常认证。未取得新数据时保留已安排的提醒。",
+            footer: "自动刷新作业会复用当前账号已登录的 CG、慕课与学习通会话，无需开启通知。后台执行时间由 iOS 决定。返回前台时会补刷超过 30 分钟的数据。会话失效后，请在学习页重新登录。",
             rows: rows)
     }
 
