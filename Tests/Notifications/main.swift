@@ -145,6 +145,47 @@ precondition(updatedSource.isEmpty, "A successfully read empty schedule must can
 var fired = soon; fired.fireAt = now.addingTimeInterval(-1)
 precondition(CampusReminderPolicy.reconciled([soon], previous: [], readySources: [], history: [fired], preferences: preferences, now: now).isEmpty)
 
+// Assignment deadlines: urgent, same-day, next-day and deduplicated lead schedules.
+var assignmentPreferences = CampusReminderPreferences()
+assignmentPreferences.enabled = true
+func assignmentPlan(_ deadline: Date, at time: Date = now, dayBefore: Bool = true,
+                    lead: Int? = nil) -> [CampusReminderCandidate] {
+    var value = assignmentPreferences
+    value.assignmentDayBefore = dayBefore
+    if let lead = lead { value.assignmentLead = lead }
+    return CampusReminderPolicy.assignmentReminders(
+        id: "mooc.course.1:quiz", title: "测验", platform: "慕课", deadline: deadline,
+        deadlineText: deadline.formatted(), preferences: value, now: time
+    ).sorted { $0.fireAt < $1.fireAt }
+}
+precondition(assignmentPreferences.assignmentLead == 120 && assignmentPreferences.assignmentDayBefore)
+let nextDay = assignmentPlan(now.addingTimeInterval(25 * 3600))
+precondition(nextDay.map(\.fireAt) == [now.addingTimeInterval(3600), now.addingTimeInterval(23 * 3600)])
+precondition(nextDay.allSatisfy { $0.url == legacyLink && $0.sourceKey == "assignment:慕课" })
+let exactDay = assignmentPlan(now.addingTimeInterval(24 * 3600))
+precondition(exactDay.map(\.fireAt) == [now.addingTimeInterval(5), now.addingTimeInterval(22 * 3600)])
+let sameDay = assignmentPlan(now.addingTimeInterval(4 * 3600))
+precondition(sameDay.count == 1 && sameDay[0].fireAt == now.addingTimeInterval(2 * 3600))
+let urgent = assignmentPlan(now.addingTimeInterval(89 * 60))
+precondition(urgent.count == 1 && urgent[0].fireAt == now.addingTimeInterval(5)
+             && !urgent[0].title.contains("明天"))
+let closing = now.addingTimeInterval(2)
+precondition(assignmentPlan(closing).map { $0.fireAt } == [closing])
+precondition(assignmentPlan(now).isEmpty && assignmentPlan(now.addingTimeInterval(-60)).isEmpty)
+let noDayBefore = assignmentPlan(now.addingTimeInterval(25 * 3600), dayBefore: false)
+precondition(noDayBefore.count == 1 && noDayBefore[0].fireAt == now.addingTimeInterval(23 * 3600))
+let sameLead = assignmentPlan(now.addingTimeInterval(48 * 3600), lead: 1440)
+precondition(sameLead.count == 1 && sameLead[0].fireAt == now.addingTimeInterval(24 * 3600))
+let zeroDeadline = now.addingTimeInterval(4 * 3600)
+let zeroLead = assignmentPlan(zeroDeadline, lead: 0)
+precondition(zeroLead.count == 1 && zeroLead[0].fireAt == zeroDeadline)
+let repeatedAt = now.addingTimeInterval(10)
+let repeatedSync = assignmentPlan(now.addingTimeInterval(89 * 60), at: repeatedAt)
+let deduplicated = CampusReminderPolicy.reconciled(repeatedSync, previous: [], readySources: [],
+    confirmedAssignments: [], history: urgent, preferences: assignmentPreferences, now: repeatedAt)
+precondition(repeatedSync.count == 1 && repeatedSync[0].id == urgent[0].id
+             && deduplicated.isEmpty)
+
 // Version 1 personal reminders carried no original portal date or kind.
 let oldMathJSON = #"{"id":"math.legacy","title":"机考","body":"旧备注","date":0,"kind":"custom","destination":"math-exams"}"#
 let oldMath = try JSONDecoder().decode(CampusPersonalReminder.self, from: Data(oldMathJSON.utf8))

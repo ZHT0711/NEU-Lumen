@@ -209,6 +209,28 @@ enum CampusReminderPolicy {
         .init(id: id + ":" + String(Int(event.timeIntervalSince1970)) + ":" + String(lead), kind: kind,
               title: title, body: body, fireAt: event.addingTimeInterval(-Double(max(0, lead)) * 60), destination: destination, eventAt: event)
     }
+    static func assignmentReminders(id: String, title: String, platform: String, deadline: Date,
+                                    deadlineText: String, preferences: CampusReminderPreferences,
+                                    now: Date) -> [CampusReminderCandidate] {
+        guard deadline > now else { return [] }
+        func reminder(lead: Int, suffix: String) -> CampusReminderCandidate {
+            var item = timed(id: id, kind: .assignment, title: title + suffix,
+                             body: platform + " · 截止 " + deadlineText, event: deadline,
+                             lead: lead, destination: "learning")
+            item.sourceKey = "assignment:" + platform
+            return item
+        }
+
+        // 首次读到临期作业时只补主提醒，保留原 ID 供历史记录去重。
+        var primary = reminder(lead: preferences.assignmentLead, suffix: "即将截止")
+        if primary.fireAt <= now { primary.fireAt = min(now.addingTimeInterval(5), deadline) }
+        guard preferences.assignmentDayBefore, preferences.assignmentLead != 1440 else { return [primary] }
+        var previousDay = reminder(lead: 1440, suffix: "将于明天截止")
+        guard previousDay.fireAt >= now else { return [primary] }
+        if previousDay.fireAt == now { previousDay.fireAt = now.addingTimeInterval(5) }
+        return previousDay.fireAt == primary.fireAt ? [primary] : [primary, previousDay]
+    }
+
     static func planned(_ source: [CampusReminderCandidate], preferences: CampusReminderPreferences,
                         now: Date) -> [CampusReminderCandidate] {
         guard preferences.enabled else { return [] }

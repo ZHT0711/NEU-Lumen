@@ -2425,10 +2425,10 @@ extension PortalRepository {
             guard let deadline = item.deadline else { continue }
             // This deadline alone is sufficient to retire obsolete future notifications.
             if deadline <= now { output.confirmedAssignments.insert(item.id); continue }
-            timed(item.id, .assignment, item.title + "即将截止", item.platform + " · 截止 " + LiveActivityDataPolicy.dateText(deadline, format: "MM-dd HH:mm"), deadline, preferences.assignmentLead, "learning", "assignment:" + item.platform)
-            if preferences.assignmentDayBefore, preferences.assignmentLead != 1440 {
-                timed(item.id, .assignment, item.title + "将于明天截止", item.platform, deadline, 1440, "learning", "assignment:" + item.platform)
-            }
+            output.planned += CampusReminderPolicy.assignmentReminders(
+                id: item.id, title: item.title, platform: item.platform, deadline: deadline,
+                deadlineText: LiveActivityDataPolicy.dateText(deadline, format: "MM-dd HH:mm"),
+                preferences: preferences, now: now)
         }
         if preferences.systemEvents {
             if systemCalendar.updatedAt != nil { output.readySources.insert("system") }
