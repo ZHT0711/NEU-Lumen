@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 // test_browser_downloads.py appends the production controller and cell methods.
 // Record their outputs here. UIKit layout and actual reuse still need the simulator.
@@ -42,7 +45,7 @@ private class UIViewController {
 }
 private final class QLPreviewController: UIViewController { weak var dataSource: AnyObject? }
 private final class UIActivityViewController: UIViewController {
-    var popoverPresentationController: Control?
+    let popoverPresentationController: Control? = Control()
     init(activityItems: [URL], applicationActivities: Any?) {}
 }
 
@@ -242,8 +245,12 @@ private final class CardProbe {
         presentedViewController = nil
         store.records = [file, saved, active]
         observeStore()
+        view.bounds = CGRect(x: 12, y: 8, width: 640, height: 480)
         actions(for: saved).children[1].choose()
         let share = presentedViewController as! UIActivityViewController
+        let popover = share.popoverPresentationController
+        check(popover?.sourceView === view && popover?.sourceRect == CGRect(x: 332, y: 248, width: 1, height: 1),
+              "share popover was not anchored to the center of the download view")
         store.records = [file, active]
         observeStore()
         check(share.dismissed, "a share sheet remained open after file deletion")
