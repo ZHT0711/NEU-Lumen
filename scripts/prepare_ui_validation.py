@@ -121,6 +121,8 @@ extension PortalRepository {
         cgState = .loaded
         cgUpdatedAt = Date()
         campusOverride = .hunnan
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
+        let taskDeadline = Calendar.current.date(bySettingHour: 12, minute: 30, second: 0, of: tomorrow)!
         for platform in [LearningPlatform.mooc, .chaoxing] {
             let url = platform.entryURL
             let course = LearningCourse(id: platform.rawValue, termID: "fixture", title: "程序设计基础", url: url,
@@ -128,7 +130,7 @@ extension PortalRepository {
                 deadline: platform == .chaoxing ? Date().addingTimeInterval(30 * 86400) : nil)
             assignmentReports[platform] = LearningAssignmentReport(courses: [course], assignments: [
                 LearningAssignment(id: "task.1", courseKey: course.key, courseTitle: course.title, title: "第 5 周作业", kind: "作业",
-                    url: url, deadline: Date().addingTimeInterval(86400), deadlineText: "", statusText: "未提交", completed: false, scoreText: ""),
+                    url: url, deadline: taskDeadline, deadlineText: "", statusText: "未提交", completed: false, scoreText: ""),
                 LearningAssignment(id: "task.2", courseKey: course.key, courseTitle: course.title, title: "第 4 周测验", kind: "测验",
                     url: url, deadline: nil, deadlineText: "", statusText: "已完成", completed: true, scoreText: "10 / 10")
             ], warnings: [], refreshedCourseKeys: [course.key])
@@ -288,6 +290,7 @@ fixture_source = repository.read_text(encoding="utf-8")
 for signature in [
     'func loadCardOverview(force: Bool = false) async {',
     'func loadDisplayWeek(starting sunday: Date, force: Bool = false) async {',
+    'func loadTimetable(starting sunday: Date, force: Bool = false) async {',
     'private func loadScheduleExams(force: Bool) async {',
     'func refreshHome(force: Bool = false) async {',
     'func loadCardBalance(force: Bool = false) async {',
@@ -385,6 +388,15 @@ private final class FixtureSceneDelegate: UIResponder, UIWindowSceneDelegate {
     try CampusModelCanvas.verifyModels()
     guard let schedule = roots[1] as? CampusScheduleController, schedule.verifyDayNavigation() else {
         throw NetworkError(message: "Daily timetable selection, Sunday rollover or return to today failed")
+    }
+    guard schedule.verifyDeadlineNavigation() else {
+        throw NetworkError(message: "Weekly deadline, daily agenda or assignment route did not match the fixture")
+    }
+    guard schedule.verifySemesterNavigation() else {
+        throw NetworkError(message: "The timetable lost its date across a semester, break or Sunday boundary")
+    }
+    guard AddEventController.verifyPlannerAndSharing() else {
+        throw NetworkError(message: "Planner times, stable edit ID or teacher sharing opt-in failed")
     }
     guard let learning = roots[3] as? CampusLearningController, learning.verifyAssignmentNavigation() else {
         throw NetworkError(message: "Assignment inbox selection, platform isolation or CG expansion failed")
@@ -1351,9 +1363,154 @@ extension CampusLearningController {
 }
 ''')
 
+service_fixture('NEU-Lumen/Features/Schedule/CourseDetails.swift', 'import Observation', '', r'''
+
+extension AddEventController {
+    // No account data is read or written and the system share sheet is never presented.
+    static func verifyPlannerAndSharing() -> Bool {
+        guard let day = PortalDate.day("2026-12-23") else { return false }
+        let calendar = Calendar.current
+        var saved: [PlannerEvent] = []
+        let record: (PlannerEvent) -> PlannerEventStore.SaveResult = { event in
+            saved.append(event)
+            return .saved
+        }
+        let study = AddEventController(date: day, mode: .study(.init(startMinutes: 749, endMinutes: 845)),
+                                       conflicts: { _ in [] }, onAdd: record)
+        study.onClose = {}
+        study.loadViewIfNeeded()
+        guard study.timeMode.selectedSegmentIndex == 1, study.save.isEnabled,
+              study.selectedMinutes.start == 749, study.selectedMinutes.end == 809 else { return false }
+        study.endTime.date = study.startTime.date
+        study.endTime.sendActions(for: .valueChanged)
+        study.saveEvent()
+        guard saved.isEmpty, !study.save.isEnabled, !study.timeWarning.isHidden else { return false }
+        study.endTime.date = calendar.date(bySettingHour: 13, minute: 17, second: 0, of: day)!
+        study.endTime.sendActions(for: .valueChanged)
+        study.saveEvent()
+        guard saved.count == 1, let original = saved.first, original.name == "自习", original.dateIso == "2026-12-23",
+              original.startMinutes == 749, original.endMinutes == 797 else { return false }
+        let edit = AddEventController(date: day, mode: .edit(original), conflicts: { _ in [] }, onAdd: record)
+        edit.onClose = {}
+        edit.loadViewIfNeeded()
+        edit.nameField.text = "  复习  "
+        edit.endTime.date = calendar.startOfDay(for: day)
+        edit.endTime.sendActions(for: .valueChanged)
+        guard !edit.timeWarning.isHidden, edit.timeWarning.text?.contains("次日零点") == true else { return false }
+        edit.saveEvent()
+        guard saved.count == 2, let updated = saved.last, updated.id == original.id,
+              updated.name == "复习", updated.endMinutes == 1440, updated.startMinutes == 749 else { return false }
+        let overlapping = AddEventController(date: day, mode: .edit(updated), conflicts: { _ in
+            ["合成课程 · 13:00–13:40", "合成日程", "合成考试", "第四项"]
+        }, onAdd: record)
+        overlapping.onClose = {}
+        overlapping.loadViewIfNeeded()
+        guard let alert = overlapping.conflictAlert(for: updated), alert.actions.count == 2,
+              alert.actions[0].style == .cancel, alert.actions[0].title == "调整时间",
+              alert.actions[1].title == "仍然保存", alert.message?.contains("另有 1 项") == true,
+              saved.count == 2 else { return false }
+        overlapping.commit(updated)
+        overlapping.commit(updated)
+        guard saved.count == 3, saved.last == updated else { return false }
+        let slot = CourseSlot(weekday: 3, startMinutes: 510, endMinutes: 610, name: "合成课程", room: "合成教室", teacher: "示例教师")
+        let lesson = CourseOccurrence(date: day, slot: slot)
+        guard let content = lesson.shareContent else { return false }
+        let panel = CourseShareConfirmationController(courses: [lesson], isCurrent: { true })
+        panel.loadViewIfNeeded()
+        func preview() -> String? {
+            let cell = panel.tableView(panel.tableView, cellForRowAt: IndexPath(row: 0, section: 0))
+            return (cell.contentConfiguration as? UIListContentConfiguration)?.text
+        }
+        guard panel.tableView(panel.tableView, numberOfRowsInSection: 0) == 2,
+              preview() == content.withoutTeacher, !content.withoutTeacher.contains(slot.teacher) else { return false }
+        let row = panel.tableView(panel.tableView, cellForRowAt: IndexPath(row: 1, section: 0))
+        guard let stack = row.contentView.subviews.compactMap({ $0 as? UIStackView }).first,
+              let control = stack.arrangedSubviews.compactMap({ $0 as? UISwitch }).first, !control.isOn else { return false }
+        control.isOn = true
+        control.sendActions(for: .valueChanged)
+        guard preview()?.contains(slot.teacher) == true else { return false }
+        control.isOn = false
+        control.sendActions(for: .valueChanged)
+        guard preview() == content.withoutTeacher else { return false }
+        var other = slot
+        other.name = "第二节课"
+        let week = CourseShareConfirmationController(courses: [lesson, CourseOccurrence(date: day, slot: updated.toSlot()),
+            CourseOccurrence(date: day, slot: other)], isCurrent: { true })
+        week.loadViewIfNeeded()
+        guard week.navigationItem.rightBarButtonItem?.isEnabled == false,
+              week.tableView(week.tableView, numberOfRowsInSection: 1) == 3 else { return false }
+        let index = IndexPath(row: 1, section: 1)
+        week.tableView(week.tableView, didSelectRowAt: index)
+        guard week.navigationItem.rightBarButtonItem?.isEnabled == true else { return false }
+        week.tableView(week.tableView, didSelectRowAt: index)
+        return week.navigationItem.rightBarButtonItem?.isEnabled == false
+    }
+}
+''')
+
 service_fixture('NEU-Lumen/Features/Schedule/ScheduleView.swift', 'import EventKit', '', r'''
 
 extension CampusScheduleController {
+    func verifySemesterNavigation() -> Bool {
+        guard !active, !isDaily, let first = PortalDate.day("2027-03-01"),
+              let sunday = PortalDate.day("2027-02-28"), let prior = PortalDate.day("2026-09-07") else { return false }
+        defer { showToday() }
+        selectDay(first)
+        let start = displayWeek
+        guard selectedDate == first, weekStartSunday == sunday,
+              case let .customView(header, _) = scheduleSections.first?.rows.first else { return false }
+        func collect(_ root: UIView) -> [UIButton] {
+            var buttons = root.subviews.flatMap { collect($0) }
+            if let button = root as? UIButton { buttons.append(button) }
+            return buttons
+        }
+        let buttons = collect(header)
+        guard let picker = buttons.first(where: { $0.accessibilityIdentifier == "schedule.termPicker" }),
+              picker.menu != nil, let back = buttons.first(where: { $0.accessibilityLabel == "上一周" }), back.isEnabled else { return false }
+        back.sendActions(for: .primaryActionTriggered)
+        guard displayWeek == start - 1, weekDates.last == sunday, selectedDate == weekDates.first else { return false }
+        selectDay(sunday)
+        changeWeek(.next)
+        guard displayWeek == start, selectedDate == weekDates.last else { return false }
+        changeWeek(.select(Semester.displayWeekNumber(containing: prior)))
+        return weekDates.first == prior && selectedDate == weekDates.last && weekTask == nil
+    }
+
+    // The fixture has two pending tasks tomorrow and an earlier CG deadline. Exercise
+    // the actual weekly row and both daily actions without opening an external page.
+    func verifyDeadlineNavigation() -> Bool {
+        let overview = repo.assignmentOverview(at: Date())
+        let tasks = overview.source.groups(at: overview.now).soon
+        guard !active, !isDaily, let due = tasks.first?.deadline,
+              Set(tasks.map(\.id)) == ["mooc.task.1", "chaoxing.task.1"] else { return false }
+        let previous = environment.pendingActivityURL
+        defer {
+            environment.pendingActivityURL = previous
+            showToday()
+        }
+        selectDay(due)
+        func actions(_ id: String) -> [() -> Void] {
+            scheduleSections.flatMap(\.rows).compactMap { row in
+                guard case .text(_, _, _, let identifier, _, _, _, let action?) = row,
+                      identifier == id else { return nil }
+                return action
+            }
+        }
+        let weekly = actions("schedule.deadlineDay." + PortalDate.isoDay(due))
+        guard weekly.count == 1, let jump = weekly.first else { return false }
+        jump()
+        guard isDaily, Calendar.current.isDate(selectedDate, inSameDayAs: due) else { return false }
+        let open = actions("schedule.assignment")
+        guard open.count == tasks.count else { return false }
+        for (action, task) in zip(open, tasks) {
+            environment.pendingActivityURL = nil
+            action()
+            guard let url = environment.pendingActivityURL,
+                  CampusActivityRoute.resolve(url)?.assignment == task.target else { return false }
+        }
+        return true
+    }
+
     // Exercise the existing, inactive tab without fetching data or changing the visible home screen.
     func verifyDayNavigation() -> Bool {
         loadViewIfNeeded()

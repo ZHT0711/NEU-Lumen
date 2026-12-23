@@ -48,7 +48,8 @@ CHECKS = ('indoor-points-screenshot.txt', 'indoor-route-screenshot.txt', 'vpn-di
           'map-datum-screenshot.txt', 'services-panel-light-checks.txt', 'services-panel-dark-checks.txt',
           'affairs-card-margins.txt') + tuple(f'{screen}-screenshot.txt' for screen in NATIVE_SCREENS)
 MANIFEST = 'ui-preview.json'
-LEGACY_SCREENSHOTS = ('home-nanhu-light.png',)
+LEGACY_SCREENSHOTS = ('home-nanhu-light.png', 'haptics-dial-light.png',
+                      'haptics-dial-ax-light.png')
 ARCHIVE = 'NEU-Lumen-ui-preview.zip'
 NIGHTLY_SCREENSHOTS = ('home-light.png', 'card-light.png', 'schedule-light.png', 'services-light.png',
                        'academic-center-light.png', 'native-analysis-light.png', 'services-art-light.png',

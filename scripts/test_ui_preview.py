@@ -142,6 +142,19 @@ class UIPreviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             preview.package(self.path, dict(self.env, UI_PREVIEW_PROFILE='unknown'))
 
+    def test_nightly_cleanup_targets_retired_haptics_and_preserves_unmanaged_assets(self):
+        retired = {'haptics-dial-light.png', 'haptics-dial-ax-light.png'}
+        self.assertTrue(retired.isdisjoint(preview.SCREENSHOTS))
+        managed = set(preview.SCREENSHOTS) | set(preview.LEGACY_SCREENSHOTS)
+        cleanup_candidates = managed - set(preview.NIGHTLY_SCREENSHOTS)
+        previous = {'NEU-Lumen-iOS-unsigned.ipa', 'NEU-Lumen-ui-preview.zip', 'ui-preview.json',
+                    'build-provenance.json', 'home-light.png', 'user-uploaded.png', *retired}
+        current = {'NEU-Lumen-iOS-unsigned.ipa', 'NEU-Lumen-ui-preview.zip', 'ui-preview.json',
+                   'build-provenance.json', *preview.NIGHTLY_SCREENSHOTS}
+        selected = (previous & cleanup_candidates) - current
+        self.assertEqual(selected, retired)
+        self.assertNotIn('user-uploaded.png', selected)
+
     def test_nightly_readme_uses_only_current_profile_screenshots(self):
         import re
         root = Path(__file__).resolve().parents[1]
@@ -574,7 +587,15 @@ class UIPreviewTests(unittest.TestCase):
         self.assertNotIn('seedScreenshotSession', (root / session).read_text())
         self.assertNotIn('hasPrefix("--screen=")', (root / repository).read_text())
         generated = (destination / repository).read_text()
-        self.assertEqual(generated.count('hasPrefix("--screen=")'), 7)
+        self.assertEqual(generated.count('hasPrefix("--screen=")'), 8)
+        # The term loader reads additional school calendars. The screenshot copy
+        # must skip it before scheduling either the portal or the academic reads.
+        schedule = generated.split('func loadTimetable(starting sunday:', 1)[1].split('func loadTodaySchedule(', 1)[0]
+        self.assertLess(schedule.index('hasPrefix("--screen=")'), schedule.index('loadTimetableTerms('))
+        self.assertLess(schedule.index('hasPrefix("--screen=")'), schedule.index('loadDisplayWeek('))
+        schedule_ui = 'NEU-Lumen/Features/Schedule/ScheduleView.swift'
+        self.assertIn('verifySemesterNavigation()', (destination / schedule_ui).read_text())
+        self.assertNotIn('verifySemesterNavigation()', (root / schedule_ui).read_text())
         self.assertIn('loadedForEpoch = session.requestEpoch', generated)
         self.assertIn('for key in weekCache.keys {', generated)
         self.assertIn('weekStates[key] = .loaded', generated)
