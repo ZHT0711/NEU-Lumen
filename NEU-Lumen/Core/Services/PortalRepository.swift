@@ -878,6 +878,13 @@ final class PortalRepository: Sendable {
                                  saved: savedTimetable.weeks.mapValues(\.updatedAt))
     }
 
+    var timetableSearchInput: TimetableSearchInput? {
+        guard requestContext != nil else { return nil }
+        return TimetableSearchInput(weeks: weekCache, timeline: timetableTimeline,
+            replacements: holidays.replacementDates, holidaysEnabled: holidays.enabled,
+            holidays: holidays.days, overrides: holidays.overrides)
+    }
+
     var savedTimetableCalendars: [ScheduleTimeline.SavedCalendar] {
         guard requestContext != nil, let saved = savedTimetable.calendars else { return [] }
         return saved.keys.sorted().compactMap { code in

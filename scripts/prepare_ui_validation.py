@@ -170,6 +170,11 @@ extension PortalRepository {
         weekCache[start] = items
         weekCache[Calendar.current.date(byAdding: .day, value: 7, to: start)!] = []
         weekCache[Calendar.current.date(byAdding: .day, value: -7, to: start)!] = []
+        if ProcessInfo.processInfo.arguments.contains("--screen=home"), let sunday = PortalDate.day("2025-11-23") {
+            let historical = CourseSlot(weekday: 7, startMinutes: 510, endMinutes: 555,
+                name: "合成往期课程", room: "S303", teacher: "合成教师")
+            weekCache[sunday, default: []].append(CourseOccurrence(date: sunday, slot: historical))
+        }
         for key in weekCache.keys {
             weekStates[key] = .loaded
             weekUpdatedAt[key] = Date()
@@ -356,7 +361,7 @@ private final class FixtureSceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidEnterBackground(_ scene: UIScene) { sceneState.phase = .background }
 }
 
-@MainActor private func verifyUIKitTabs() throws {
+@MainActor private func verifyUIKitTabs() async throws {
     func find(in controller: UIViewController) -> CampusMainTabController? {
         if let tabs = controller as? CampusMainTabController { return tabs }
         for child in controller.children {
@@ -394,6 +399,9 @@ private final class FixtureSceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     guard schedule.verifySemesterNavigation() else {
         throw NetworkError(message: "The timetable lost its date across a semester, break or Sunday boundary")
+    }
+    guard await schedule.verifyCourseSearchNavigation() else {
+        throw NetworkError(message: "Cross-semester course lookup did not open the correct Sunday in the daily timetable")
     }
     guard AddEventController.verifyPlannerAndSharing() else {
         throw NetworkError(message: "Planner times, stable edit ID or teacher sharing opt-in failed")
@@ -526,7 +534,7 @@ struct UIValidationRoot: View {
                                 try verifyHapticsPreviewRunning(screen: screen)
                             }
                         }
-                        if screen == "home" { try verifyUIKitTabs() }
+                        if screen == "home" { try await verifyUIKitTabs() }
                         if screen == "schedule" {
                             try environment.repository.verifyExamProjection()
                             let week = Semester.weekStart(of: Semester.displayWeekNumber(containing: Date()))
@@ -1448,9 +1456,41 @@ extension AddEventController {
 }
 ''')
 
+service_fixture('NEU-Lumen/Features/Schedule/TimetableCourseSearchController.swift', 'import UIKit', '', r'''
+
+extension TimetableCourseSearchController {
+    func selectHistoricalCourse() async -> Bool {
+        loadViewIfNeeded()
+        await indexing?.value
+        guard index != nil else { return false }
+        searchBar.text = "合成往期课程 S303 2025-11-23"
+        searchBar.delegate?.searchBar?(searchBar, textDidChange: searchBar.text ?? "")
+        let path = IndexPath(row: 0, section: 1)
+        guard numberOfSections(in: tableView) == 2,
+              self.tableView(tableView, numberOfRowsInSection: 1) == 1,
+              self.tableView(tableView, cellForRowAt: path).accessibilityIdentifier == "schedule.search.result" else { return false }
+        self.tableView(tableView, didSelectRowAt: path)
+        return true
+    }
+}
+''')
+
 service_fixture('NEU-Lumen/Features/Schedule/ScheduleView.swift', 'import EventKit', '', r'''
 
 extension CampusScheduleController {
+    func verifyCourseSearchNavigation() async -> Bool {
+        guard !active, !isDaily, let overview = TimetableOverviewController(repository: repo, week: displayWeek,
+            onSelect: { [weak self] date, daily in
+                if let date, daily { self?.openCourseDay(date) }
+            }) else { return false }
+        defer { showToday() }
+        let search = overview.makeCourseSearch()
+        let selected = await search.selectHistoricalCourse()
+        withExtendedLifetime(overview) {}
+        return selected && isDaily && PortalDate.isoDay(selectedDate) == "2025-11-23" &&
+            selectedDate == weekDates.last && weekTask == nil
+    }
+
     func verifySemesterNavigation() -> Bool {
         guard !active, !isDaily, let first = PortalDate.day("2027-03-01"),
               let sunday = PortalDate.day("2027-02-28"), let prior = PortalDate.day("2026-09-07") else { return false }

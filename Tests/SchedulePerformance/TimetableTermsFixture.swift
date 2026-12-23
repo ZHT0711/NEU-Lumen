@@ -71,7 +71,12 @@ enum LiveActivityDataPolicy {
         authenticated && current?.isEmpty == false && current == loaded
     }
 }
-struct TTHolidays { var replacementDates: [String: String] = [:] }
+struct TTHolidays {
+    var enabled = true
+    var days: [String: HolidayYear.Day] = [:]
+    var overrides: [String: SchoolDayOverride] = [:]
+    var replacementDates: [String: String] = [:]
+}
 final class TTExamCalendar { var automaticExams = false; func syncExams(_ batch: ExamCalendarBatch) {}; func examReadFailed() {} }
 @MainActor final class PortalRepository {
     let session: SessionStore, semesterSettings: SemesterSettings
@@ -92,7 +97,7 @@ final class TTExamCalendar { var automaticExams = false; func syncExams(_ batch:
     private var weekCache: [Date: [CourseOccurrence]] = [:], weekContentRevisions: [Date: Int] = [:]
     private var weekRequests: [Date: UUID] = [:], weekUpdatedAt: [Date: Date] = [:]
     private var scheduleCacheWarning: String?, savedTimetableRevision = 0
-    private let holidays = TTHolidays()
+    var holidays = TTHolidays()
     private let systemCalendar = TTExamCalendar()
     init(session: SessionStore, semesterSettings: SemesterSettings = .shared) { self.session = session; self.semesterSettings = semesterSettings }
     // Academic/identity subset of production ensureLoadedForCurrentUser.
@@ -105,6 +110,7 @@ final class TTExamCalendar { var automaticExams = false; func syncExams(_ batch:
         for task in academicExamTasks.values { task.cancel() }
         academicExamTasks.removeAll()
         academicExamRevision = 0; savedTimetable = .init()
+        weekCache.removeAll(); weekUpdatedAt.removeAll(); weekStates.removeAll()
         for task in academicTasks.values { task.cancel() }
         academicTasks.removeAll(); academicRequests.removeAll(); academicWaiters.removeAll()
         academicCache.removeAll(); academicStates.removeAll(); academicDates.removeAll(); academicWarnings.removeAll()
@@ -368,6 +374,41 @@ func ttCalendar(_ term: AcademicTerm, first: Int, last: Int) -> AcademicCalendar
     precondition(repo.savedTimetable.weeks[PortalDate.isoDay(other)] == nil)
 }
 
+@MainActor func testSearchUsesReadWeeksAndCurrentAccount() async {
+    let env = TTEnvironment()
+    defer { env.cleanUp() }
+    let repo = env.repository, client = env.client
+    let monday = Semester.monday(of: 1), sunday = Semester.weekStart(of: 2)
+    let owner: RepositoryRequestContext
+    precondition(repo.timetableSearchInput == nil)
+    await repo.ensureLoadedForCurrentUser()
+    owner = repo.academicRequestContext!
+    func read(_ date: Date, _ name: String) async {
+        let load = Task { await repo.loadWeek(containing: date) }
+        while client.pendingWeeks.isEmpty { await Task.yield() }
+        let slot = CourseSlot(weekday: PlannerEvent.mondayBasedWeekday(date), startMinutes: 510,
+                              endMinutes: 555, name: name, room: "A101")
+        client.pendingWeeks.removeFirst().resume(returning: [.init(date: date, slot: slot)])
+        await load.value
+    }
+    await read(monday, "高等数学")
+    repo.holidays.replacementDates = [PortalDate.isoDay(sunday): PortalDate.isoDay(monday)]
+    repo.holidays.overrides = [PortalDate.isoDay(monday): .rest]
+    let partial = repo.timetableSearchInput!
+    precondition(partial.weekCount == 1 && partial.search(today: monday).matches("").isEmpty,
+                 "未读的目标周不能被调课参照日伪造为已读")
+    await read(sunday, "被替换的英语课")
+    let input = repo.timetableSearchInput!
+    let matches = input.search(today: monday).matches("")
+    precondition(input.weekCount == 2 && matches.count == 1 && matches[0].occurrence.date == sunday)
+    precondition(matches[0].occurrence.slot.name == "高等数学" && matches[0].term == SemesterConfiguration.bundled.name)
+    precondition(client.calls.isEmpty && client.pendingWeeks.isEmpty, "搜索不能额外请求教务")
+    env.session.switchAccount(to: "other")
+    precondition(repo.timetableSearchInput == nil && repo.academicRequestContext != owner)
+    await repo.ensureLoadedForCurrentUser()
+    precondition(repo.timetableSearchInput?.weekCount == 0)
+}
+
 @main @MainActor struct TimetableTermsIntegrationTests {
     static func main() async {
         await testRequestOrderLabelsAndPersonalCalibration(); await testMissingCalendarOnlyCurrentWeekFallback()
@@ -375,6 +416,7 @@ func ttCalendar(_ term: AcademicTerm, first: Int, last: Int) -> AcademicCalendar
         await testStaleTermCallbackAfterNewerCommit(); await testCancellationWhileLoadingTermsOrCalendars()
         await testAccountSwitchRejectsLateResponses()
         try! await testOfflineNavigationAndSharedWeekCancellation()
+        await testSearchUsesReadWeeksAndCurrentAccount()
         print("PASS: timetable terms integration, offline snapshot migration and shared week cancellation")
     }
 }

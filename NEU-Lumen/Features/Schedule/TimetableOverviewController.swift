@@ -8,13 +8,13 @@ final class TimetableOverviewController: CampusListController {
     private let owner: RepositoryRequestContext
     private var periods: [ScheduleTimeline.Period]
     private let visibleWeek: Int
-    private let onSelect: (Date?) -> Void
+    private let onSelect: (Date?, Bool) -> Void
     private var selected: Int
     private var task: Task<Void, Never>?
     private var batch: UUID?
     private var message: String?
 
-    init?(repository: PortalRepository, week: Int, onSelect: @escaping (Date?) -> Void) {
+    init?(repository: PortalRepository, week: Int, onSelect: @escaping (Date?, Bool) -> Void) {
         let timeline = repository.timetableTimeline
         guard let owner = repository.academicRequestContext, !timeline.periods.isEmpty else { return nil }
         self.repository = repository
@@ -39,6 +39,7 @@ final class TimetableOverviewController: CampusListController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "学期总览与离线课表"
+        navigationItem.backButtonTitle = "学期总览"
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
             self?.finish(nil)
@@ -75,9 +76,15 @@ final class TimetableOverviewController: CampusListController {
         cancelBatch()
     }
 
-    private func finish(_ date: Date?) {
+    func makeCourseSearch() -> TimetableCourseSearchController {
+        TimetableCourseSearchController(repository: repository, owner: owner) { [weak self] date in
+            self?.finish(date, daily: true)
+        }
+    }
+
+    private func finish(_ date: Date?, daily: Bool = false) {
         cancelBatch()
-        onSelect(repository.academicRequestContext == owner ? date : nil)
+        onSelect(repository.academicRequestContext == owner ? date : nil, daily)
     }
 
     private func cancelBatch() {
@@ -99,6 +106,11 @@ final class TimetableOverviewController: CampusListController {
         let range = period.weeks
         var rows: [CampusListRow] = []
         if task == nil {
+            rows.append(.text("跨学期搜课", detail: "按课名、教师、教室或日期查已读课程", icon: "magnifyingglass",
+                              identifier: "schedule.overview.search", action: { [weak self] in
+                guard let self, self.task == nil, self.repository.academicRequestContext == self.owner else { return }
+                self.navigationController?.pushViewController(self.makeCourseSearch(), animated: true)
+            }))
             rows.append(.menu("查看学期", icon: "calendar", value: period.name,
                 options: periods.indices.map { (String($0), periods[$0].name) }, selectedID: String(selected)) { [weak self, periods] id in
                     guard let self, self.task == nil, let index = Int(id), periods.indices.contains(index),

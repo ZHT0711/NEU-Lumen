@@ -9,6 +9,7 @@ runCourseCalendarFileTests()
 runScheduleTimelineTests()
 runSemesterSettingsTests()
 runTimetableCoverageTests()
+testTimetableCourseSearch()
 let calendar = Calendar.current
 let sunday = day("2026-09-27")
 let first = day("2026-09-28")

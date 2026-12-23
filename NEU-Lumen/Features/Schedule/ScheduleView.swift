@@ -96,6 +96,9 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
             daySwipes.append(swipe)
         }
         let settings = UIBarButtonItem(image: UIImage(systemName: "slider.horizontal.3"), menu: UIMenu(children: [
+            UIAction(title: "跨学期搜课", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
+                self?.showTermOverview(searching: true)
+            },
             UIAction(title: "学期总览与离线课表", image: UIImage(systemName: "calendar.badge.checkmark")) { [weak self] _ in
                 self?.showTermOverview()
             },
@@ -199,7 +202,7 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         showSheet(UIHostingController(rootView: picker), onDismiss: nil)
     }
 
-    private func showTermOverview() {
+    private func showTermOverview(searching: Bool = false) {
         guard active, presentedViewController == nil else { return }
         cancelJump()
         let epoch = environment.session.requestEpoch
@@ -213,23 +216,33 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
                 self.jumpTask = nil
                 self.jumpingTo = nil
                 self.render()
-                self.presentTermOverview(epoch: epoch)
+                self.presentTermOverview(epoch: epoch, searching: searching)
             }
-        } else { presentTermOverview(epoch: epoch) }
+        } else { presentTermOverview(epoch: epoch, searching: searching) }
     }
 
-    private func presentTermOverview(epoch: UUID) {
-        guard let overview = TimetableOverviewController(repository: repo, week: displayWeek, onSelect: { [weak self] date in
+    private func presentTermOverview(epoch: UUID, searching: Bool) {
+        guard let overview = TimetableOverviewController(repository: repo, week: displayWeek, onSelect: { [weak self] date, daily in
             guard let self, self.environment.session.requestEpoch == epoch else { return }
             self.closeSheet()
-            if let date { self.selectDay(date) }
+            guard let date else { return }
+            if daily { self.openCourseDay(date) }
+            else { self.selectDay(date) }
         }) else {
             let alert = UIAlertController(title: "暂时无法打开学期总览", message: "请确认当前账号已登录后再试。", preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "好", style: .default))
             present(alert, animated: true)
             return
         }
-        showSheet(UINavigationController(rootViewController: overview), onDismiss: nil)
+        let navigation = UINavigationController(rootViewController: overview)
+        if searching { navigation.setViewControllers([overview, overview.makeCourseSearch()], animated: false) }
+        showSheet(navigation, onDismiss: nil)
+    }
+
+    private func openCourseDay(_ date: Date) {
+        mode.selectedSegmentIndex = 1
+        selectDay(date)
+        mode.sendActions(for: .valueChanged)
     }
 
     private func cancelJump() {

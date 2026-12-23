@@ -20,7 +20,7 @@ class SchedulePerformanceTests(unittest.TestCase):
             'Core/Models/PlannerConflict.swift', 'Core/Models/CourseCalendarFile.swift',
             'Core/Models/TimetableSemester.swift', 'Core/Services/Semester.swift',
             'Core/Models/AcademicQueries.swift', 'Core/Models/ScheduleTimeline.swift',
-            'Core/Models/TimetableCoverage.swift',
+            'Core/Models/TimetableCoverage.swift', 'Core/Models/TimetableCourseSearch.swift',
         ]
         with tempfile.TemporaryDirectory(prefix='lumen-schedule-') as temporary:
             binary = Path(temporary) / 'schedule-tests'
@@ -32,6 +32,7 @@ class SchedulePerformanceTests(unittest.TestCase):
                             str(ROOT / 'Tests/SchedulePerformance/ScheduleTimelineTests.swift'),
                             str(ROOT / 'Tests/SchedulePerformance/SemesterSettingsTests.swift'),
                             str(ROOT / 'Tests/SchedulePerformance/TimetableCoverageTests.swift'),
+                            str(ROOT / 'Tests/SchedulePerformance/TimetableCourseSearchTests.swift'),
                             str(ROOT / 'Tests/SchedulePerformance/main.swift'), '-o', str(binary)], check=True)
             subprocess.run([str(binary)], check=True)
 
@@ -76,7 +77,8 @@ class SchedulePerformanceTests(unittest.TestCase):
                 'Core/Models/PortalModels.swift', 'Core/Models/CourseModels.swift',
                 'Core/Models/HolidayRules.swift', 'Core/Models/TimetableCoverage.swift',
                 'Core/Models/TimetableSemester.swift', 'Core/Services/Semester.swift',
-                'Core/Services/TimetableTerms.swift',
+                'Core/Services/TimetableTerms.swift', 'Core/Models/TimetableCourseSearch.swift',
+                'Core/Models/TimetableSearchInput.swift',
             ]
             subprocess.run([swift, '-swift-version', '5', '-warnings-as-errors', '-parse-as-library',
                             *[str(ROOT / 'NEU-Lumen' / path) for path in sources],

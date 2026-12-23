@@ -596,6 +596,11 @@ class UIPreviewTests(unittest.TestCase):
         schedule_ui = 'NEU-Lumen/Features/Schedule/ScheduleView.swift'
         self.assertIn('verifySemesterNavigation()', (destination / schedule_ui).read_text())
         self.assertNotIn('verifySemesterNavigation()', (root / schedule_ui).read_text())
+        search_ui = 'NEU-Lumen/Features/Schedule/TimetableCourseSearchController.swift'
+        self.assertIn('selectHistoricalCourse()', (destination / search_ui).read_text())
+        self.assertNotIn('selectHistoricalCourse()', (root / search_ui).read_text())
+        self.assertIn('await schedule.verifyCourseSearchNavigation()',
+                      (destination / 'NEU-Lumen/App/NEULumenApp.swift').read_text())
         self.assertIn('loadedForEpoch = session.requestEpoch', generated)
         self.assertIn('for key in weekCache.keys {', generated)
         self.assertIn('weekStates[key] = .loaded', generated)
