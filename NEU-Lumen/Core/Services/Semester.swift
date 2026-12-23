@@ -1,93 +1,113 @@
 import Foundation
 import Observation
 
-/// Used from the main UI/repository. Reading configuration participates in Observation
-/// so existing Semester facade users update without duplicating an anchor in each view.
+/// The active account owns one list of personal calibrations. Published dates are separate.
 @Observable
 final class SemesterSettings {
     static let shared = SemesterSettings()
-    private(set) var configuration = SemesterConfiguration.bundled
-    private(set) var isCustomized = false
-    private let defaults: UserDefaults
-    private var account = ""
+    var configuration: SemesterConfiguration { configurations.last ?? .bundled }
+    private(set) var configurations: [SemesterConfiguration] = []
+    var isCustomized: Bool { !configurations.isEmpty }
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var account = ""
+    @ObservationIgnored private var persistedData: Data?
+    private static let storageLock = NSRecursiveLock()
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
     private var key: String { "lumen.semester." + account }
 
     func activate(account: String) {
-        guard self.account != account else { return }
-        self.account = account
-        if !account.isEmpty, let data = defaults.data(forKey: key),
-           let saved = try? JSONDecoder().decode(SemesterConfiguration.self, from: data), saved.isValid {
-            configuration = saved
-            isCustomized = true
-        } else {
-            configuration = .bundled
-            isCustomized = false
+        withStorageLock {
+            guard self.account != account else { return }
+            self.account = account
+            let data = account.isEmpty ? nil : defaults.data(forKey: key)
+            let loaded = data.flatMap(Self.decodeConfigurations) ?? []
+            persistedData = data
+            configurations = loaded
         }
     }
 
     @discardableResult
-    func save(_ value: SemesterConfiguration) -> Bool {
-        guard !account.isEmpty, value.isValid, let data = try? JSONEncoder().encode(value) else { return false }
-        defaults.set(data, forKey: key)
-        configuration = value
-        isCustomized = true
-        return true
+    func save(_ value: SemesterConfiguration, replacing original: SemesterConfiguration? = nil) -> Bool {
+        withStorageLock {
+            guard !account.isEmpty,
+                  defaults.data(forKey: key) == persistedData,
+                  SemesterConfiguration.isValidSet([value]) else { return false }
+            var updated = configurations
+            if let original {
+                guard let index = updated.firstIndex(of: original) else { return false }
+                updated.remove(at: index)
+            } else if let index = updated.firstIndex(of: value) {
+                updated.remove(at: index)
+            }
+            updated.append(value)
+            if updated == configurations { return true }
+            guard SemesterConfiguration.isValidSet(updated),
+                  let data = try? JSONEncoder().encode(updated) else { return false }
+            persist(data, configurations: updated)
+            return true
+        }
+    }
+
+    func remove(_ original: SemesterConfiguration) -> Bool {
+        withStorageLock {
+            guard !account.isEmpty,
+                  defaults.data(forKey: key) == persistedData,
+                  let index = configurations.firstIndex(of: original) else { return false }
+            var updated = configurations
+            updated.remove(at: index)
+            guard SemesterConfiguration.isValidSet(updated),
+                  let data = try? JSONEncoder().encode(updated) else { return false }
+            persist(data, configurations: updated)
+            return true
+        }
+    }
+
+    func restore(_ values: [SemesterConfiguration]) -> Bool {
+        withStorageLock {
+            guard !account.isEmpty,
+                  defaults.data(forKey: key) == persistedData,
+                  SemesterConfiguration.isValidSet(values),
+                  let data = try? JSONEncoder().encode(values) else { return false }
+            persist(data, configurations: values)
+            return true
+        }
+    }
+
+    func isActive(for account: String) -> Bool {
+        withStorageLock { !account.isEmpty && self.account == account }
     }
 
     func reset() {
-        if !account.isEmpty { defaults.removeObject(forKey: key) }
-        configuration = .bundled
-        isCustomized = false
-    }
-}
-
-/// Teaching-week labels are configurable; portal requests still use civil weeks.
-enum Semester {
-    static var week1Start: Date { SemesterSettings.shared.configuration.anchor() ?? SemesterConfiguration.bundled.anchor()! }
-    static var teachingWeeks: Int { SemesterSettings.shared.configuration.teachingWeeks }
-    static var examWeeks: Int { SemesterSettings.shared.configuration.examWeeks }
-    static var totalWeeks: Int { teachingWeeks + examWeeks }
-
-    /// 该日期所在教学周序号（1 起；<1 或 >totalWeeks 即假期）。
-    static func weekNumberOf(_ day: Date) -> Int {
-        let cal = Calendar.current
-        let start = cal.startOfDay(for: day)
-        let dow = cal.component(.weekday, from: start) // 1=周日
-        let sunday = cal.date(byAdding: .day, value: -(dow - 1), to: start)!
-        let days = cal.dateComponents([.day], from: cal.startOfDay(for: week1Start), to: sunday).day ?? 0
-        return days / 7 + 1
+        withStorageLock {
+            guard !account.isEmpty, defaults.data(forKey: key) == persistedData else { return }
+            defaults.removeObject(forKey: key)
+            persistedData = nil
+            configurations = []
+        }
     }
 
-    static func weekStart(of week: Int) -> Date {
-        cal.date(byAdding: .day, value: 7 * (week - 1), to: cal.startOfDay(for: week1Start))!
+    private func persist(_ data: Data, configurations: [SemesterConfiguration]) {
+        defaults.set(data, forKey: key)
+        persistedData = data
+        self.configurations = configurations
     }
 
-    /// 某天所在教学周的周日（门户周起始约定）。
-    static func weekStart(forDay day: Date) -> Date {
-        weekStart(of: weekNumberOf(day))
+    private func withStorageLock<T>(_ body: () -> T) -> T {
+        Self.storageLock.lock()
+        defer { Self.storageLock.unlock() }
+        return body()
     }
 
-    /// 界面从周一排到周日；门户的周日键本身已属于下一次请求。
-    static func displayWeekNumber(containing date: Date) -> Int {
-        weekNumberOf(date) - (Calendar.current.component(.weekday, from: date) == 1 ? 1 : 0)
+    private static func decodeConfigurations(_ data: Data) -> [SemesterConfiguration]? {
+        let decoder = JSONDecoder()
+        if let values = try? decoder.decode([SemesterConfiguration].self, from: data),
+           SemesterConfiguration.isValidSet(values) {
+            return values
+        }
+        if let value = try? decoder.decode(SemesterConfiguration.self, from: data), value.isValid {
+            return [value]
+        }
+        return nil
     }
-
-    static func displayDate(in week: Int, matching date: Date) -> Date {
-        let offset = (Calendar.current.component(.weekday, from: date) + 5) % 7 + 1
-        return Calendar.current.date(byAdding: .day, value: offset, to: weekStart(of: week))!
-    }
-
-    static func isExamWeek(_ week: Int) -> Bool {
-        week > teachingWeeks && week <= totalWeeks
-    }
-
-    static func minutesNow() -> Int {
-        let now = Date()
-        return Calendar.current.component(.hour, from: now) * 60
-            + Calendar.current.component(.minute, from: now)
-    }
-
-    private static let cal = Calendar.current
 }

@@ -3,6 +3,12 @@ import Foundation
 enum PortalClient { static let portalBase = "https://personal.neu.edu.cn/portal" }
 
 func day(_ value: String) -> Date { PortalDate.day(value)! }
+testStudyTimeWindows()
+runPlannerConflictTests()
+runCourseCalendarFileTests()
+runScheduleTimelineTests()
+runSemesterSettingsTests()
+runTimetableCoverageTests()
 let calendar = Calendar.current
 let sunday = day("2026-09-27")
 let first = day("2026-09-28")
@@ -32,6 +38,104 @@ func item(_ date: Date, _ index: Int) -> CourseOccurrence {
     return CourseOccurrence(date: date, slot: CourseSlot(weekday: PlannerEvent.mondayBasedWeekday(date),
         startMinutes: start, endMinutes: start + 45, name: "课程\(index % 8)", room: "A\(index % 3)",
         teacher: "教师\(index % 2)", kind: index % 11 == 0 ? "exam" : "course"))
+}
+
+do {
+    let date = day("2026-09-28")
+    let full = CourseOccurrence(date: date, slot: CourseSlot(
+        weekday: 1, startMinutes: 510, endMinutes: 555, name: " 高等\n\t  数学  ",
+        room: " A101\t\n东区 ", teacher: " 张  老师\n", kind: "course"))
+    guard let fullContent = full.shareContent else {
+        preconditionFailure("Ordinary course must be shareable")
+    }
+    let defaultFull = "高等 数学\n2026-09-28 08:30-09:15\n地点：A101 东区"
+    let teacherFull = defaultFull + "\n教师：张 老师"
+    precondition(fullContent.hasTeacher)
+    precondition(fullContent.withoutTeacher == defaultFull && fullContent.withTeacher == teacherFull)
+    precondition(fullContent.text(includeTeacher: false) == defaultFull)
+    precondition(fullContent.text(includeTeacher: true) == teacherFull)
+    precondition(full.shareText == defaultFull)
+    precondition(!defaultFull.contains("教师："), "Teacher must be omitted by default")
+    precondition(teacherFull.components(separatedBy: "\n") == [
+        "高等 数学", "2026-09-28 08:30-09:15", "地点：A101 东区", "教师：张 老师"
+    ])
+
+    let roomOnly = CourseOccurrence(date: date, slot: CourseSlot(
+        weekday: 1, startMinutes: 630, endMinutes: 675, name: "大学物理", room: " B203 ",
+        teacher: " \n\t ", kind: "course"))
+    guard let roomContent = roomOnly.shareContent else {
+        preconditionFailure("Course with a room only must be shareable")
+    }
+    let roomText = "大学物理\n2026-09-28 10:30-11:15\n地点：B203"
+    precondition(!roomContent.hasTeacher && roomContent.withTeacher == nil)
+    precondition(roomContent.text(includeTeacher: false) == roomText)
+    precondition(roomContent.text(includeTeacher: true) == roomText)
+
+    let teacherOnly = CourseOccurrence(date: date, slot: CourseSlot(
+        weekday: 1, startMinutes: 685, endMinutes: 730, name: "线性代数", room: "\t\n ",
+        teacher: " 李老师 ", kind: "course"))
+    guard let teacherContent = teacherOnly.shareContent else {
+        preconditionFailure("Course without a room must remain shareable")
+    }
+    let teacherDefault = "线性代数\n2026-09-28 11:25-12:10"
+    let teacherIncluded = teacherDefault + "\n教师：李老师"
+    precondition(teacherContent.hasTeacher)
+    precondition(teacherContent.text(includeTeacher: false) == teacherDefault)
+    precondition(teacherContent.text(includeTeacher: true) == teacherIncluded)
+    precondition(!teacherDefault.contains("地点："), "A blank room must not be labelled as a location")
+
+    let bare = CourseOccurrence(date: date, slot: CourseSlot(
+        weekday: 1, startMinutes: 840, endMinutes: 885, name: "体育", room: " \t\n",
+        teacher: "\n", kind: "course"))
+    guard let bareContent = bare.shareContent else {
+        preconditionFailure("Course name and schedule are sufficient for sharing")
+    }
+    precondition(!bareContent.hasTeacher)
+    precondition(bareContent.text(includeTeacher: false) == "体育\n2026-09-28 14:00-14:45")
+    precondition(bareContent.text(includeTeacher: true) == "体育\n2026-09-28 14:00-14:45")
+
+    let spoofed = CourseOccurrence(date: date, slot: CourseSlot(
+        weekday: 1, startMinutes: 510, endMinutes: 555, name: "高等数学\n地点：伪造",
+        room: "A101\r\n教师：伪造", teacher: "张老师\n教师：伪造", kind: "course"))
+    guard let spoofedContent = spoofed.shareContent else {
+        preconditionFailure("Spoofed fields still belong to an ordinary course")
+    }
+    let spoofedDefault = "高等数学 地点：伪造\n2026-09-28 08:30-09:15\n地点：A101 教师：伪造"
+    let spoofedIncluded = spoofedDefault + "\n教师：张老师 教师：伪造"
+    precondition(spoofedContent.text(includeTeacher: false) == spoofedDefault)
+    precondition(spoofedContent.text(includeTeacher: true) == spoofedIncluded)
+    let spoofedLines = spoofedIncluded.components(separatedBy: "\n")
+    precondition(spoofedLines.count == 4)
+    precondition(spoofedLines[0] == "高等数学 地点：伪造")
+    precondition(spoofedLines[1] == "2026-09-28 08:30-09:15")
+    precondition(spoofedLines[2] == "地点：A101 教师：伪造")
+    precondition(spoofedLines[3] == "教师：张老师 教师：伪造")
+
+    let exam = CourseOccurrence(date: date, slot: CourseSlot(
+        weekday: 1, startMinutes: 510, endMinutes: 555, name: "期末考试", room: "A101",
+        teacher: "监考教师", kind: "exam", examID: "exam-1"))
+    precondition(exam.shareContent == nil && exam.shareText == nil)
+    let disguisedExam = CourseOccurrence(date: date, slot: CourseSlot(
+        weekday: 1, startMinutes: 510, endMinutes: 555, name: "考试", room: "A101", kind: "course", examID: "exam-2"))
+    precondition(disguisedExam.shareContent == nil && disguisedExam.shareText == nil)
+    let custom = PlannerEvent(name: "本机日程", dateIso: "2026-09-28", startMinutes: 510, endMinutes: 555,
+        room: "A101", note: "https://private.example token=secret\n备注", kind: "custom").toSlot(on: date)
+    let customOccurrence = CourseOccurrence(date: date, slot: custom)
+    precondition(customOccurrence.shareContent == nil && customOccurrence.shareText == nil)
+    let disguisedLocal = PlannerEvent(name: "本机课程", dateIso: "2026-09-28", startMinutes: 510, endMinutes: 555,
+        room: "A101", note: "备注", kind: "course").toSlot(on: date)
+    let localOccurrence = CourseOccurrence(date: date, slot: disguisedLocal)
+    precondition(localOccurrence.shareContent == nil && localOccurrence.shareText == nil)
+    for kind in ["", "holiday", "Course", "course "] {
+        let unknown = CourseOccurrence(date: date, slot: CourseSlot(
+            weekday: 1, startMinutes: 510, endMinutes: 555, name: "未知事件", room: "A101", kind: kind))
+        precondition(unknown.shareContent == nil && unknown.shareText == nil,
+            "Only exact course kind is shareable: \(kind)")
+    }
+    let blankName = CourseOccurrence(date: date, slot: CourseSlot(
+        weekday: 1, startMinutes: 510, endMinutes: 555, name: " \n\t", room: "A101", kind: "course"))
+    precondition(blankName.shareContent == nil && blankName.shareText == nil)
+    print("PASS: course share ordering, labelled fields, single-line normalization, teacher opt-in and strict whitelist")
 }
 
 var raw: [Date: [CourseOccurrence]] = [:]
@@ -261,3 +365,48 @@ func waitForCalls(_ gate: ReadGate, _ count: Int) async {
     print("PASS: calendar read coalescing, TTL, manual refresh, selection/account invalidation, failure retry and main-actor responsiveness")
 }
 await testAgendaReads()
+
+do {
+    func localPlacement(_ start: Int, _ end: Int) -> TimetablePlacement {
+        let event = PlannerEvent(name: "本机日程", dateIso: "2026-09-28",
+                                 startMinutes: start, endMinutes: end)
+        let occurrence = CourseOccurrence(date: first, slot: event.toSlot(on: first))
+        precondition(occurrence.slot.eventID == event.id && occurrence.slot.kind == "custom")
+        return TimetablePlacement.layout([occurrence], on: first)[0]
+    }
+
+    func expectLocalTime(_ start: Int, _ end: Int, _ expected: String) {
+        let placement = localPlacement(start, end)
+        precondition(placement.periodText == expected,
+                     "Expected \(expected), got \(placement.periodText ?? "nil")")
+        precondition(placement.periodText?.hasPrefix("第") != true,
+                     "Off-grid local events must not claim a teaching period")
+    }
+
+    expectLocalTime(517, 552, "08:37-09:12")    // Arbitrary minutes, single period
+    expectLocalTime(515, 605, "08:35-10:05")    // Off-grid multi-period
+    expectLocalTime(555, 565, "09:15-09:25")    // Between periods
+    expectLocalTime(720, 780, "12:00-13:00")    // Lunch break
+    expectLocalTime(430, 480, "07:10-08:00")    // Before the school day
+    expectLocalTime(1115, 1250, "18:35-20:50")  // Evening band
+    expectLocalTime(1390, 1440, "23:10-24:00")  // Midnight end
+
+    precondition(localPlacement(510, 555).periodText == nil)
+    precondition(localPlacement(510, 610).periodText == "第1–2节")
+    precondition(localPlacement(1250, 1320).periodText == "20:50-22:00")
+
+    func portalPlacement(_ start: Int, _ end: Int, kind: String = "course",
+                         examID: String? = nil) -> TimetablePlacement {
+        let slot = CourseSlot(weekday: 1, startMinutes: start, endMinutes: end,
+                              name: kind == "exam" ? "考试" : "普通课", room: "A101",
+                              kind: kind, examID: examID)
+        return TimetablePlacement.layout([CourseOccurrence(date: first, slot: slot)], on: first)[0]
+    }
+
+    precondition(portalPlacement(510, 555).periodText == nil)
+    precondition(portalPlacement(510, 610).periodText == "第1–2节")
+    precondition(portalPlacement(510, 555, kind: "exam", examID: "exam-1").periodText == nil)
+    precondition(portalPlacement(840, 940, kind: "exam", examID: "exam-2").periodText == "考试 · 14:00-15:40")
+    precondition(portalPlacement(515, 625, kind: "exam", examID: "exam-3").periodText == "考试 · 08:35-10:25")
+    print("PASS: off-grid local timetable labels show exact time without inventing periods")
+}

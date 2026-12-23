@@ -48,6 +48,14 @@ struct CourseSlot: Codable, Hashable {
 
     var hasUnpublishedExamEnd: Bool { examID != nil && startMinutes == endMinutes }
 
+    /// Midnight may be expressed as 00:00 on the following day or 24:00 on this one.
+    /// A missing exam end is not an interval and is handled separately by each caller.
+    var resolvedEndMinutes: Int? {
+        guard (0..<1440).contains(startMinutes), (0...2880).contains(endMinutes), endMinutes != startMinutes else { return nil }
+        let end = endMinutes < startMinutes ? endMinutes + 1440 : endMinutes
+        return end - startMinutes <= 1440 ? end : nil
+    }
+
     var timeText: String {
         if hasUnpublishedExamEnd { return TimetableClock.hm(startMinutes) + " 开始 · 结束待公布" }
         return String(format: "%02d:%02d-%02d:%02d", startMinutes / 60, startMinutes % 60, endMinutes / 60, endMinutes % 60)
@@ -68,6 +76,53 @@ struct CourseOccurrence: Identifiable, Hashable {
         guard cal.isDateInToday(date) else { return false }
         let minutes = cal.component(.hour, from: Date()) * 60 + cal.component(.minute, from: Date())
         return minutes >= slot.startMinutes && minutes < slot.endMinutes
+    }
+
+    struct ShareContent: Equatable {
+        let withoutTeacher: String
+        let withTeacher: String?
+
+        var hasTeacher: Bool { withTeacher != nil }
+
+        func text(includeTeacher: Bool) -> String {
+            includeTeacher ? (withTeacher ?? withoutTeacher) : withoutTeacher
+        }
+    }
+
+    /// 普通课程的白名单分享内容；考试、本机日程和未知类型不提供分享。
+    var shareContent: ShareContent? {
+        guard slot.kind == "course", slot.eventID == nil, slot.examID == nil,
+              let end = slot.resolvedEndMinutes else { return nil }
+        let name = Self.shareLine(slot.name)
+        guard !name.isEmpty else { return nil }
+        let endText = (end >= 1440 ? "次日 " : "") + TimetableClock.hm(end % 1440)
+        var lines = [name, "\(PortalDate.isoDay(date)) \(TimetableClock.hm(slot.startMinutes))-\(endText)"]
+        let room = Self.shareLine(slot.room)
+        if !room.isEmpty { lines.append("地点：\(room)") }
+        let withoutTeacher = lines.joined(separator: "\n")
+        let teacher = Self.shareLine(slot.teacher)
+        guard !teacher.isEmpty else {
+            return ShareContent(withoutTeacher: withoutTeacher, withTeacher: nil)
+        }
+        lines.append("教师：\(teacher)")
+        return ShareContent(withoutTeacher: withoutTeacher, withTeacher: lines.joined(separator: "\n"))
+    }
+
+    /// 默认不含教师；含教师的文本只由用户在分享确认页显式选择。
+    var shareText: String? { shareContent?.text(includeTeacher: false) }
+
+    static func shareLine(_ value: String) -> String {
+        var result = ""
+        var pendingSpace = false
+        for scalar in value.unicodeScalars {
+            if scalar.properties.isWhitespace {
+                if !result.isEmpty { pendingSpace = true }
+            } else if scalar.properties.generalCategory != .control {
+                if pendingSpace { result.append(" "); pendingSpace = false }
+                result.unicodeScalars.append(scalar)
+            }
+        }
+        return result
     }
 }
 
@@ -139,6 +194,13 @@ struct TimetablePlacement: Identifiable {
     var periodCount: Int { lastPeriod - firstPeriod + 1 }
     var periodText: String? {
         let slot = occurrence.slot
+        let isLocalEvent = slot.eventID != nil || slot.kind == "custom"
+        let alignsToTeachingPeriod = firstPeriod >= 1 && lastPeriod >= firstPeriod &&
+            lastPeriod <= TimetableClock.teachingPeriodCount &&
+            TimetableClock.periodStarts[firstPeriod - 1] == slot.startMinutes &&
+            TimetableClock.periodEnds[lastPeriod - 1] == slot.endMinutes
+        // 本机日程可落在任意分钟；只有精确对齐真实节次时才使用节次标签。
+        if isLocalEvent && !alignsToTeachingPeriod { return slot.timeText }
         // The evening band has no teaching period number. Its actual time may
         // start later than the band and cannot be inferred from the grid.
         if periodCount == 1 {

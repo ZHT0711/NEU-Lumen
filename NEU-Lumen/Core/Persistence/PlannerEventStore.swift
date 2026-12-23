@@ -6,7 +6,7 @@ import Observation
 @MainActor
 @Observable
 final class PlannerEventStore {
-    enum SaveResult { case saved, storageUnavailable, sessionChanged }
+    enum SaveResult { case saved, storageUnavailable, sessionChanged, eventChanged }
 
     private let root: URL?
     private var owner: String?
@@ -58,8 +58,31 @@ final class PlannerEventStore {
         catch { return false }
     }
 
-    func remove(id: String) {
-        try? restore(events.filter { $0.id != id })
+    func replace(_ original: PlannerEvent, with updated: PlannerEvent) -> SaveResult {
+        let matches = events.indices.filter { events[$0].id == original.id }
+        guard matches.count == 1, let index = matches.first,
+              events[index] == original,
+              updated.id == original.id,
+              Self.isEditableCustom(original),
+              Self.isEditableCustom(updated),
+              Self.hasValidTime(updated)
+        else { return .eventChanged }
+        var next = events
+        next[index] = updated
+        do {
+            try restore(next)
+            return .saved
+        } catch {
+            return .storageUnavailable
+        }
+    }
+
+    @discardableResult
+    func remove(id: String) -> Bool {
+        let matches = events.filter { $0.id == id }
+        guard matches.count == 1, let event = matches.first, Self.isEditableCustom(event) else { return false }
+        do { try restore(events.filter { $0.id != id }); return true }
+        catch { return false }
     }
 
     func restore(_ updated: [PlannerEvent]) throws {
@@ -86,6 +109,18 @@ final class PlannerEventStore {
                   cal.isDate(date, inSameDayAs: day) else { return nil }
             return CourseOccurrence(date: date, slot: event.toSlot())
         }
+    }
+
+    private static func isEditableCustom(_ event: PlannerEvent) -> Bool {
+        !event.id.isEmpty && event.kind == "custom" && event.deletable
+    }
+
+    private static func hasValidTime(_ event: PlannerEvent) -> Bool {
+        guard event.dateIso.utf8.count == 10,
+              let date = PortalDate.day(event.dateIso),
+              PortalDate.isoDay(date) == event.dateIso,
+              (0..<1440).contains(event.startMinutes) else { return false }
+        return ((event.startMinutes + 1)...1440).contains(event.endMinutes)
     }
 
     private func write(_ events: [PlannerEvent]) throws {

@@ -15,6 +15,7 @@ final class PortalRepository: Sendable {
     let planner = PlannerEventStore()
     let favorites = ServiceFavorites()
     let holidays = HolidayStore()
+    let semesterSettings: SemesterSettings
     let systemCalendar = SystemCalendarBridge()
     let intelligence = CampusIntelligenceStore()
     private(set) var intelligenceAssignments: [IntelligenceAssignmentFact] = []
@@ -51,11 +52,13 @@ final class PortalRepository: Sendable {
     private var weekContentRevisions: [Date: Int] = [:]
     @ObservationIgnored private let scheduleSnapshots = ScheduleWeekCache()
     @ObservationIgnored private var savedTimetable = CampusScheduleCacheStore.Snapshot()
+    private var savedTimetableRevision = 0
     private(set) var scheduleCacheWarning: String?
     private var weekUpdatedAt: [Date: Date] = [:]
     private(set) var weekStates: [Date: LoadState] = [:]
     private var weekTasks: [Date: Task<Void, Never>] = [:]
     private var weekRequests: [Date: UUID] = [:]
+    @ObservationIgnored private var weekReaders: [Date: [UUID: Set<String>]] = [:]
     // Compatibility for fixture callers; views use displayWeekState(starting:).
     private(set) var weekState: LoadState = .idle
     @ObservationIgnored private var homeTask: Task<Void, Never>?
@@ -219,10 +222,26 @@ final class PortalRepository: Sendable {
     }
     /// Bind a presented editor to the account and session that opened it, not the one active at Save.
     func plannerEventWriter() -> ((PlannerEvent) -> PlannerEventStore.SaveResult)? {
+        plannerWriter(replacing: nil)
+    }
+
+    /// Consult only the existing session's snapshot. Editing a date never triggers a new sync.
+    func plannerConflictCheck() -> (PlannerEvent) -> [String] {
+        let context = requestContext
+        return { [weak self] event in
+            guard let self, let context, self.isCurrent(context), let date = PortalDate.day(event.dateIso) else { return [] }
+            let sunday = Semester.weekStart(of: Semester.displayWeekNumber(containing: date))
+            return PlannerConflict.matches(event, courses: self.displayWeekOccurrences(starting: sunday),
+                                           system: self.systemCalendar.agenda)
+        }
+    }
+
+    func plannerWriter(replacing original: PlannerEvent?) -> ((PlannerEvent) -> PlannerEventStore.SaveResult)? {
         guard let context = requestContext else { return nil }
         return { [weak self] event in
             guard let self, self.isCurrent(context) else { return .sessionChanged }
             guard self.planner.isActive(for: context.account) else { return .storageUnavailable }
+            if let original { return self.planner.replace(original, with: event) }
             return self.planner.add(event) ? .saved : .storageUnavailable
         }
     }
@@ -243,8 +262,9 @@ final class PortalRepository: Sendable {
     private var appsRequestID = UUID()
     private var appsUpdatedAt: Date?
 
-    init(session: SessionStore) {
+    init(session: SessionStore, semesterSettings: SemesterSettings = .shared) {
         self.session = session
+        self.semesterSettings = semesterSettings
         session.onSessionScopeInvalidated = { [weak self] in
             self?.planner.activate(account: nil)
             self?.moocTask?.cancel()
@@ -364,6 +384,7 @@ final class PortalRepository: Sendable {
         for task in weekTasks.values { task.cancel() }
         weekTasks.removeAll()
         weekRequests.removeAll()
+        weekReaders.removeAll()
         weekStates.removeAll()
         gradesCache = nil
         gradesUpdatedAt = nil
@@ -422,7 +443,7 @@ final class PortalRepository: Sendable {
         favorites.activate(account: sid, apps: apps)
         holidays.activate(account: sid)
         systemCalendar.activate(account: sid)
-        SemesterSettings.shared.activate(account: sid)
+        semesterSettings.activate(account: sid)
         loadedForSID = sid
         loadedForEpoch = epoch
         if !sid.isEmpty, let saved = CampusScheduleCacheStore(account: sid).load() {
@@ -536,6 +557,7 @@ final class PortalRepository: Sendable {
         walletAccessID = UUID(); walletAccessTask?.cancel(); walletAccessTask = nil
         for (week, state) in weekStates where interrupted(state) {
             weekRequests[week] = UUID()
+            weekReaders[week] = nil
             weekTasks.removeValue(forKey: week)?.cancel()
             work.append(Task { await self.loadWeek(containing: week, force: true) })
         }
@@ -750,19 +772,27 @@ final class PortalRepository: Sendable {
 
     /// 拉取某天所在教学周；命中缓存直接返回，不重复请求教务。
     /// 同一周已有在途加载时等待其完成，避免快速翻周时请求被吞掉。
-    func loadWeek(containing date: Date, force: Bool = false) async {
+    func loadWeek(containing date: Date, force: Bool = false, keeping protected: Set<String> = []) async {
+        let epoch = session.requestEpoch
         await ensureLoadedForCurrentUser()
-        guard let context = requestContext, !Task.isCancelled else { return }
+        guard let context = requestContext, context.epoch == epoch, !Task.isCancelled else { return }
         let weekStart = LiveActivityDataPolicy.portalWeekStart(for: date)
-        if let task = weekTasks[weekStart] { await task.value; return }
+        if let task = weekTasks[weekStart], !task.isCancelled, let request = weekRequests[weekStart] {
+            await waitForWeek(task, week: weekStart, request: request, keeping: protected)
+            return
+        }
         if !force, weekCache[weekStart] != nil { return }
         let request = UUID()
         weekRequests[weekStart] = request
+        weekReaders[weekStart] = [:]
         let previousState = weekStates[weekStart] ?? .idle
         weekStates[weekStart] = .loading
         let task = Task { @MainActor in
             defer {
-                if self.isCurrent(context), self.weekRequests[weekStart] == request { self.weekTasks[weekStart] = nil }
+                if self.isCurrent(context), self.weekRequests[weekStart] == request {
+                    self.weekTasks[weekStart] = nil
+                    self.weekReaders[weekStart] = nil
+                }
             }
             do {
                 let list = try await self.withRecovery { try await self.session.client.fetchWeek(anyDayInWeek: date) }
@@ -787,7 +817,23 @@ final class PortalRepository: Sendable {
             }
         }
         weekTasks[weekStart] = task
-        await task.value
+        await waitForWeek(task, week: weekStart, request: request, keeping: protected)
+    }
+
+    /// The overview, home page and timetable may all be waiting on one request.
+    /// Stop the underlying read only after its final consumer has cancelled.
+    private func waitForWeek(_ task: Task<Void, Never>, week: Date, request: UUID, keeping keys: Set<String>) async {
+        let reader = UUID()
+        weekReaders[week, default: [:]][reader] = keys
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            Task { @MainActor in
+                guard self.weekRequests[week] == request else { return }
+                self.weekReaders[week]?[reader] = nil
+                if self.weekReaders[week]?.isEmpty == true { task.cancel() }
+            }
+        }
     }
 
     /// 某教学周（周日开始）的门户事件；无缓存返回 nil。
@@ -803,7 +849,7 @@ final class PortalRepository: Sendable {
     }
 
     func loadTimetable(starting sunday: Date, force: Bool = false) async {
-        async let exams: Void = loadScheduleExams(force: force)
+        async let exams: Void = loadTimetableTerms(week: Semester.weekNumberOf(sunday), force: force)
         await loadDisplayWeek(starting: sunday, force: force)
         await exams
     }
@@ -819,9 +865,46 @@ final class PortalRepository: Sendable {
     private func saveTimetableWeek(_ week: Date, occurrences: [CourseOccurrence]) {
         guard let date = weekUpdatedAt[week] else { return }
         savedTimetable.weeks[PortalDate.isoDay(week)] = .init(updatedAt: date, occurrences: occurrences)
-        let oldest = savedTimetable.weeks.sorted { $0.value.updatedAt < $1.value.updatedAt }
-            .prefix(max(0, savedTimetable.weeks.count - 32))
-        for entry in oldest { savedTimetable.weeks.removeValue(forKey: entry.key) }
+        let protected = Set(weekReaders.values.flatMap { $0.values.flatMap { $0 } })
+        let oldest = TimetableCoverage.evictions(in: savedTimetable.weeks.mapValues(\.updatedAt), keeping: protected)
+        for key in oldest { savedTimetable.weeks.removeValue(forKey: key) }
+        persistTimetable()
+    }
+
+    func timetableCoverage(for weeks: ClosedRange<Int>) -> TimetableCoverage? {
+        _ = savedTimetableRevision
+        guard requestContext != nil, scheduleCacheWarning == nil else { return nil }
+        return TimetableCoverage(weeks: weeks, replacements: holidays.replacementDates,
+                                 saved: savedTimetable.weeks.mapValues(\.updatedAt))
+    }
+
+    var savedTimetableCalendars: [ScheduleTimeline.SavedCalendar] {
+        guard requestContext != nil, let saved = savedTimetable.calendars else { return [] }
+        return saved.keys.sorted().compactMap { code in
+            academicPayload(for: .calendar(code)) == nil ? saved[code] : nil
+        }
+    }
+
+    /// Persist only validated navigation dates, never a cached authorization list.
+    private func updateTimetableCalendars(_ payload: AcademicQueryPayload) {
+        var saved = savedTimetable.calendars ?? [:]
+        switch payload {
+        case .terms(let terms):
+            let authorized = Set(terms.map(\.code))
+            saved = saved.filter { authorized.contains($0.key) }
+        case .calendar(let calendar):
+            let code = calendar.termCode
+            guard let term = academicTerms.first(where: { $0.code == code }) else { return }
+            if let start = calendar.startDate, let end = calendar.endDate,
+               ScheduleTimeline.Period(term: term, calendar: calendar) != nil {
+                saved[code] = .init(name: term.name, startDate: start, endDate: end)
+            } else {
+                saved[code] = nil
+            }
+        default: return
+        }
+        guard saved != (savedTimetable.calendars ?? [:]) else { return }
+        savedTimetable.calendars = saved
         persistTimetable()
     }
 
@@ -829,6 +912,7 @@ final class PortalRepository: Sendable {
         guard let context = requestContext else { return }
         do {
             try CampusScheduleCacheStore(account: context.account).save(savedTimetable)
+            savedTimetableRevision &+= 1
             scheduleCacheWarning = nil
         } catch {
             scheduleCacheWarning = "本次课表未能保存到本机，离线时会显示上次保存的安排。"
@@ -960,11 +1044,11 @@ final class PortalRepository: Sendable {
         let calendar = Calendar.current
         let first = calendar.date(byAdding: .day, value: 1, to: sunday)!
         let end = calendar.date(byAdding: .day, value: 8, to: sunday)!
-        let currentTerm = timetableExamTerm?.code
+        let visibleTerms = Set(timetableExamCodes(week: Semester.weekNumberOf(sunday)))
         return academicExamCache.flatMap { term, exams in
             exams.filter { exam in
                 guard exam.start == nil else { return false }
-                guard let date = PortalDate.day(String(exam.dateText.prefix(10))) else { return term == currentTerm }
+                guard let date = PortalDate.day(String(exam.dateText.prefix(10))) else { return visibleTerms.contains(term) }
                 return (first..<end).contains(date)
             }
         }.sorted { ($0.dateText, $0.id) < ($1.dateText, $1.id) }
@@ -1577,6 +1661,7 @@ final class PortalRepository: Sendable {
                 try Task.checkCancellation()
                 guard self.isCurrent(context), self.academicRequests[key] == request else { return }
                 self.academicCache[key] = value
+                self.updateTimetableCalendars(value)
                 self.academicDates[key] = Date()
                 self.academicWarnings[key] = nil
                 self.academicStates[key] = .loaded
@@ -2027,8 +2112,7 @@ final class PortalRepository: Sendable {
             expirations.append(cal.dateInterval(of: .minute, for: now)?.end ?? now.addingTimeInterval(60))
         }
         if keys.contains("week") {
-            let week = Semester.displayWeekNumber(containing: now)
-            values["week"] = (1...Semester.totalWeeks).contains(week) ? "第\(week)周" : "非教学周"
+            values["week"] = timetableWeekLabel(week: Semester.displayWeekNumber(containing: now)).compact
         }
         if !keys.isDisjoint(with: ["date", "week"]) {
             expirations.append(cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!)
@@ -2129,7 +2213,8 @@ final class PortalRepository: Sendable {
             let room = next.occurrence.slot.room.isEmpty ? "地点未读取" : next.occurrence.slot.room
             let partial = !schedule.portalLoaded ? " · 课表未完整读取" : ""
             let note = planner.events.first { $0.id == next.occurrence.slot.eventID }?.note
-            var details = schedule.expandedDetails(for: next, at: now, note: note)
+            let week = Semester.displayWeekNumber(containing: next.occurrence.date)
+            var details = schedule.expandedDetails(for: next, at: now, note: note, weekLabel: timetableWeekLabel(week: week).compact)
             if !local && !schedule.portalLoaded, let row = detail("来源", "课表尚未完整读取") { details.insert(row, at: 0) }
             return content(next.occurrence.slot.name, subtitle: "\(room) · \(date)\(partial)",
                 value: "", updatedAt: readAt ?? .distantPast,
@@ -2272,17 +2357,32 @@ extension PortalRepository {
     var latestReminderWeekUpdate: Date? { weekUpdatedAt.values.max() }
 
     func loadAcademicServices(force: Bool = false) async {
+        let epoch = session.requestEpoch
         await ensureLoadedForCurrentUser()
-        guard let context = requestContext, let account = session.user?.sid, !account.isEmpty, !Task.isCancelled else { return }
+        guard session.requestEpoch == epoch, let context = requestContext, !Task.isCancelled else { return }
+        guard let account = session.user?.sid, !account.isEmpty else {
+            academicServicesRequest = UUID()
+            academicServices = []
+            let message = "当前账号未提供学号，无法读取教务目录。"
+            academicServicesError = message
+            academicServicesState = .failed(message)
+            return
+        }
         if !force, academicServicesState == .loaded || academicServicesState == .loading { return }
         let token = UUID(); academicServicesRequest = token; academicServicesState = .loading; academicServicesError = nil
+        defer {
+            // A cancelled read can also return a value. Never strand a later page in .loading.
+            if isCurrent(context), academicServicesRequest == token, academicServicesState == .loading {
+                academicServicesState = academicServices.isEmpty ? .idle : .loaded
+            }
+        }
         do {
             let result = try await withRecovery { try await self.session.client.fetchAcademicServiceDirectory(expectedAccount: account) }
             guard isCurrent(context), academicServicesRequest == token, !Task.isCancelled else { return }
             academicServices = result; academicServicesState = .loaded
         } catch {
             guard isCurrent(context), academicServicesRequest == token else { return }
-            if NetworkError.isCancellation(error) { academicServicesState = academicServices.isEmpty ? .idle : .loaded; return }
+            if Task.isCancelled || NetworkError.isCancellation(error) { return }
             academicServicesError = NetworkError.from(error).message
             academicServicesState = academicServices.isEmpty ? .failed(academicServicesError!) : .loaded
         }

@@ -10,7 +10,7 @@ struct ScheduleView: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UINavigationController {
         sceneState.phase = phase
-        let navigation = UINavigationController(rootViewController: CampusScheduleController(environment: environment, sceneState: sceneState))
+        let navigation = CampusNavigationController(rootViewController: CampusScheduleController(environment: environment, sceneState: sceneState))
         navigation.navigationBar.tintColor = AppTheme.interactiveTint
         return navigation
     }
@@ -29,7 +29,12 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
     private let sceneState: CampusSceneState
     private let tabScrollActivity: TabBarScrollActivity?
     private var active = false
-    private var weekOffset = 0
+    // A nil focus follows today. Once the user navigates, keep the civil date
+    // even when Monday arrives or a different semester is calibrated.
+    private var weekOffset: Int {
+        get { displayWeek - currentWeekNumber }
+        set { focusedDay = Semester.displayDate(in: currentWeekNumber + newValue, matching: focusedDay ?? Date()) }
+    }
     private let mode = UISegmentedControl(items: ["周课表", "日课表"])
     private var isDaily: Bool { mode.selectedSegmentIndex == 1 }
     private var focusedDay: Date?
@@ -39,12 +44,15 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
     private var observedSunday: Date?
     private var sceneActive = false
     private var weekTask: Task<Void, Never>?
+    private var jumpTask: Task<Void, Never>?
+    private var jumpingTo: String?
+    private var clockTask: Task<Void, Never>?
     private var calendarChangeTask: Task<Void, Never>?
     private var afterDismissal: (() -> Void)?
     private var repo: PortalRepository { environment.repository }
     private var currentWeekNumber: Int { Semester.displayWeekNumber(containing: Date()) }
-    private var displayWeek: Int { currentWeekNumber + weekOffset }
-    private var selectedDate: Date { Semester.displayDate(in: displayWeek, matching: focusedDay ?? Date()) }
+    private var displayWeek: Int { Semester.displayWeekNumber(containing: selectedDate) }
+    private var selectedDate: Date { Calendar.current.startOfDay(for: focusedDay ?? Date()) }
     private var weekStartSunday: Date { Semester.weekStart(of: displayWeek) }
     private var weekDates: [Date] {
         (1...7).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: weekStartSunday) }
@@ -61,6 +69,8 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
 
     deinit {
         weekTask?.cancel()
+        jumpTask?.cancel()
+        clockTask?.cancel()
         calendarChangeTask?.cancel()
     }
 
@@ -73,6 +83,7 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         mode.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.daySwipes.forEach { $0.isEnabled = self.isDaily }
+            self.updateClock()
             self.render()
             self.scrollToSchedule()
         }, for: .valueChanged)
@@ -85,11 +96,23 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
             daySwipes.append(swipe)
         }
         let settings = UIBarButtonItem(image: UIImage(systemName: "slider.horizontal.3"), menu: UIMenu(children: [
+            UIAction(title: "学期总览与离线课表", image: UIImage(systemName: "calendar.badge.checkmark")) { [weak self] _ in
+                self?.showTermOverview()
+            },
+            UIAction(title: "按日期跳转", image: UIImage(systemName: "calendar")) { [weak self] _ in
+                self?.pickDate()
+            },
+            UIAction(title: "查询空教室", image: UIImage(systemName: "door.left.hand.open")) { [weak self] _ in
+                self?.findClassroom()
+            },
             UIAction(title: "学期、节假日与调课", image: UIImage(systemName: "sun.max")) { [weak self] _ in
                 self?.openScheduleSettings()
             },
             UIAction(title: "日历与提醒事项", image: UIImage(systemName: "calendar.badge.clock")) { [weak self] _ in
                 self?.openSystemCalendar()
+            },
+            UIAction(title: "分享本周课程", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+                self?.shareWeek()
             }
         ]))
         settings.accessibilityLabel = "课表设置"
@@ -105,12 +128,14 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         navigationItem.rightBarButtonItems = [add, refresh]
         tableView.contentInset.bottom = 16
         NotificationCenter.default.addObserver(self, selector: #selector(calendarChanged), name: .EKEventStoreChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(clockChanged), name: UIApplication.significantTimeChangeNotification, object: nil)
         observe()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         active = true
+        updateClock()
         render()
         if scrollToTodayOnAppearance {
             scrollToTodayOnAppearance = false
@@ -121,10 +146,11 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
 
     /// Only an explicit request from Home resets the retained tab's position.
     func showToday() {
-        weekOffset = 0
+        cancelJump()
         focusedDay = nil
         mode.selectedSegmentIndex = 0
         daySwipes.forEach { $0.isEnabled = false }
+        updateClock()
         observedSunday = weekStartSunday
         guard active else {
             scrollToTodayOnAppearance = true
@@ -148,13 +174,109 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         }
     }
 
+    @objc private func swipeWeek(_ gesture: UISwipeGestureRecognizer) {
+        guard !isDaily, gesture.state == .ended else { return }
+        changeWeek(gesture.direction == .left ? .next : .previous)
+    }
+
+    private func findClassroom() {
+        guard active, sceneActive, presentedViewController == nil, repo.hasCurrentLiveActivityAccount,
+              let navigation = navigationController as? CampusNavigationController,
+              navigation.topViewController === self else { return }
+        navigation.open(.emptyClassrooms(query: AcademicServiceSearchQuery.emptyClassroomPrefill),
+                        environment: environment, sceneState: sceneState, tabBarRequest: nil)
+    }
+
+    private func pickDate() {
+        guard active, presentedViewController == nil else { return }
+        cancelJump()
+        let epoch = environment.session.requestEpoch
+        let picker = TimetableDatePicker(date: selectedDate) { [weak self] target in
+            guard let self, self.environment.session.requestEpoch == epoch else { return }
+            self.closeSheet()
+            if let target { self.selectDay(target) }
+        }
+        showSheet(UIHostingController(rootView: picker), onDismiss: nil)
+    }
+
+    private func showTermOverview() {
+        guard active, presentedViewController == nil else { return }
+        cancelJump()
+        let epoch = environment.session.requestEpoch
+        if repo.academicRequestContext == nil {
+            jumpingTo = "当前账号"
+            render()
+            jumpTask = Task { [weak self, repo] in
+                await repo.ensureLoadedForCurrentUser()
+                guard let self, !Task.isCancelled, self.active, self.presentedViewController == nil,
+                      self.environment.session.requestEpoch == epoch else { return }
+                self.jumpTask = nil
+                self.jumpingTo = nil
+                self.render()
+                self.presentTermOverview(epoch: epoch)
+            }
+        } else { presentTermOverview(epoch: epoch) }
+    }
+
+    private func presentTermOverview(epoch: UUID) {
+        guard let overview = TimetableOverviewController(repository: repo, week: displayWeek, onSelect: { [weak self] date in
+            guard let self, self.environment.session.requestEpoch == epoch else { return }
+            self.closeSheet()
+            if let date { self.selectDay(date) }
+        }) else {
+            let alert = UIAlertController(title: "暂时无法打开学期总览", message: "请确认当前账号已登录后再试。", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .default))
+            present(alert, animated: true)
+            return
+        }
+        showSheet(UINavigationController(rootViewController: overview), onDismiss: nil)
+    }
+
+    private func cancelJump() {
+        jumpTask?.cancel()
+        jumpTask = nil
+        jumpingTo = nil
+    }
+
+    private func jumpToTerm(_ term: AcademicTerm, epoch: UUID) {
+        guard active, sceneActive, presentedViewController == nil, environment.session.requestEpoch == epoch,
+              let context = repo.academicRequestContext, repo.academicTerms.contains(term) else { return }
+        cancelJump()
+        jumpingTo = term.name
+        render()
+        jumpTask = Task { [weak self, repo] in
+            let key = AcademicQueryKey.calendar(term.code)
+            await repo.loadAcademicQuery(key, force: repo.academicWarning(for: key) != nil)
+            guard let self, !Task.isCancelled else { return }
+            self.jumpingTo = nil
+            self.jumpTask = nil
+            self.render()
+            guard self.active, self.sceneActive, self.presentedViewController == nil,
+                  repo.academicRequestContext == context, repo.academicTerms.contains(term) else { return }
+            if let period = repo.timetablePeriod(for: term) {
+                let monday = Semester.monday(of: period.weeks.lowerBound)
+                if monday == self.selectedDate { self.startWeekLoad() }
+                else { self.selectDay(monday) }
+                return
+            }
+            let message: String
+            if case .failed(let reason) = repo.academicState(for: key) { message = reason }
+            else { message = "学校尚未提供可用的学期起止日期。可以按日期查课，或在课表设置中添加个人学期。" }
+            let alert = UIAlertController(title: term.name, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+            alert.addAction(UIAlertAction(title: "按日期跳转", style: .default) { [weak self] _ in self?.pickDate() })
+            self.present(alert, animated: true)
+        }
+    }
+
     private func selectDay(_ date: Date) {
         let target = Semester.displayWeekNumber(containing: date)
         guard !Calendar.current.isDate(date, inSameDayAs: selectedDate) else { return }
-        focusedDay = date
+        cancelJump()
         if target != displayWeek {
-            changeWeek(.select(target))
+            changeWeek(.select(target), matching: date)
         } else {
+            focusedDay = date
             render()
         }
         scrollToSchedule()
@@ -163,12 +285,18 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         active = false
+        cancelJump()
         weekTask?.cancel()
+        clockTask?.cancel()
         calendarChangeTask?.cancel()
         tabScrollActivity?.restore()
     }
 
     private func observe() {
+        if let account, account != environment.session.requestEpoch {
+            cancelJump()
+            focusedDay = nil
+        }
         let (epoch, sunday, foreground, sections) = withObservationTracking {
             (environment.session.requestEpoch, weekStartSunday, sceneState.phase == .active, scheduleSections)
         } onChange: { [weak self] in
@@ -181,6 +309,7 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         account = epoch
         observedSunday = sunday
         sceneActive = foreground
+        if foregroundChanged { updateClock() }
         if accountChanged, hadAccount {
             presentedViewController?.dismiss(animated: false)
             afterDismissal = nil
@@ -195,14 +324,38 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
               scrollActivity: tabScrollActivity)
     }
 
-    private func changeWeek(_ action: TimetableWeekAction) {
-        if case .today = action {
-            focusedDay = nil
-            if weekOffset == 0 {
-                render()
-                scrollToSchedule()
-                return
+    private func updateClock() {
+        clockTask?.cancel()
+        clockTask = nil
+        guard active, sceneActive, isDaily else { return }
+        clockTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let seconds = 60 - Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 60)
+                do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                guard let self, self.active, self.sceneActive, self.isDaily else { return }
+                if self.presentedViewController == nil && !self.tableView.isDragging && !self.tableView.isDecelerating
+                    && !UIAccessibility.isVoiceOverRunning && Calendar.current.isDateInToday(self.selectedDate) {
+                    self.render()
+                }
             }
+        }
+    }
+
+    @objc private func clockChanged() {
+        guard active else { return }
+        observedSunday = weekStartSunday
+        updateClock()
+        render()
+        startWeekLoad()
+    }
+
+    private func changeWeek(_ action: TimetableWeekAction, matching date: Date? = nil) {
+        cancelJump()
+        if case .today = action, weekOffset == 0 {
+            focusedDay = nil
+            render()
+            scrollToSchedule()
+            return
         }
         let newOffset: Int = switch action {
         case .previous: weekOffset - 1
@@ -212,6 +365,8 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         }
         guard newOffset != weekOffset else { return }
         weekOffset = newOffset
+        if let date { focusedDay = date }
+        if case .today = action { focusedDay = nil }
         UISelectionFeedbackGenerator().selectionChanged()
         observedSunday = weekStartSunday
         render()
@@ -234,8 +389,30 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
     }
 
     private func openScheduleSettings() {
-        let form = ScheduleSettingsController(environment: environment, onClose: { [weak self] in self?.closeSheet() })
+        let form = ScheduleSettingsController(environment: environment, referenceDate: selectedDate,
+                                              onClose: { [weak self] in self?.closeSheet() })
         showSheet(UINavigationController(rootViewController: form), onDismiss: { [weak self] in self?.startWeekLoad() })
+    }
+
+    private func shareWeek() {
+        guard let account = environment.liveActivityAccount, repo.hasCurrentLiveActivityAccount else { return }
+        let epoch = environment.session.requestEpoch
+        let sunday = weekStartSunday
+        let loaded = repo.displayWeekState(starting: sunday) == .loaded
+        let courses = repo.displayWeekOccurrences(starting: sunday).filter { $0.shareContent != nil }
+        guard loaded, !courses.isEmpty else {
+            let message = loaded ? "本周没有可分享的普通课程。考试和私人日程不会进入分享列表。" : "请先刷新课表，等本周课程加载完成后再试。"
+            let alert = UIAlertController(title: "分享本周课程", message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .cancel))
+            present(alert, animated: true)
+            return
+        }
+        let preview = CourseShareConfirmationController(courses: courses) { [weak self] in
+            guard let self, self.environment.session.requestEpoch == epoch, self.environment.liveActivityAccount == account,
+                  self.repo.hasCurrentLiveActivityAccount, self.repo.displayWeekState(starting: sunday) == .loaded else { return false }
+            return self.repo.displayWeekOccurrences(starting: sunday).filter { $0.shareContent != nil } == courses
+        }
+        showSheet(UINavigationController(rootViewController: preview), onDismiss: nil)
     }
 
     private func openSystemCalendar() {
@@ -280,14 +457,20 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
             present(alert, animated: true)
             return
         }
-        let editor = AddEventController(date: selectedDate) { [weak self] event in
+        let editor = AddEventController(date: selectedDate, conflicts: repo.plannerConflictCheck(),
+                                        onAdd: selectingDateAfterSave(writeEvent))
+        showSheet(UINavigationController(rootViewController: editor), onDismiss: nil)
+    }
+
+    private func selectingDateAfterSave(_ writeEvent: @escaping (PlannerEvent) -> PlannerEventStore.SaveResult)
+        -> (PlannerEvent) -> PlannerEventStore.SaveResult {
+        { [weak self] event in
             let result = writeEvent(event)
             if case .saved = result, let date = PortalDate.day(event.dateIso) {
                 self?.selectDay(date)
             }
             return result
         }
-        showSheet(UINavigationController(rootViewController: editor), onDismiss: nil)
     }
 
     private func showSheet(_ controller: UIViewController, onDismiss: (() -> Void)?) {
@@ -312,8 +495,9 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
 
     private func loadWeek(force: Bool = false) async {
         let sunday = weekStartSunday
+        let epoch = environment.session.requestEpoch
         await repo.ensureLoadedForCurrentUser()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, environment.session.requestEpoch == epoch, weekStartSunday == sunday else { return }
         async let portal: Void = repo.loadTimetable(starting: sunday, force: force)
         if sunday == weekStartSunday { await refreshSystemAgenda(force: force) }
         await portal
@@ -324,7 +508,7 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         await repo.systemCalendar.refresh(start: first, end: Calendar.current.date(byAdding: .day, value: 7, to: first)!, force: force)
     }
 
-    private func dayPicker(dates: [Date], selected: Date) -> UIView {
+    private func dayPicker(dates: [Date], selected: Date, agenda: ScheduleAgenda) -> UIView {
         let strip = UIStackView()
         strip.distribution = .fillEqually
         strip.spacing = 2
@@ -335,7 +519,8 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
             let today = calendar.isDateInToday(date)
             var config = current ? UIButton.Configuration.filled() : UIButton.Configuration.plain()
             config.title = today ? "今" : weekdays[index]
-            config.subtitle = String(calendar.component(.day, from: date))
+            let count = agenda.deadlines[calendar.startOfDay(for: date)]?.count ?? 0
+            config.subtitle = String(calendar.component(.day, from: date)) + (count > 0 ? "•" : "")
             config.titleAlignment = .center
             config.cornerStyle = .medium
             config.baseBackgroundColor = AppTheme.tintColor
@@ -343,6 +528,7 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
             config.contentInsets = .init(top: 5, leading: 0, bottom: 5, trailing: 0)
             let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.selectDay(date) })
             button.accessibilityLabel = date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).month().day().weekday(.wide))
+            if count > 0 { button.accessibilityValue = "有 \(count) 项作业截止" }
             if current { button.accessibilityTraits.insert(.selected) }
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
             strip.addArrangedSubview(button)
@@ -350,27 +536,152 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         return strip
     }
 
-    private func dailySection(_ snapshot: ScheduleWeekSnapshot, date: Date, hasUntimedExams: Bool) -> CampusListSection {
-        let items = snapshot.occurrences.filter { Calendar.current.isDate($0.date, inSameDayAs: date) }
-        var rows: [CampusListRow] = items.map { item in
-            let slot = item.slot
-            let exam = slot.kind == "exam"
-            let type = exam ? "考试" : (slot.eventID != nil ? "本机日程" : "")
-            let detail = [slot.timeText, slot.room, slot.teacher, type, item.isOngoing ? "进行中" : ""]
-                .filter { !$0.isEmpty }.joined(separator: " · ")
-            return .text(slot.name, detail: detail, icon: exam ? "pencil.line" : "clock",
-                         iconTint: exam ? .systemRed : AppTheme.courseUIColor(for: slot.name),
-                         action: { [weak self] in self?.openCourse(item) })
+    private func dailySection(_ snapshot: ScheduleWeekSnapshot, date: Date, hasUntimedExams: Bool,
+                              agenda: ScheduleAgenda, overview: AssignmentOverview?) -> CampusListSection {
+        let epoch = environment.session.requestEpoch
+        let entries = agenda.entries(on: date, courses: snapshot.occurrences, system: repo.systemCalendar.agenda)
+        var rows: [CampusListRow] = entries.compactMap { entry in
+            switch entry {
+            case .system(let item): return systemRow(item, day: date)
+            case .assignment(let item):
+                guard let overview else { return nil }
+                let overdue = item.deadline.map { $0 <= overview.now } ?? false
+                return .text(item.title, detail: overview.detail(item, includeDate: false),
+                             icon: overdue ? "clock.badge.exclamationmark" : "checklist", identifier: "schedule.assignment",
+                             hint: "定位到\(item.platform)作业", iconTint: overdue ? .systemOrange : .systemIndigo,
+                             action: { [weak self] in self?.openAssignments(item.target, epoch: epoch) })
+            case .course(let item):
+                let slot = item.slot
+                let exam = slot.kind == "exam"
+                let type = exam ? "考试" : (slot.eventID != nil ? "本机日程" : "")
+                let detail = [slot.timeText, slot.room, slot.teacher, type, item.isOngoing ? "进行中" : ""]
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
+                return .text(slot.name, detail: detail, icon: exam ? "pencil.line" : "clock",
+                             iconTint: exam ? .systemRed : AppTheme.courseUIColor(for: slot.name), action: { [weak self] in
+                    guard let self, self.environment.session.requestEpoch == epoch else { return }
+                    self.openCourse(item)
+                })
+            }
         }
         if let state = syncStatusRow {
             rows.insert(state, at: 0)
         } else if rows.isEmpty {
             let loaded = repo.displayWeekState(starting: weekStartSunday) == .loaded
-            let emptyText = loaded ? "当天暂无课表安排" : "当天课表尚未读取"
+            let emptyText = loaded ? "已读取的内容中暂无当天安排" : "当天课表尚未读取"
             rows.append(.text(hasUntimedExams ? "当天有时间待定的考试，详见下方。" : emptyText, icon: "calendar"))
         }
         let title = date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).month().day().weekday(.wide))
-        return CampusListSection(title: title, icon: "calendar", rows: rows)
+        var section = CampusListSection(title: title, icon: "calendar", rows: rows)
+        if let overview {
+            var notes = [overview.caption]
+            if !agenda.deadlines.isEmpty { notes.append("日期旁的 • 表示有作业截止") }
+            if agenda.undatedCount > 0 { notes.append("另有 \(agenda.undatedCount) 项待办未公布截止时间") }
+            section.footer = notes.joined(separator: "。")
+            section.headerActionTitle = "全部待办"
+            section.headerAction = { [weak self] in self?.openAssignments(nil, epoch: epoch) }
+        }
+        return section
+    }
+
+    private func openAssignments(_ target: AssignmentTarget?, epoch: UUID) {
+        guard environment.session.requestEpoch == epoch, repo.hasCurrentLiveActivityAccount else { return }
+        environment.pendingActivityURL = target?.url ?? URL(string: "neulumen://activity/learning")
+    }
+
+    private func weeklyDeadlines(_ agenda: ScheduleAgenda, overview: AssignmentOverview) -> CampusListSection {
+        let epoch = environment.session.requestEpoch
+        let rows: [CampusListRow] = agenda.deadlines.keys.sorted().compactMap { day in
+            guard let items = agenda.deadlines[day], let first = items.first else { return nil }
+            let date = day.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).month().day().weekday())
+            let detail = first.title + (items.count > 1 ? " 等 \(items.count) 项" : "")
+            return .text(date, detail: detail, icon: "checklist", identifier: "schedule.deadlineDay." + PortalDate.isoDay(day),
+                         hint: "打开当日课表", action: { [weak self] in
+                guard let self, self.environment.session.requestEpoch == epoch, self.repo.hasCurrentLiveActivityAccount else { return }
+                self.mode.selectedSegmentIndex = 1
+                self.focusedDay = day
+                self.mode.sendActions(for: .valueChanged)
+            })
+        }
+        return CampusListSection(title: "本周作业截止", icon: "clock", footer: overview.caption,
+            headerActionTitle: "全部待办", headerAction: { [weak self] in self?.openAssignments(nil, epoch: epoch) }, rows: rows)
+    }
+
+    private func systemRow(_ item: SystemAgendaItem, day: Date? = nil) -> CampusListRow {
+        let epoch = environment.session.requestEpoch
+        let time = item.allDay ? "全天" : item.date.formatted(date: .omitted, time: .shortened)
+        let date = day.map { Calendar.current.isDate(item.date, inSameDayAs: $0) ? "" : "跨日 · \(PortalDate.isoDay(item.date))" }
+            ?? PortalDate.isoDay(item.date)
+        let detail = [date, time, item.source, item.location].filter { !$0.isEmpty }.joined(separator: " · ")
+        return .text(item.title, detail: detail, icon: item.isReminder ? "circle" : "calendar", action: { [weak self] in
+            guard let self, self.environment.session.requestEpoch == epoch else { return }
+            self.openAgendaItem(item)
+        })
+    }
+
+    private func studySection(_ snapshot: ScheduleWeekSnapshot, on date: Date, agenda: ScheduleAgenda,
+                              overview: AssignmentOverview) -> CampusListSection? {
+        guard repo.hasCurrentLiveActivityAccount, repo.displayWeekState(starting: weekStartSunday) == .loaded else { return nil }
+        let windows = StudyTimeWindow.available(on: date, courses: snapshot.occurrences, system: repo.systemCalendar.agenda, now: overview.now)
+        guard !windows.isEmpty else { return nil }
+        let epoch = environment.session.requestEpoch
+        let rows: [CampusListRow] = windows.map { window in
+            let range = TimetableClock.hm(window.startMinutes) + " – " + TimetableClock.hm(window.endMinutes)
+            return .text(range, detail: "\(window.endMinutes - window.startMinutes) 分钟 · 安排自习", icon: "book",
+                         identifier: "schedule.study", hint: "打开日程编辑器", action: { [weak self] in
+                self?.planStudy(on: date, window: window, target: nil, epoch: epoch)
+            })
+        }
+        var section = CampusListSection(title: "课表空档", icon: "clock",
+            footer: "仅按已读取的课程、考试和定时日程计算，列出至少 30 分钟的时段。全天事项和提醒请自行核对。", rows: rows)
+        if Calendar.current.isDateInToday(date) {
+            section.rows.append(.text("查询空教室", detail: "在教务系统按校区、楼栋和节次查询", icon: "door.left.hand.open",
+                                      identifier: "schedule.classrooms", action: { [weak self] in
+                guard let self, self.environment.session.requestEpoch == epoch else { return }
+                self.findClassroom()
+            }))
+        }
+        let suggestions = agenda.studySuggestions(on: date, windows: windows)
+        if !suggestions.isEmpty {
+            section.headerActionTitle = "安排作业"
+            section.headerMenu = UIMenu(title: "为本周待交作业预留时间", children: suggestions.map { item, window in
+                let start = TimetableClock.hm(window.startMinutes)
+                return UIAction(title: start + " · " + item.title, subtitle: overview.detail(item)) { [weak self] _ in
+                    self?.planStudy(on: date, window: window, target: item.target, epoch: epoch)
+                }
+            })
+        }
+        return section
+    }
+
+    private func planStudy(on date: Date, window: StudyTimeWindow, target: AssignmentTarget?, epoch: UUID) {
+        guard environment.session.requestEpoch == epoch, let writeEvent = repo.plannerEventWriter(),
+              isDaily, Calendar.current.isDate(selectedDate, inSameDayAs: date) else { return }
+        let now = Date()
+        let current = repo.displayWeekSnapshot(starting: weekStartSunday)
+        let windows = StudyTimeWindow.available(on: date, courses: current.occurrences, system: repo.systemCalendar.agenda, now: now)
+        let available: StudyTimeWindow?
+        var title = "自习"
+        if let target {
+            let agenda = ScheduleAgenda(assignments: repo.assignmentOverview(at: now).source, dates: weekDates)
+            let plan = agenda.studySuggestions(on: date, windows: windows).first { $0.item.target == target }
+            available = plan?.window
+            if let item = plan?.item { title += " · " + item.title }
+        } else {
+            available = windows.first { $0.endMinutes == window.endMinutes && $0.startMinutes >= window.startMinutes }
+        }
+        let exams = repo.untimedScheduleExams(starting: weekStartSunday)
+        guard let available, available.startMinutes < window.endMinutes,
+              repo.displayWeekState(starting: weekStartSunday) == .loaded,
+              !exams.contains(where: { String($0.dateText.prefix(10)) == PortalDate.isoDay(date) }) else {
+            render()
+            let alert = UIAlertController(title: "安排已有变化", message: "请查看更新后的作业和课表空档。", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .cancel))
+            present(alert, animated: true)
+            return
+        }
+        let editor = AddEventController(date: date, mode: .study(available, title: title), conflicts: repo.plannerConflictCheck(),
+                                        onAdd: selectingDateAfterSave(writeEvent))
+        showSheet(UINavigationController(rootViewController: editor), onDismiss: nil)
     }
 
     private var syncStatusRow: CampusListRow? {
@@ -389,14 +700,16 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         let current = currentWeekNumber
         let selectedDate = self.selectedDate
         let daily = isDaily
+        let dates = weekDates
+        // Read through the same observed owner in both modes, including the initial week render.
+        let overview = repo.hasCurrentLiveActivityAccount ? repo.assignmentOverview(at: Date()) : nil
+        let plan = ScheduleAgenda(assignments: overview?.source, dates: dates)
 
         var notes: [(String, UIColor)] = []
-        if week < 1 || week > Semester.totalWeeks {
-            notes.append(("假期中（第 \(week) 周）", .systemOrange))
-        } else if Semester.isExamWeek(week) {
-            notes.append(("考试周", .systemRed))
-        }
-        for date in daily ? [selectedDate] : weekDates {
+        let label = repo.timetableWeekLabel(week: week)
+        if label.exam { notes.append(("考试周", .systemRed)) }
+        if let jumpingTo { notes.append(("正在读取\(jumpingTo)的校历…", .secondaryLabel)) }
+        for date in daily ? [selectedDate] : dates {
             if let label = repo.holidays.label(on: date) {
                 notes.append(("\(PortalDate.isoDay(date)) · \(label)", .systemOrange))
             }
@@ -404,9 +717,15 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         if !repo.holidays.enabled { notes.append(("自动节假日休息已关闭", .secondaryLabel)) }
         if !repo.holidays.status.isEmpty { notes.append((repo.holidays.status, .secondaryLabel)) }
 
+        let epoch = environment.session.requestEpoch
         let headerBar = TimetableWeekHeaderView(
             week: week,
             current: current,
+            label: label,
+            periods: repo.timetableTimeline.periods,
+            terms: repo.academicTerms,
+            pickDate: { [weak self] in self?.pickDate() },
+            jumpToTerm: { [weak self] term in self?.jumpToTerm(term, epoch: epoch) },
             showToday: week != current || (daily && !Calendar.current.isDateInToday(selectedDate)),
             notes: notes,
             changeWeek: { [weak self] in self?.changeWeek($0) }
@@ -417,12 +736,26 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         }
         var sections = [CampusListSection(rows: [.customView(headerBar, plainBackground: true)])]
         if daily {
-            sections.append(CampusListSection(rows: [.customView(dayPicker(dates: weekDates, selected: selectedDate))]))
-            sections.append(dailySection(snapshot, date: selectedDate, hasUntimedExams: !exams.isEmpty))
+            sections.append(CampusListSection(rows: [.customView(dayPicker(dates: dates, selected: selectedDate, agenda: plan))]))
+            sections.append(dailySection(snapshot, date: selectedDate, hasUntimedExams: !exams.isEmpty,
+                                         agenda: plan, overview: overview))
+            if exams.isEmpty, let overview, let free = studySection(snapshot, on: selectedDate, agenda: plan, overview: overview) {
+                sections.append(free)
+            }
         } else {
             sections.append(CampusListSection(rows: [.custom { [weak self] in
-                TimetableGridView(snapshot: snapshot) { [weak self] in self?.openCourse($0) }
+                let grid = TimetableGridView(snapshot: snapshot) { [weak self] in
+                    guard self?.environment.session.requestEpoch == epoch else { return }
+                    self?.openCourse($0)
+                }
+                for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+                    let swipe = UISwipeGestureRecognizer(target: self, action: #selector(CampusScheduleController.swipeWeek(_:)))
+                    swipe.direction = direction
+                    grid.addGestureRecognizer(swipe)
+                }
+                return grid
             }]))
+            if let overview, !plan.deadlines.isEmpty { sections.append(weeklyDeadlines(plan, overview: overview)) }
         }
 
         if !exams.isEmpty {
@@ -433,27 +766,25 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
             }))
         }
 
-        sections.append(CampusListSection(rows: [.text("教务考试安排", detail: "查看本学期全部考试、待定安排和其他学期", icon: "list.clipboard",
+        let examTerm = repo.timetableExamCodes(week: week).first
+        let examHint = repo.academicTerms.first { $0.code == examTerm }?.name ?? "选择学期查看考试与待定安排"
+        sections.append(CampusListSection(rows: [.text("教务考试安排", detail: examHint, icon: "list.clipboard",
             action: { [weak self] in
-                guard let self else { return }
-                let controller = AcademicExamsController(environment: self.environment, sceneState: self.sceneState)
+                guard let self, self.environment.session.requestEpoch == epoch else { return }
+                let controller = AcademicExamsController(environment: self.environment, sceneState: self.sceneState, initialTerm: examTerm)
                 controller.onClose = { [weak self] in self?.closeSheet() }
                 self.showSheet(UINavigationController(rootViewController: controller), onDismiss: nil)
             })]))
 
         var agenda: [CampusListRow] = []
-        let systemItems = repo.systemCalendar.agenda.filter { !daily || $0.occurs(on: selectedDate) }
-        if systemItems.isEmpty {
-            agenda.append(.text((daily ? "当天" : "本周") + "暂无所选系统日程，可在管理中连接并选择来源。"))
+        let systemItems = repo.systemCalendar.agenda
+        if daily {
+            let hasItems = systemItems.contains { $0.occurs(on: selectedDate) }
+            agenda.append(.text(hasItems ? "已将当天的系统日程和提醒合并到日课表。" : "当天暂无所选系统日程，可在管理中连接并选择来源。"))
+        } else if systemItems.isEmpty {
+            agenda.append(.text("本周暂无所选系统日程，可在管理中连接并选择来源。"))
         } else {
-            agenda += systemItems.map { item in
-                let date = PortalDate.isoDay(item.date)
-                let time = item.allDay ? "全天" : item.date.formatted(date: .omitted, time: .shortened)
-                let detail = [date, time, item.source, item.location].filter { !$0.isEmpty }.joined(separator: " · ")
-                return .text(item.title, detail: detail, icon: item.isReminder ? "circle" : "calendar", action: { [weak self] in
-                    self?.openAgendaItem(item)
-                })
-            }
+            agenda += systemItems.map { systemRow($0) }
         }
         if let message = repo.systemCalendar.message { agenda.append(.text(message)) }
         sections.append(CampusListSection(
@@ -465,7 +796,7 @@ final class CampusScheduleController: CampusListController, UIAdaptivePresentati
         ))
 
         var status: [CampusListRow] = []
-        if let text = repo.timetableExamStatus { status.append(.text(text, icon: "exclamationmark.triangle", tint: .systemOrange)) }
+        if let text = repo.timetableExamStatus(week: week) { status.append(.text(text, icon: "exclamationmark.triangle", tint: .systemOrange)) }
         if let text = repo.scheduleCacheWarning { status.append(.text(text)) }
         if !daily, let state = syncStatusRow { status.append(state) }
         if !status.isEmpty { sections.append(CampusListSection(rows: status)) }
@@ -479,16 +810,27 @@ private enum TimetableWeekAction {
 }
 
 private final class TimetableWeekHeaderView: UIView {
-    init(week: Int, current: Int, showToday: Bool, notes: [(String, UIColor)],
+    init(week: Int, current: Int, label: ScheduleTimeline.WeekLabel,
+         periods: [ScheduleTimeline.Period], terms: [AcademicTerm], pickDate: @escaping () -> Void,
+         jumpToTerm: @escaping (AcademicTerm) -> Void, showToday: Bool, notes: [(String, UIColor)],
          changeWeek: @escaping (TimetableWeekAction) -> Void) {
         super.init(frame: .zero)
         backgroundColor = .clear
 
         let left = navButton("上一周", symbol: "chevron.left") { changeWeek(.previous) }
-        left.isEnabled = week > 1
 
         var titleConfig = UIButton.Configuration.plain()
-        titleConfig.title = "第 \(week) 周"
+        titleConfig.title = label.title
+        titleConfig.subtitle = label.subtitle
+        titleConfig.titleAlignment = .center
+        titleConfig.titleLineBreakMode = .byTruncatingTail
+        titleConfig.subtitleLineBreakMode = .byTruncatingTail
+        titleConfig.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = AppTheme.font(.caption2, weight: .medium)
+            out.foregroundColor = .secondaryLabel
+            return out
+        }
         titleConfig.image = UIImage(systemName: "chevron.down",
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .bold))
         titleConfig.imagePlacement = .trailing
@@ -502,17 +844,41 @@ private final class TimetableWeekHeaderView: UIView {
         }
         let titleButton = UIButton(configuration: titleConfig)
         titleButton.showsMenuAsPrimaryAction = true
-        titleButton.accessibilityLabel = "第 \(week) 周，快速切换周次"
-        let weeks = Set(1...max(1, Semester.totalWeeks)).union([week, current])
-        let weekActions = weeks.sorted().map { target in
-            var suffix = ""
-            if target == current { suffix += " · 本周" }
-            if Semester.isExamWeek(target) { suffix += " · 考试周" }
-            return UIAction(title: "第 \(target) 周\(suffix)", state: target == week ? .on : .off) { _ in
-                changeWeek(.select(target))
+        titleButton.accessibilityLabel = "\(label.subtitle)，\(label.title)，切换学期、周次或日期"
+        titleButton.accessibilityIdentifier = "schedule.termPicker"
+        titleButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { completion in
+            func weeks(_ period: ScheduleTimeline.Period) -> [UIAction] {
+                period.weeks.map { target in
+                    let number = target - period.weeks.lowerBound + 1
+                    let kind = period.source == .personal ? "第" : "校历第"
+                    let suffix = (target == current ? " · 本周" : "") + (period.isExam(at: target) ? " · 考试周" : "")
+                    let date = PortalDate.isoDay(Semester.monday(of: target)) + " 至 " + PortalDate.isoDay(Semester.weekStart(of: target + 1))
+                    return UIAction(title: "\(kind) \(number) 周\(suffix)", subtitle: date, state: target == week ? .on : .off) { _ in
+                        changeWeek(.select(target))
+                    }
+                }
             }
-        }
-        titleButton.menu = UIMenu(title: "跳转教学周", options: .singleSelection, children: weekActions)
+            var children: [UIMenuElement] = [UIAction(title: "按日期跳转", image: UIImage(systemName: "calendar")) { _ in pickDate() }]
+            let otherTerms: [UIMenuElement] = periods.map { period in
+                let prefix = period.weeks.contains(week) ? "✓ " : ""
+                return UIMenu(title: prefix + period.name, children: weeks(period))
+            }
+            if !otherTerms.isEmpty {
+                children.append(UIMenu(title: "切换学期", image: UIImage(systemName: "calendar.badge.clock"), children: otherTerms))
+            }
+            let otherSchoolTerms = terms.filter { term in !periods.contains { $0.source == .academic(term.code) } }
+            if !otherSchoolTerms.isEmpty {
+                children.append(UIMenu(title: "其他教务学期", image: UIImage(systemName: "graduationcap"),
+                    children: otherSchoolTerms.map { term in
+                        UIAction(title: term.name, subtitle: "按教务校历跳到学期开始周") { _ in jumpToTerm(term) }
+                    }))
+            }
+            if let period = periods.first(where: { $0.weeks.contains(week) && $0.name == label.subtitle }) {
+                children.append(UIMenu(title: period.name, options: .displayInline, children: weeks(period)))
+            }
+            completion(children)
+        }])
 
         let centerItems: [UIView]
         if week == current {
@@ -561,12 +927,15 @@ private final class TimetableWeekHeaderView: UIView {
             topBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             left.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             left.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            centerStack.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
+            centerStack.leadingAnchor.constraint(greaterThanOrEqualTo: left.trailingAnchor),
+            centerStack.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor),
+            centerStack.centerXAnchor.constraint(equalTo: topBar.centerXAnchor, constant: showToday ? -22 : 0),
             centerStack.topAnchor.constraint(equalTo: topBar.topAnchor, constant: 2),
             centerStack.bottomAnchor.constraint(equalTo: topBar.bottomAnchor, constant: -2),
             trailing.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             trailing.centerYAnchor.constraint(equalTo: topBar.centerYAnchor)
         ])
+        titleButton.widthAnchor.constraint(lessThanOrEqualTo: centerStack.widthAnchor).isActive = true
 
         var outerItems: [UIView] = [topBar]
         for (text, color) in notes {

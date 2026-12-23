@@ -242,7 +242,9 @@ final class NativeAgendaController: UIViewController, UIAdaptivePresentationCont
                               action: { [weak self] in self?.load(force: true) }))
         default: break
         }
-        if source != .personal, let status = repo.timetableExamStatus { rows.append(.text(status)) }
+        if source != .personal, let status = repo.timetableExamStatus(week: Semester.weekNumberOf(sunday)) {
+            rows.append(.text(status))
+        }
         if occurrences.isEmpty && untimed.isEmpty { rows.append(.text("当天暂无已读取的课表安排")) }
         rows += occurrences.map { item in
             let slot = item.slot
@@ -310,7 +312,7 @@ final class NativeAgendaController: UIViewController, UIAdaptivePresentationCont
             present(alert, animated: true)
             return
         }
-        let editor = AddEventController(date: day, onAdd: writeEvent)
+        let editor = AddEventController(date: day, conflicts: repo.plannerConflictCheck(), onAdd: writeEvent)
         show(UINavigationController(rootViewController: editor), onDismiss: nil)
     }
 

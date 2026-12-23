@@ -33,12 +33,14 @@ struct AssignmentOverview {
         return [label(coverage(platform)), time].compactMap { $0 }.joined(separator: " · ")
     }
 
-    func detail(_ item: LiveActivityAssignments.Item) -> String {
+    func detail(_ item: LiveActivityAssignments.Item, includeDate: Bool = true) -> String {
         let status = coverage(item.source)
         var details = [item.platform, item.courseTitle].filter { !$0.isEmpty }
         let overdue = item.deadline.map { $0 <= now } ?? false
         if let deadline = item.deadline {
-            details.append((overdue ? "已截止 " : "截止 ") + deadline.formatted(date: .abbreviated, time: .shortened))
+            let time = deadline.formatted(date: includeDate ? .abbreviated : .omitted, time: .shortened)
+            if includeDate { details.append((overdue ? "已截止 " : "截止 ") + time) }
+            else { details.insert(time + (overdue ? " 已截止" : " 截止"), at: 0) }
         } else {
             details.append("截止时间未知")
         }

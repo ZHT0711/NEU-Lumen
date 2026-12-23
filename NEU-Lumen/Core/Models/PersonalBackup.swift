@@ -11,9 +11,28 @@ struct PersonalBackup: Codable {
         let quickServiceCount: Int
         let campus: String?
         let semester: SemesterConfiguration?
+        let semesters: [SemesterConfiguration]?
         let smartHolidays: Bool
         let schoolDayOverrides: [String: SchoolDayOverride]
         let replacementDays: [String: String]
+
+        init(quickServiceCount: Int, campus: String?, semester: SemesterConfiguration?,
+             semesters: [SemesterConfiguration]? = nil, smartHolidays: Bool,
+             schoolDayOverrides: [String: SchoolDayOverride], replacementDays: [String: String]) {
+            self.quickServiceCount = quickServiceCount
+            self.campus = campus
+            self.semester = semester
+            self.semesters = semesters
+            self.smartHolidays = smartHolidays
+            self.schoolDayOverrides = schoolDayOverrides
+            self.replacementDays = replacementDays
+        }
+
+        var personalSemesters: [SemesterConfiguration] {
+            if let semesters { return semesters }
+            if let semester { return [semester] }
+            return []
+        }
     }
 
     init(settings: Settings, favoriteIDs: [String], events: [PlannerEvent], savedAt: Date = Date()) {
@@ -51,7 +70,7 @@ struct PersonalBackup: Codable {
     private func validate() throws {
         guard [4, 8].contains(settings.quickServiceCount),
               settings.campus.map({ Campus(rawValue: $0) != nil }) ?? true,
-              settings.semester?.isValid ?? true,
+              Self.validSemesterSettings(settings),
               Set(favoriteIDs).count == favoriteIDs.count,
               favoriteIDs.allSatisfy({ !$0.isEmpty }),
               Set(events.map(\.id)).count == events.count else { throw BackupError.invalidFile }
@@ -70,13 +89,23 @@ struct PersonalBackup: Codable {
               }) else { throw BackupError.invalidFile }
     }
 
+    private static func validSemesterSettings(_ settings: Settings) -> Bool {
+        guard let semesters = settings.semesters else { return settings.semester?.isValid ?? true }
+        guard semesters.count > 1,
+              let semester = settings.semester,
+              semesters.contains(semester),
+              semesters.allSatisfy(\.isValid),
+              SemesterConfiguration.isValidSet(semesters) else { return false }
+        return true
+    }
+
     private static func isValidDay(_ text: String) -> Bool {
         guard text.utf8.count == 10, let date = PortalDate.day(text) else { return false }
         return PortalDate.isoDay(date) == text
     }
 
     enum BackupError: LocalizedError {
-        case invalidFile, unsupportedVersion, accountChanged, localWriteFailed
+        case invalidFile, unsupportedVersion, accountChanged, localWriteFailed, semesterRestoreFailed
 
         var errorDescription: String? {
             switch self {
@@ -84,6 +113,7 @@ struct PersonalBackup: Codable {
             case .unsupportedVersion: "此备份由其他版本写入，请更新 NEU-Lumen 后重试。"
             case .accountChanged: "校园账号已变更。请重新打开 WebDAV 备份。"
             case .localWriteFailed: "日程未能写入本机。请检查存储空间后重试。"
+            case .semesterRestoreFailed: "个人学期校准未能写入本机。请返回课表确认当前设置后重试。"
             }
         }
     }

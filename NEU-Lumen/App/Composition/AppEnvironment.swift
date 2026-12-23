@@ -18,7 +18,7 @@ final class AppEnvironment {
     init() {
         let store = SessionStore()
         self.session = store
-        self.repository = PortalRepository(session: store)
+        self.repository = PortalRepository(session: store, semesterSettings: .shared)
         self.dynamicIslandStore = DynamicIslandStore()
         store.onAccountWillLogout = { [weak manager = self.liveActivityManager] in
             manager?.synchronize(.init(enabled: false, accountID: nil, campus: "", state: nil,

@@ -66,7 +66,11 @@ final class WebDAVBackupController: UIViewController, UITextFieldDelegate {
             switch action {
             case .upload: "会用当前设备的数据替换服务器上的 NEU-Lumen 备份。"
             case .restore(let backup):
-                "备份时间：\(backup.savedAt.formatted(date: .abbreviated, time: .shortened))。包含 \(backup.favoriteIDs.count) 个收藏和 \(backup.events.count) 条自建日程。设置与收藏会被替换，日程会合并并保留本机已有记录。"
+                let semesters = backup.settings.personalSemesters
+                let semesterNotice = semesters.isEmpty
+                    ? "备份中未包含个人学期校准，恢复后将清空本机的个人学期校准。"
+                    : "本机现有的个人学期校准将被备份中的 \(semesters.count) 个学期替换。"
+                return "备份时间：\(backup.savedAt.formatted(date: .abbreviated, time: .shortened))。包含 \(backup.favoriteIDs.count) 个收藏和 \(backup.events.count) 条自建日程。\(semesterNotice)设置与收藏会被替换，日程会合并并保留本机已有记录。"
             }
         }
     }
@@ -400,7 +404,7 @@ final class WebDAVBackupController: UIViewController, UITextFieldDelegate {
                 message = "已更新 WebDAV 备份。"
             case .restore(let backup):
                 try restore(backup, for: scope)
-                message = "已恢复个人设置、收藏和自建日程。"
+                message = "已恢复个人设置、个人学期校准、收藏和自建日程。"
             }
         }
     }
@@ -408,11 +412,15 @@ final class WebDAVBackupController: UIViewController, UITextFieldDelegate {
     private func backup(for scope: AccountScope) throws -> PersonalBackup {
         try requireCurrent(scope)
         let repository = environment.repository
-        guard repository.planner.isActive(for: scope.account) else { throw PersonalBackup.BackupError.accountChanged }
+        let semesterSettings = environment.repository.semesterSettings
+        guard repository.planner.isActive(for: scope.account),
+              semesterSettings.isActive(for: scope.account) else { throw PersonalBackup.BackupError.accountChanged }
+        let semesters = semesterSettings.configurations
         let settings = PersonalBackup.Settings(
             quickServiceCount: HomeQuickServiceCount.normalized(quickServiceCount),
             campus: repository.campusOverride?.rawValue,
-            semester: SemesterSettings.shared.isCustomized ? SemesterSettings.shared.configuration : nil,
+            semester: semesters.last,
+            semesters: semesters.count > 1 ? semesters : nil,
             smartHolidays: repository.holidays.enabled,
             schoolDayOverrides: repository.holidays.overrides,
             replacementDays: repository.holidays.replacementDates
@@ -423,18 +431,25 @@ final class WebDAVBackupController: UIViewController, UITextFieldDelegate {
 
     private func restore(_ backup: PersonalBackup, for scope: AccountScope) throws {
         try requireCurrent(scope)
-        let planner = environment.repository.planner
-        guard planner.isActive(for: scope.account) else { throw PersonalBackup.BackupError.accountChanged }
-        do { try planner.restore(backup.mergingEvents(into: planner.events)) }
-        catch { throw PersonalBackup.BackupError.localWriteFailed }
         let repository = environment.repository
+        let planner = repository.planner
+        let semesterSettings = environment.repository.semesterSettings
+        guard planner.isActive(for: scope.account),
+              semesterSettings.isActive(for: scope.account) else { throw PersonalBackup.BackupError.accountChanged }
+        let previousSemesters = semesterSettings.configurations
+        guard semesterSettings.restore(backup.settings.personalSemesters) else {
+            throw PersonalBackup.BackupError.semesterRestoreFailed
+        }
+        do { try planner.restore(backup.mergingEvents(into: planner.events)) }
+        catch {
+            _ = semesterSettings.restore(previousSemesters)
+            throw PersonalBackup.BackupError.localWriteFailed
+        }
         let settings = backup.settings
         quickServiceCount = settings.quickServiceCount
         repository.setCampusOverride(settings.campus.flatMap(Campus.init(rawValue:)))
         repository.favorites.restore(ids: backup.favoriteIDs)
         repository.holidays.restore(enabled: settings.smartHolidays, overrides: settings.schoolDayOverrides,
                                     replacementDates: settings.replacementDays)
-        if let semester = settings.semester { SemesterSettings.shared.save(semester) }
-        else { SemesterSettings.shared.reset() }
     }
 }

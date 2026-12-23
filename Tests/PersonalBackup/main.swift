@@ -36,6 +36,7 @@ let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
 precondition(Set(json.keys) == ["version", "savedAt", "settings", "favoriteIDs", "events"])
 let settingKeys = (json["settings"] as! [String: Any]).keys
 precondition(Set(settingKeys) == ["quickServiceCount", "campus", "semester", "smartHolidays", "schoolDayOverrides", "replacementDays"])
+precondition(restored.settings.personalSemesters == [.bundled], "Single-semester backups should stay on the legacy field")
 
 var localOverlap = remoteOverlap
 localOverlap.name = "保留本机改动"
@@ -51,6 +52,11 @@ let empty = try PersonalBackup(settings: defaults, favoriteIDs: [], events: []).
 let emptyRoundTrip = try PersonalBackup.decode(empty)
 precondition(emptyRoundTrip.favoriteIDs.isEmpty && emptyRoundTrip.events.isEmpty)
 precondition(emptyRoundTrip.settings.campus == nil && emptyRoundTrip.settings.semester == nil)
+precondition(emptyRoundTrip.settings.personalSemesters.isEmpty)
+let emptyJSON = try JSONSerialization.jsonObject(with: empty) as! [String: Any]
+let emptySettingKeys = Set((emptyJSON["settings"] as! [String: Any]).keys)
+precondition(emptySettingKeys == ["quickServiceCount", "smartHolidays", "schoolDayOverrides", "replacementDays"],
+             "Backups without personal semesters must keep the v1 shape")
 
 do {
     _ = try PersonalBackup.decode(Data(#"{"version": 2}"#.utf8))
@@ -85,4 +91,99 @@ malformed = json
 malformed["events"] = changedEvents
 try expectInvalid { _ = try PersonalBackup.decode(JSONSerialization.data(withJSONObject: malformed)) }
 
-print("PASS: Personal backup versioning, payload fields, validation, round-trip and idempotent schedule merge")
+var firstSemester = SemesterConfiguration.bundled
+firstSemester.name = "个人第一学期"
+firstSemester.firstWeekSunday = "2026-08-30"
+firstSemester.teachingWeeks = 16
+firstSemester.examWeeks = 2
+var secondSemester = SemesterConfiguration.bundled
+secondSemester.name = "个人第二学期"
+secondSemester.firstWeekSunday = "2027-02-28"
+secondSemester.teachingWeeks = 18
+secondSemester.examWeeks = 2
+var thirdSemester = SemesterConfiguration.bundled
+thirdSemester.name = "个人第三学期"
+thirdSemester.firstWeekSunday = "2027-08-29"
+thirdSemester.teachingWeeks = 16
+thirdSemester.examWeeks = 1
+var overlappingSemester = firstSemester
+overlappingSemester.name = "时间冲突学期"
+overlappingSemester.firstWeekSunday = "2026-09-06"
+precondition(SemesterConfiguration.isValidSet([firstSemester, secondSemester]))
+precondition(!SemesterConfiguration.isValidSet([secondSemester, secondSemester]))
+precondition(!SemesterConfiguration.isValidSet([firstSemester, overlappingSemester]))
+
+let multiSettings = PersonalBackup.Settings(
+    quickServiceCount: 4,
+    campus: "hunnan",
+    semester: secondSemester,
+    semesters: [firstSemester, secondSemester],
+    smartHolidays: true,
+    schoolDayOverrides: [:],
+    replacementDays: [:]
+)
+let multiOriginal = PersonalBackup(settings: multiSettings, favoriteIDs: [], events: [], savedAt: savedAt)
+let multiData = try multiOriginal.encoded()
+let multiRestored = try PersonalBackup.decode(multiData)
+precondition(multiRestored.settings.semester == secondSemester)
+precondition(multiRestored.settings.semesters == [firstSemester, secondSemester])
+precondition(multiRestored.settings.personalSemesters == [firstSemester, secondSemester])
+let multiReencoded = try multiRestored.encoded()
+precondition(multiReencoded == multiData, "Multi-semester backup should round-trip canonically")
+
+let multiJSON = try JSONSerialization.jsonObject(with: multiData) as! [String: Any]
+let multiSettingJSON = multiJSON["settings"] as! [String: Any]
+precondition(Set(multiSettingJSON.keys) == [
+    "quickServiceCount", "campus", "semester", "semesters", "smartHolidays", "schoolDayOverrides", "replacementDays"
+])
+let multiSemesterRows = multiSettingJSON["semesters"] as! [[String: Any]]
+precondition(multiSemesterRows.compactMap { $0["name"] as? String } == ["个人第一学期", "个人第二学期"])
+precondition((multiSettingJSON["semester"] as! NSDictionary) == (multiSemesterRows.last! as NSDictionary),
+             "The legacy field should keep the most recently edited personal semester")
+
+func semesterJSON(_ value: SemesterConfiguration) throws -> Any {
+    try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+}
+
+func multiBackupData(legacy: Any?, semesters: Any) throws -> Data {
+    var object = multiJSON
+    var settingsObject = multiSettingJSON
+    if let legacy { settingsObject["semester"] = legacy }
+    else { settingsObject.removeValue(forKey: "semester") }
+    settingsObject["semesters"] = semesters
+    object["settings"] = settingsObject
+    return try JSONSerialization.data(withJSONObject: object)
+}
+
+try expectInvalid {
+    _ = try PersonalBackup.decode(multiBackupData(legacy: try semesterJSON(thirdSemester),
+                                                   semesters: [try semesterJSON(firstSemester), try semesterJSON(secondSemester)]))
+}
+try expectInvalid {
+    _ = try PersonalBackup.decode(multiBackupData(legacy: try semesterJSON(secondSemester),
+                                                   semesters: [try semesterJSON(firstSemester)]))
+}
+try expectInvalid {
+    _ = try PersonalBackup.decode(multiBackupData(legacy: try semesterJSON(firstSemester),
+                                                   semesters: [try semesterJSON(firstSemester), try semesterJSON(firstSemester)]))
+}
+try expectInvalid {
+    _ = try PersonalBackup.decode(multiBackupData(legacy: try semesterJSON(firstSemester),
+                                                   semesters: [try semesterJSON(firstSemester), try semesterJSON(overlappingSemester)]))
+}
+try expectInvalid {
+    _ = try PersonalBackup.decode(multiBackupData(legacy: nil,
+                                                   semesters: [try semesterJSON(firstSemester), try semesterJSON(secondSemester)]))
+}
+var invalidSemester = firstSemester
+invalidSemester.name = " "
+try expectInvalid {
+    _ = try PersonalBackup.decode(multiBackupData(legacy: try semesterJSON(firstSemester),
+                                                   semesters: [try semesterJSON(firstSemester), try semesterJSON(invalidSemester)]))
+}
+try expectInvalid {
+    _ = try PersonalBackup.decode(multiBackupData(legacy: try semesterJSON(firstSemester), semesters: "not-a-list"))
+}
+precondition(PersonalBackup.BackupError.semesterRestoreFailed.errorDescription?.contains("个人学期校准") == true)
+
+print("PASS: Personal backup versioning, legacy/single/multi-semester payloads, validation, round-trip and idempotent schedule merge")

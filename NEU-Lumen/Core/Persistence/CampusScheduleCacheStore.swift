@@ -32,6 +32,8 @@ struct CampusScheduleCacheStore {
     struct Snapshot: Codable {
         var weeks: [String: Week] = [:]
         var exams: [String: Exams] = [:]
+        // Optional so snapshots written before multi-semester navigation still decode.
+        var calendars: [String: ScheduleTimeline.SavedCalendar]?
     }
 
     private let url: URL

@@ -150,7 +150,7 @@ struct LiveActivitySchedule {
 
     /// Useful source facts, not placeholders. Exact portal clocks are required
     /// before naming teaching periods; arbitrary personal times are not classes.
-    func expandedDetails(for item: Item, at now: Date, note: String? = nil,
+    func expandedDetails(for item: Item, at now: Date, note: String? = nil, weekLabel: String? = nil,
                          calendar: Calendar = .current) -> [LiveActivityDetail] {
         let slot = item.occurrence.slot
         var rows: [LiveActivityDetail] = []
@@ -164,12 +164,12 @@ struct LiveActivitySchedule {
             append("监考", slot.teacher)
         } else if slot.kind != "custom" {
             append("教师", slot.teacher)
-            let week = Semester.displayWeekNumber(containing: item.occurrence.date)
-            var teaching = (1...Semester.totalWeeks).contains(week) ? "第\(week)周" : "非教学周"
+            var teaching = weekLabel ?? ""
             if let first = TimetableClock.periodStarts.firstIndex(of: slot.startMinutes),
                let last = TimetableClock.periodEnds.firstIndex(of: slot.endMinutes),
                first <= last, last < TimetableClock.teachingPeriodCount {
-                teaching += first == last ? " · 第\(first + 1)节" : " · 第\(first + 1)–\(last + 1)节"
+                if !teaching.isEmpty { teaching += " · " }
+                teaching += first == last ? "第\(first + 1)节" : "第\(first + 1)–\(last + 1)节"
             }
             append("周节", teaching)
         } else { append("备注", note) }

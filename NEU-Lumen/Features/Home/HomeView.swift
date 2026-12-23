@@ -233,9 +233,7 @@ final class CampusHomeController: CampusListController {
         let name = environment.session.user?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let greeting = "\(AppTheme.greeting(date))，\(name.isEmpty ? "东大人" : name)"
         let week = Semester.displayWeekNumber(containing: date)
-        let semester: String
-        if week < 1 || week > Semester.totalWeeks { semester = "校园时光 · 假期中" }
-        else { semester = Semester.isExamWeek(week) ? "第 \(week) 周 · 考试周" : "第 \(week) 教学周" }
+        let semester = repo.timetableWeekLabel(week: week).home
         let calendarDate = date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).month().day().weekday(.wide))
         let campus = repo.campus
         // During a transition both the outgoing and incoming cell can be visible.

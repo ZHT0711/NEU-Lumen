@@ -31,9 +31,6 @@
     "direct-system-io: UserDefaults": 2,
     "pure-import: WebKit": 1
   },
-  "NEU-Lumen/Core/Models/LiveActivityData.swift": {
-    "pure-outward: Semester": 2
-  },
   "NEU-Lumen/Core/Models/LiveActivityPresentation.swift": {
     "pure-import: CoreGraphics": 1
   },
@@ -104,16 +101,12 @@
   },
   "NEU-Lumen/Features/Profile/WebDAVBackupView.swift": {
     "construct-adapter: WebDAVBackupClient": 3,
-    "direct-singleton: SemesterSettings.shared": 4,
     "direct-system-io: UserDefaults": 2
   },
   "NEU-Lumen/Features/Schedule/CourseDetails.swift": {
     "sibling-feature: CampusJourneyController": 1,
     "sibling-feature: IndoorNavigationController": 1,
     "sibling-feature: ScheduledLiveActivitySelection": 1
-  },
-  "NEU-Lumen/Features/Schedule/ScheduleSettingsSheet.swift": {
-    "direct-singleton: SemesterSettings.shared": 5
   },
   "NEU-Lumen/Features/Schedule/ScheduleView.swift": {
     "sibling-feature: AcademicExamsController": 1

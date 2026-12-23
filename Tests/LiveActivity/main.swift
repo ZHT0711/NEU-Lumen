@@ -146,6 +146,67 @@ precondition(overview.detail(groups.soon[1]).contains("上次同步数据"))
 precondition(overview.caption.contains("0/3") && overview.detail(groups.soon[0]).contains("慕课"))
 print("Live activity assignments: loaded coverage, partial versus zero, pending, overdue and progress passed")
 
+// The timetable uses the selected civil day, including past and distant dates, not the Home countdown.
+do {
+    let start = date(12)
+    let end = date(13)
+    func due(_ id: String, _ at: Date, done: Bool = false) -> LearningAssignment {
+        deadlineTask(id, at.timeIntervalSince(night), completed: done)
+    }
+    var dayReport = report
+    dayReport.assignments = [due("next", end), due("previous", start.addingTimeInterval(-1)),
+        due("z", date(12, 10, 30)), due("a", date(12, 10, 30)), due("a", date(12, 10, 30)),
+        due("midnight", start), due("done", date(12, 10), done: true), due("late", end.addingTimeInterval(-1)),
+        due("future", date(17, 19))]
+    var stale = retainedReport
+    stale.assignments = [due("a", date(12, 10, 30))]
+    let source = LiveActivityAssignments(cg: mixedCG, reports: [.mooc: dayReport, .chaoxing: stale])
+    let week = ScheduleAgenda(assignments: source, dates: (12...18).map { date($0) }, calendar: calendar)
+    precondition(week.deadlines[start]?.map(\.id) == ["mooc.midnight", "chaoxing.a", "mooc.a", "mooc.z", "mooc.late"])
+    precondition(week.deadlines[start]?[1].retained == true && week.undatedCount == 1)
+    precondition(week.deadlines[end]?.map(\.id) == ["mooc.next"] && week.deadlines[date(11)] == nil)
+    precondition(week.deadlines[date(17)]?.map(\.id) == ["mooc.future"])
+    precondition(!source.groups(at: night).soon.contains { $0.id == "mooc.future" })
+    let gaps = [StudyTimeWindow(startMinutes: 610, endMinutes: 730), StudyTimeWindow(startMinutes: 900, endMinutes: 960)]
+    let plans = week.studySuggestions(on: start, windows: gaps)
+    precondition(plans.map { $0.item.id } == ["mooc.late", "mooc.next", "mooc.future"])
+    precondition(plans.allSatisfy { $0.window == gaps[0] })
+    let morning = week.studySuggestions(on: start, windows: [.init(startMinutes: 600, endMinutes: 680)])
+    precondition(morning.map { $0.item.id } == ["mooc.a", "mooc.z", "mooc.late", "mooc.next", "mooc.future"])
+    precondition(morning.first?.window == StudyTimeWindow(startMinutes: 600, endMinutes: 630))
+    precondition(week.studySuggestions(on: start, windows: []).isEmpty)
+    precondition(week.studySuggestions(on: end, windows: gaps).map { $0.item.id } == ["mooc.future"])
+    func event(_ id: String, _ at: Date, end: Date? = nil, allDay: Bool = false) -> SystemAgendaItem {
+        .init(id: id, title: id, date: at, end: end, allDay: allDay, location: "", source: "", isReminder: end == nil)
+    }
+    let events = [event("reminder", date(12, 9, 15)), event("overnight", night, end: date(12, 2)),
+                  event("excluded", night, end: start), event("all-day", start, end: end, allDay: true)]
+    let lessons = [tomorrow, occurrence(12, 600, 600, "待定结束的考试", kind: "exam"), past,
+                   occurrence(12, 510, 555, "本机日程", kind: "custom", id: "local")]
+    let entries = week.entries(on: date(12, 15), courses: lessons, system: events)
+    let order = entries.map { entry -> String in
+        switch entry {
+        case .course(let item): item.slot.name
+        case .assignment(let item): item.id
+        case .system(let item): item.id
+        }
+    }
+    precondition(order == ["all-day", "overnight", "mooc.midnight", "本机日程", "reminder", "待定结束的考试",
+                           "明日课程", "chaoxing.a", "mooc.a", "mooc.z", "mooc.late"])
+    dayReport.assignments = [due("midnight", start, done: true)]
+    let updated = LiveActivityAssignments(cg: nil, reports: [.mooc: dayReport])
+    precondition(ScheduleAgenda(assignments: updated, dates: [start], calendar: calendar).deadlines.isEmpty)
+    precondition(ScheduleAgenda(assignments: updated, dates: [start], calendar: calendar).studySuggestions(on: start, windows: gaps).isEmpty)
+    let disconnected = ScheduleAgenda(assignments: nil, dates: [start], calendar: calendar)
+    precondition(disconnected.entries(on: start, courses: lessons, system: events).count == 6)
+    var shanghai = calendar
+    shanghai.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+    let local = ScheduleAgenda(assignments: source, dates: [start], calendar: shanghai)
+    precondition(local.deadlines[shanghai.startOfDay(for: start)]?.map(\.id) ==
+                 ["mooc.previous", "mooc.midnight", "chaoxing.a", "mooc.a", "mooc.z"])
+}
+print("Daily timetable: cross-platform deadline order, updates, midnight and calendar overlap passed")
+
 let math = GradeCourse(name: "数学", credit: 5, category: "必修", score: 92, scoreRaw: "")
 let english = GradeCourse(name: "英语", credit: 3, category: "必修", score: 88, scoreRaw: "")
 let known = GradeSemester(name: "已加载学期", termCode: "fixture", current: true, courses: [math, english])
