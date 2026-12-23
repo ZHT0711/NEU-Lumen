@@ -138,7 +138,7 @@ final class WebDAVBackupController: UIViewController, UITextFieldDelegate {
         let connection = group("WebDAV 连接", views: [addressField, usernameField, passwordField, save],
             footer: "请使用你已有权限的文件夹。连接信息保存在本机钥匙串。")
         let operations = group("手动备份与恢复", views: [upload, restoreButton, progressRow, information, failure],
-            footer: "备份包含首页与课表设置、服务收藏和本机自建日程。备份通过 HTTPS 写入所选文件夹中的 JSON 文件，服务器可读取其中的内容。")
+            footer: "备份包含首页与课表设置、服务收藏和本机自建日程。多学期校准需要支持多学期的版本才能恢复，请先更新其他设备上的应用。备份通过 HTTPS 写入所选文件夹中的 JSON 文件，服务器可读取其中的内容。")
         let content = UIStackView(arrangedSubviews: [connection, operations, remove])
         content.axis = .vertical
         content.spacing = 18

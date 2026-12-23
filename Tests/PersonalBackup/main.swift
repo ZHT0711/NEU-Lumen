@@ -59,9 +59,13 @@ precondition(emptySettingKeys == ["quickServiceCount", "smartHolidays", "schoolD
              "Backups without personal semesters must keep the v1 shape")
 
 do {
-    _ = try PersonalBackup.decode(Data(#"{"version": 2}"#.utf8))
+    _ = try PersonalBackup.decode(Data(#"{"version": 3}"#.utf8))
     preconditionFailure("A future backup version was accepted")
 } catch PersonalBackup.BackupError.unsupportedVersion {}
+try expectInvalid { _ = try PersonalBackup.decode(Data(#"{"version": 2}"#.utf8)) }
+var missingList = emptyJSON
+missingList["version"] = 2
+try expectInvalid { _ = try PersonalBackup.decode(JSONSerialization.data(withJSONObject: missingList)) }
 try expectInvalid { _ = try PersonalBackup.decode(Data("not a backup".utf8)) }
 try expectInvalid {
     _ = try PersonalBackup(settings: settings, favoriteIDs: ["service.1", "service.1"], events: []).encoded()
@@ -125,6 +129,8 @@ let multiSettings = PersonalBackup.Settings(
 let multiOriginal = PersonalBackup(settings: multiSettings, favoriteIDs: [], events: [], savedAt: savedAt)
 let multiData = try multiOriginal.encoded()
 let multiRestored = try PersonalBackup.decode(multiData)
+precondition(multiOriginal.version == 2 && multiRestored.version == 2,
+             "A legacy v1 decoder must reject a multi-semester backup before dropping the array")
 precondition(multiRestored.settings.semester == secondSemester)
 precondition(multiRestored.settings.semesters == [firstSemester, secondSemester])
 precondition(multiRestored.settings.personalSemesters == [firstSemester, secondSemester])
@@ -132,6 +138,11 @@ let multiReencoded = try multiRestored.encoded()
 precondition(multiReencoded == multiData, "Multi-semester backup should round-trip canonically")
 
 let multiJSON = try JSONSerialization.jsonObject(with: multiData) as! [String: Any]
+var transitional = multiJSON
+transitional["version"] = 1
+let migrated = try PersonalBackup.decode(JSONSerialization.data(withJSONObject: transitional))
+let rewritten = try migrated.encoded()
+precondition(migrated.settings.personalSemesters == [firstSemester, secondSemester] && rewritten == multiData)
 let multiSettingJSON = multiJSON["settings"] as! [String: Any]
 precondition(Set(multiSettingJSON.keys) == [
     "quickServiceCount", "campus", "semester", "semesters", "smartHolidays", "schoolDayOverrides", "replacementDays"

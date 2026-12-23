@@ -36,7 +36,9 @@ struct PersonalBackup: Codable {
     }
 
     init(settings: Settings, favoriteIDs: [String], events: [PlannerEvent], savedAt: Date = Date()) {
-        version = 1
+        // Older clients ignore unknown JSON fields. Rejecting v2 prevents them
+        // from silently restoring just the last of several calibrations.
+        version = settings.semesters == nil ? 1 : 2
         self.savedAt = savedAt
         self.settings = settings
         self.favoriteIDs = favoriteIDs
@@ -48,10 +50,13 @@ struct PersonalBackup: Codable {
         decoder.dateDecodingStrategy = .iso8601
         struct Header: Decodable { let version: Int }
         guard let header = try? decoder.decode(Header.self, from: data) else { throw BackupError.invalidFile }
-        guard header.version == 1 else { throw BackupError.unsupportedVersion }
+        guard header.version == 1 || header.version == 2 else { throw BackupError.unsupportedVersion }
         guard let backup = try? decoder.decode(Self.self, from: data) else { throw BackupError.invalidFile }
+        guard header.version != 2 || backup.settings.semesters != nil else { throw BackupError.invalidFile }
         try backup.validate()
-        return backup
+        // Early multi-semester snapshots used the v1 envelope. Normalize on read.
+        return Self(settings: backup.settings, favoriteIDs: backup.favoriteIDs,
+                    events: backup.events, savedAt: backup.savedAt)
     }
 
     func encoded() throws -> Data {
