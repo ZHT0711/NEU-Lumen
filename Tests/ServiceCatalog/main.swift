@@ -38,6 +38,70 @@ precondition(catalog.filtered(query: "不存在", category: nil).isEmpty, "无�
 precondition(ServiceCatalog(apps: []).categories.isEmpty, "空目录不生成虚假分类")
 print("ServiceCatalog: 14 checks passed")
 
+func matchingNativeServices(_ query: String) -> [NativeCampusService] {
+    let search = ServiceSearchQuery(query)
+    return NativeCampusService.allCases.filter { search.matches($0) }
+}
+
+let nativeSearchExpectations: [(query: String, service: NativeCampusService)] = [
+    ("电费", .payment), ("交网费", .payment), ("饭卡", .payment), ("宿舍 电费", .payment), ("JFDT", .payment),
+    ("查成绩", .academic), ("教务", .academic),
+    ("绩点", .academic), ("gPa", .academic), ("查成绩  GPA", .academic),
+    ("空教室", .academic), ("空闲教室", .academic), ("选课", .academic), ("考试安排", .academic),
+    ("未及格", .analysis), ("加权均分", .analysis),
+    ("TSG", .library), ("借书", .library),
+    ("Web VPN", .vpn), ("校外访问", .vpn),
+    ("教务查询", .academic), ("生活缴费", .payment), ("校园邮箱", .mail),
+    ("校园新闻", .news), ("校园导航", .map), ("校园电话簿", .telephone),
+    ("下载 PDF", .downloads), ("　PdF下载", .downloads),
+]
+for expectation in nativeSearchExpectations {
+    precondition(matchingNativeServices(expectation.query) == [expectation.service],
+                 "原生搜索「\(expectation.query)」应仅命中 \(expectation.service.rawValue)")
+}
+for blank in ["", " \n\t"] {
+    precondition(matchingNativeServices(blank) == NativeCampusService.allCases,
+                 "空白原生查询保留全部服务")
+}
+precondition(matchingNativeServices("d").isEmpty,
+             "单字母不能命中原生拼音缩写")
+precondition(matchingNativeServices("中心附件").isEmpty,
+             "标题尾部与副标题开头不能拼接成词")
+precondition(matchingNativeServices("电费 借书").isEmpty,
+             "相斥词必须同时满足，不能返回任一服务")
+
+let portalSearchApps = [
+    app("合成教务入口", category: "教学学习", desc: "选课与成绩查询"),
+    app("成绩公示", category: "教学学习", desc: "课程通知"),
+    app("合成缴费入口", category: "校园生活", desc: "余额与流水"),
+    app("图书馆副本", category: "校园生活", desc: "馆藏查询"),
+]
+let portalSearchCatalog = ServiceCatalog(apps: portalSearchApps)
+precondition(portalSearchCatalog.filtered(query: "合成 成绩", category: nil).map(\.name) == ["合成教务入口"],
+             "门户搜索按词 AND，且允许同一应用跨名称与描述命中")
+precondition(portalSearchCatalog.filtered(query: "成绩 合成", category: nil).map(\.name) == ["合成教务入口"],
+             "门户跨字段多词 AND 不依赖词序")
+precondition(portalSearchCatalog.filtered(query: "合成 成绩", category: "教学学习").map(\.name) == ["合成教务入口"],
+             "分类过滤与门户多词搜索共同生效")
+precondition(portalSearchCatalog.filtered(query: "合成 成绩", category: "校园生活").isEmpty,
+             "分类过滤不能泄漏其他分类结果")
+precondition(portalSearchCatalog.filtered(query: "合成", category: nil).map(\.name) == ["合成教务入口", "合成缴费入口"],
+             "门户搜索结果保持目录顺序")
+precondition(portalSearchCatalog.filtered(query: "成绩 公示", category: nil).map(\.name) == ["成绩公示"],
+             "非收藏门户仍可在完整目录命中")
+let favoriteIDs = ["合成缴费入口", "合成教务入口"]
+let favoriteApps = favoriteIDs.compactMap { id in portalSearchApps.first { $0.id == id } }
+let favoriteSearchCatalog = ServiceCatalog(apps: favoriteApps)
+precondition(favoriteSearchCatalog.filtered(query: "合成", category: nil).map(\.name) == ["合成缴费入口", "合成教务入口"],
+             "收藏子列表只在收藏范围内筛选并保持收藏顺序")
+precondition(favoriteSearchCatalog.filtered(query: "成绩 公示", category: nil).isEmpty,
+             "收藏筛选不能扩大到未收藏的门户应用")
+for nativeAlias in ["电费", "JFDT", "TSG"] {
+    precondition(portalSearchCatalog.filtered(query: nativeAlias, category: nil).isEmpty,
+                 "原生别名「\(nativeAlias)」不能污染门户搜索")
+}
+print("ServiceCatalog search: native aliases, query boundaries and portal filtering passed")
+
 // Exercise the same routing function used by Home/Services favorites, not a fixture replica.
 func routingApp(_ entry: String, mobile: String = "", id: String = "SYNTH-ROUTE") -> PortalApp {
     PortalApp(name: "合成教务入口", appId: id, url: entry, mobileUrl: mobile,

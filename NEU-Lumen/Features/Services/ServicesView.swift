@@ -20,7 +20,7 @@ struct ServicesView: UIViewControllerRepresentable {
 }
 
 final class ServiceDirectoryController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate, UISearchResultsUpdating {
-    private enum Command { case favorites, directory, resetCategory, smartSearch, retry, mathExams, city(String) }
+    private enum Command { case favorites, directory, clearFilters, smartSearch, retry, mathExams, city(String) }
     private enum Item {
         case service(NativeCampusService), app(PortalApp), action(String, String, Command), info(String)
     }
@@ -62,6 +62,7 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
     private var lastSignature: [Int] = []
     private var hasRenderedOnce = false
     private var keyword: String { (search.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var hasAppFilters: Bool { favoritesOnly || category != nil }
     private var repository: PortalRepository { environment.repository }
 
     static func navigation(environment: AppEnvironment, sceneState: CampusSceneState,
@@ -252,6 +253,14 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         render()
     }
 
+    private func clearFilters() {
+        guard hasAppFilters else { return }
+        favoritesOnly = false
+        category = nil
+        selectionFeedback?.selectionChanged()
+        render()
+    }
+
     private func setDirectory(_ enabled: Bool) {
         guard directory != enabled else { return }
         directory = enabled
@@ -259,16 +268,19 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         scope.selectedSegmentIndex = enabled ? 1 : 0
         if enabled {
             Task { [repository] in await repository.loadHotSearchIfNeeded() }
-        } else {
-            category = nil
-            favoritesOnly = false
         }
         render()
     }
 
     private func render() {
         let word = keyword
+        let query = ServiceSearchQuery(word)
         let listing = directory || !word.isEmpty
+        // 回到校园服务时筛选栏会收起，下次搜索不沿用看不见的条件。
+        if !listing {
+            category = nil
+            favoritesOnly = false
+        }
         scope.isHidden = !word.isEmpty
         toolsScroll.isHidden = !listing
         hotSearch.isHidden = !word.isEmpty || hotWords.isEmpty
@@ -277,32 +289,37 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         if readingFailed {
             display.append(Section(layout: .single, items: [.action("应用目录更新失败，点按重试", "exclamationmark.triangle", .retry)]))
         }
-        if !directory || !word.isEmpty {
-            let services = NativeCampusService.allCases.filter {
-                word.isEmpty || ($0.title + $0.subtitle).localizedCaseInsensitiveContains(word)
-            }
+        if !hasAppFilters && (!directory || !word.isEmpty) {
+            let services = NativeCampusService.allCases.filter { query.matches($0) }
             for group in word.isEmpty ? NativeCampusService.groups : ["服务"] {
                 let rows = services.filter { !word.isEmpty || $0.group == group }.map(Item.service)
                 if !rows.isEmpty { display.append(Section(title: group, layout: .service, items: rows)) }
             }
             var more: [Item] = []
-            if word.isEmpty || "数学机考预约提醒 选考 高数 线性代数".localizedCaseInsensitiveContains(word) {
+            if query.matches(fields: ["数学机考预约提醒", "选考", "高数", "线性代数"]) {
                 more.append(.action("数学机考预约提醒", "calendar.badge.clock", .mathExams))
             }
-            if let query = ShenyangLife.directoryQuery(word) {
-                more.append(.action("沈阳生活", "building.2", .city(query)))
+            if let cityQuery = ShenyangLife.directoryQuery(word) {
+                more.append(.action("沈阳生活", "building.2", .city(cityQuery)))
             }
             if !more.isEmpty { display.append(Section(title: "校园与生活", layout: .single, items: more)) }
         }
         let favorites = favoriteIDs.compactMap { id in apps.first { $0.id == id } }
         if listing {
-            let matches = ServiceCatalog(apps: favoritesOnly ? favorites : apps).filtered(query: word, category: category)
+            let matches = ServiceCatalog(apps: favoritesOnly ? favorites : apps).filtered(query: query, category: category)
             let title = (category ?? (favoritesOnly ? "我的收藏" : "全部应用")) + "（\(matches.count)）"
-            if matches.isEmpty {
-                var items: [Item] = [.info(word.isEmpty ? "暂无可用应用" : "没有匹配「\(word)」的应用")]
-                if category != nil { items.append(.action("在全部分类中查找", "magnifyingglass", .resetCategory)) }
-                display.append(Section(title: title, layout: .single, items: items))
-            } else { display.append(Section(title: title, layout: .app, items: matches.map(Item.app))) }
+            if !matches.isEmpty {
+                display.append(Section(title: title, layout: .app, items: matches.map(Item.app)))
+            } else if hasAppFilters {
+                let action = word.isEmpty ? "查看全部应用" : "在全部服务和应用中查找"
+                display.append(Section(title: title, layout: .single, items: [
+                    .info("当前筛选下没有匹配的应用"),
+                    .action(action, "magnifyingglass", .clearFilters)
+                ]))
+            } else if display.isEmpty {
+                let message = word.isEmpty ? "暂无可用应用" : "未找到结果，试试「电费」或「查成绩」"
+                display.append(Section(layout: .single, items: [.info(message)]))
+            }
             if !word.isEmpty {
                 display.append(Section(layout: .single, items: [.action("在智搜平台全校搜索", "sparkle.magnifyingglass", .smartSearch)]))
             }
@@ -478,7 +495,7 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
                     sceneState: sceneState, tabBarRequest: tabBarRequest)
             case .favorites: editFavorites()
             case .directory: setDirectory(true)
-            case .resetCategory: chooseCategory(nil)
+            case .clearFilters: clearFilters()
             case .smartSearch:
                 if let url = URL(string: "https://so.neu.edu.cn/#/accessLogin?searchWord=\(keyword.urlFormEncoded)") { open(.web(url)) }
             case .retry: loadCatalog(force: true)

@@ -15,6 +15,46 @@ struct ServiceCategory: Identifiable, Equatable {
     var id: String { name }
 }
 
+struct ServiceSearchQuery {
+    private let terms: [String]
+
+    init(_ text: String) {
+        terms = text.split(whereSeparator: \.isWhitespace).map { $0.lowercased() }
+    }
+
+    func matches(_ service: NativeCampusService) -> Bool {
+        matches(fields: [service.title, service.subtitle], aliases: Self.nativeAliases[service] ?? [])
+    }
+
+    func matches(_ app: PortalApp) -> Bool {
+        matches(fields: [app.name, app.desc, app.serviceCategory])
+    }
+
+    func matches(fields: [String], aliases: Set<String> = []) -> Bool {
+        terms.allSatisfy { term in
+            aliases.contains(term) || fields.contains { $0.localizedCaseInsensitiveContains(term) }
+        }
+    }
+
+    /// 别名只匹配完整词，避免输入一个字母就命中多个缩写。仅用于搜索，不改变门户跳转。
+    private static let nativeAliases: [NativeCampusService: Set<String>] = [
+        .academic: ["xycx", "jwxt", "教务", "教务系统", "教务查询", "查成绩", "成绩查询", "gpa", "绩点", "学分",
+                    "课程表", "空教室", "空闲教室", "选课", "考试", "考试安排"],
+        .payment: ["jfdt", "宿舍", "宿舍电费", "电量", "电费", "交电费", "查电费", "网费", "交网费",
+                   "校园网", "校园卡", "饭卡", "一卡通", "ykt", "充值", "校园卡充值", "网费充值", "生活缴费"],
+        .vpn: ["校外访问"],
+        .affairs: ["bsdt"],
+        .mail: ["xxyx", "校园邮箱", "email"],
+        .news: ["xyzx", "校园新闻"],
+        .agenda: ["xyrc"],
+        .downloads: ["xzzx", "pdf", "下载pdf", "pdf下载"],
+        .analysis: ["cjfx", "未及格", "不及格", "挂科", "加权均分", "加权平均分"],
+        .map: ["xydt", "校内导航", "校园导航"],
+        .library: ["tsg", "借书", "还书"],
+        .telephone: ["xndhb", "校园电话簿", "通讯录"]
+    ]
+}
+
 struct ServiceCatalog {
     let apps: [PortalApp]
 
@@ -61,14 +101,12 @@ struct ServiceCatalog {
     }
 
     func filtered(query: String, category: String?) -> [PortalApp] {
-        let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return apps.filter { app in
-            let matchesCategory = category == nil || app.serviceCategory == category
-            let matchesQuery = keyword.isEmpty
-                || app.name.localizedCaseInsensitiveContains(keyword)
-                || app.desc.localizedCaseInsensitiveContains(keyword)
-                || app.serviceCategory.localizedCaseInsensitiveContains(keyword)
-            return matchesCategory && matchesQuery
+        filtered(query: ServiceSearchQuery(query), category: category)
+    }
+
+    func filtered(query: ServiceSearchQuery, category: String?) -> [PortalApp] {
+        apps.filter { app in
+            (category == nil || app.serviceCategory == category) && query.matches(app)
         }
     }
 }
