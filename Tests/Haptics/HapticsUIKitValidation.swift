@@ -139,7 +139,7 @@ func runHapticsUIKitChecks() async throws {
     func record(_ name: String, _ passed: Bool, _ observed: [String: Any]) throws {
         cases.append(["name": name, "passed": passed, "observations": observed,
                       "interaction": "programmatic UIKit controls and navigation; no OS touch injection"])
-        if !passed { throw HapticsValidationFailure(message: name) }
+        if !passed { throw HapticsValidationFailure(message: name + " " + String(describing: observed)) }
     }
     // A failed start belongs to the existing stop case; never add a success case
     // or proceed with an idle control and call a no-op a successful cancellation.
@@ -291,10 +291,14 @@ func runHapticsUIKitChecks() async throws {
         guard let button = heartbeatButton(in: heart) else {
             throw HapticsValidationFailure(message: "Missing heartbeat button")
         }
+        navigation.view.layoutIfNeeded()
+        about.view.layoutIfNeeded()
         try record("heartbeat_geometry_and_accessibility", buttonIsReachable(button) && button.isAccessibilityElement &&
                    button.accessibilityTraits.contains(.button) && button.configuration?.title == "感受心跳" &&
                    button.accessibilityValue == "已停止" && button.accessibilityHint?.isEmpty == false,
                    ["height": Double(button.bounds.height), "width": Double(button.bounds.width),
+                    "is_element": button.isAccessibilityElement, "button_trait": button.accessibilityTraits.contains(.button),
+                    "hint": button.accessibilityHint ?? "", "title": button.configuration?.title ?? "",
                     "hit": buttonIsReachable(button), "heart": heart.hapticsValidationObservation])
 
         heart.hapticsValidationPress()

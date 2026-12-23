@@ -42,6 +42,8 @@ final class CampusHapticExperienceView: UIView {
             config.contentInsets = .init(top: 12, leading: 12, bottom: 12, trailing: 12)
         }
         actionButton.configuration = config
+        actionButton.isAccessibilityElement = true
+        actionButton.accessibilityTraits.insert(.button)
         actionButton.titleLabel?.font = .preferredFont(forTextStyle: .headline)
         actionButton.titleLabel?.adjustsFontForContentSizeCategory = true
         actionButton.titleLabel?.numberOfLines = 0
@@ -207,6 +209,7 @@ final class CampusHapticExperienceView: UIView {
             return attributes
         }
         actionButton.configuration = config
+        actionButton.accessibilityLabel = config?.title
         actionButton.accessibilityValue = playing ? "播放中" : "已停止"
         actionButton.accessibilityHint = playing ? "立即停止触觉和动画" : "播放六组模拟心跳，非真实心率"
     }
