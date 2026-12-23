@@ -33,8 +33,20 @@ extension PortalRepository {
         return [current.code]
     }
 
+    private func timetableCalendarCandidates(week: Int) -> [AcademicTerm] {
+        ScheduleTimeline.calendarsToRead(terms: academicTerms, week: week,
+            today: Semester.displayWeekNumber(containing: Date()), known: Set(timetableTimeline.schoolTerms(at: week)))
+    }
+
     func timetableExamStatus(week: Int) -> String? {
         let codes = timetableExamCodes(week: week)
+        if timetableCalendarCandidates(week: week).contains(where: { term in
+            let key = AcademicQueryKey.calendar(term.code)
+            if case .failed = academicState(for: key) { return true }
+            return academicWarning(for: key) != nil
+        }) {
+            return "部分学期的校历未能更新，考试安排可能不完整。请刷新课表重试。"
+        }
         guard !codes.isEmpty else {
             if academicTerms.isEmpty { return timetableExamStatus }
             if academicTerms.contains(where: { academicState(for: .calendar($0.code)) == .loading }) { return nil }
@@ -56,10 +68,7 @@ extension PortalRepository {
         await loadAcademicQuery(.terms, force: force)
         guard academicRequestContext == context, !Task.isCancelled, !academicTerms.isEmpty else { return }
         let terms = academicTerms
-        let today = Semester.displayWeekNumber(containing: Date())
-        let known = timetableTimeline.schoolTerms(at: week)
-        let candidates = known.isEmpty ? ScheduleTimeline.calendarsToRead(terms: terms, week: week, today: today)
-            : terms.filter { known.contains($0.code) }
+        let candidates = timetableCalendarCandidates(week: week)
         let day = PortalDate.isoDay(Semester.monday(of: week))
         let personal = timetableTimeline.period(at: week)?.source == .personal
         var keys = candidates.map { AcademicQueryKey.calendar($0.code) }

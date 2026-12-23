@@ -54,7 +54,7 @@ class SchedulePerformanceTests(unittest.TestCase):
             production('    private var currentAccountKey: String? {', '    private var appsLoaded = false'),
             production('    private func withRecovery<T>(retryInterruptedRequest: Bool = true,', '    /// 单接口拉取，失败返回 nil'),
             production('    var academicRequestContext: RepositoryRequestContext? { requestContext }', '    var academicPageSnapshot: AcademicPageSnapshot? {'),
-            production('    func academicPayload(for key: AcademicQueryKey) -> AcademicQueryPayload? {', '    func academicUpdatedAt(for key: AcademicQueryKey) -> Date? {'),
+            production('    func academicPayload(for key: AcademicQueryKey) -> AcademicQueryPayload? {', '    /// 每项数据独立 loading'),
             production('    func loadAcademicQuery(_ key: AcademicQueryKey, force: Bool = false) async {', '    /// 浏览器必须先核对官方 currentUser.userId'),
             production('    func academicExams(term: String) -> [AcademicExam] { academicExamCache[term] ?? [] }', '    private func loadScheduleExams(force: Bool) async {'),
             production('    func loadAcademicExams(term: String, force: Bool = false) async {', '    func reminderSnapshot(preferences: CampusReminderPreferences, now: Date = Date()) -> CampusReminderSnapshot {'),

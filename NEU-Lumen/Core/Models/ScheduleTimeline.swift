@@ -161,7 +161,8 @@ struct ScheduleTimeline {
 
     /// Bound work on a week change. The year is a hint for ordering reads only.
     /// A returned calendar must actually intersect the dates before it can be used.
-    static func calendarsToRead(terms: [AcademicTerm], week: Int, today: Int) -> [AcademicTerm] {
+    static func calendarsToRead(terms: [AcademicTerm], week: Int, today: Int,
+                                known: Set<String> = []) -> [AcademicTerm] {
         guard !terms.isEmpty else { return [] }
         let current = terms.firstIndex(where: \.current) ?? terms.startIndex
         let monday = Semester.monday(of: week)
@@ -173,6 +174,7 @@ struct ScheduleTimeline {
         let preferred = String(month <= 2 ? year - 1 : year)
         func rank(_ index: Int) -> (Int, Int, Int) {
             let term = terms[index]
+            if known.contains(term.code) { return (-1, 0, index) }
             if week == today && term.current { return (0, 0, index) }
             let hint = term.name + " " + term.code
             let fullYear = hint.contains(String(start)) && hint.contains(String(start + 1))
@@ -180,6 +182,8 @@ struct ScheduleTimeline {
             return (priority, abs(index - current), index)
         }
         let indices = terms.indices.sorted { rank($0) < rank($1) }
-        return indices.prefix(3).map { terms[$0] }
+        // A successful calendar must not prevent a failed, overlapping short term
+        // from being retried. Keep all known matches and fill the normal read budget.
+        return indices.prefix(max(3, known.count)).map { terms[$0] }
     }
 }

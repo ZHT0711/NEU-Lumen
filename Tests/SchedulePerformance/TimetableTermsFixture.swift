@@ -16,10 +16,12 @@ enum TTCall: Equatable {
     private(set) var calls: [TTCall] = []
     private var pending: [Int: CheckedContinuation<Reply, Error>] = [:]
     var suspend: (TTCall) -> Bool = { _ in false }
+    var failOnce: Set<AcademicQueryKey> = []
     var payloads: [AcademicQueryKey: AcademicQueryPayload] = [:]
     var termsByAccount: [String: [AcademicTerm]] = [:]
     func fetchAcademicQuery(_ key: AcademicQueryKey, expectedAccount: String) async throws -> AcademicQueryPayload {
         let call = TTCall.query(key, account: expectedAccount), id = calls.count; calls.append(call)
+        if failOnce.remove(key) != nil { throw URLError(.timedOut) }
         let reply: Reply
         if suspend(call) { reply = try await withCheckedThrowingContinuation { pending[id] = $0 } }
         else if key == .terms, let terms = termsByAccount[expectedAccount] { reply = .query(.terms(terms)) }
@@ -245,6 +247,38 @@ func ttCalendar(_ term: AcademicTerm, first: Int, last: Int) -> AcademicCalendar
     let label = repository.timetableWeekLabel(week: target); precondition(label.title == "第 8 周" && !label.exam)
     precondition(repository.academicExamsDate(term: first.code) != nil && repository.academicExamsDate(term: second.code) != nil)
 }
+@MainActor func testPartialCalendarRetry() async {
+    let env = TTEnvironment(); defer { env.cleanUp() }
+    let client = env.client, repo = env.repository
+    let target = Semester.displayWeekNumber(containing: Date()) - 5 * 52
+    let regular = ttTerm(code: "regular", week: target, label: "校历")
+    let short = ttTerm(code: "short", week: target, label: "短学期")
+    let monday = ttMonday(of: target)
+    client.payloads = [
+        .terms: .terms([regular, short]),
+        .calendar(regular.code): .calendar(ttCalendar(regular, first: target - 17, last: target + 3)),
+        .calendar(short.code): .calendar(ttCalendar(short, first: target, last: target + 1)),
+        .week(monday): .week(AcademicWeek(day: monday, value: nil))
+    ]
+    client.failOnce = [.calendar(short.code)]
+    await repo.loadTimetableTerms(week: target, force: false)
+    precondition(repo.timetableExamCodes(week: target) == [regular.code])
+    precondition(client.calls.compactMap(\.exam) == [regular.code])
+    precondition(repo.timetableExamStatus(week: target)?.contains("校历") == true)
+    let boundary = client.calls.count
+    await repo.loadTimetableTerms(week: target, force: true)
+    let retry = Array(client.calls.dropFirst(boundary))
+    precondition(retry.first?.key == .terms)
+    precondition(retry.compactMap(\.key).filter { $0 == .calendar(short.code) }.count == 1)
+    precondition(retry.compactMap(\.exam) == [regular.code, short.code])
+    precondition(retry.lastIndex { $0.key != nil }! < retry.firstIndex { $0.exam != nil }!)
+    precondition(repo.timetableExamStatus(week: target) == nil)
+    precondition(repo.timetableExamCodes(week: target) == [regular.code, short.code])
+    let count = client.calls.count
+    await repo.loadTimetableTerms(week: target, force: false)
+    precondition(client.calls.count == count, "完整而新鲜的校历不应重复请求")
+}
+
 @MainActor func testStaleTermCallbackAfterNewerCommit() async {
     let env = TTEnvironment(); defer { env.cleanUp() }
     let a = "tt-student-a", client = env.client, repository = env.repository
@@ -413,6 +447,7 @@ func ttCalendar(_ term: AcademicTerm, first: Int, last: Int) -> AcademicCalendar
     static func main() async {
         await testRequestOrderLabelsAndPersonalCalibration(); await testMissingCalendarOnlyCurrentWeekFallback()
         await testHistoricalWeekDoesNotUseCurrentExam(); await testOverlappingSemesters()
+        await testPartialCalendarRetry()
         await testStaleTermCallbackAfterNewerCommit(); await testCancellationWhileLoadingTermsOrCalendars()
         await testAccountSwitchRejectsLateResponses()
         try! await testOfflineNavigationAndSharedWeekCancellation()

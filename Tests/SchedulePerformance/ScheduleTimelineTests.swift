@@ -98,6 +98,12 @@ func runScheduleTimelineTests() {
     let many = [spring, fall, AcademicTerm(code: "z", name: "其他", current: false), old]
     let candidates = ScheduleTimeline.calendarsToRead(terms: many, week: key("2022-10-01"), today: key("2026-09-02"))
     precondition(candidates.count == 3 && candidates.first == old)
+    let mixed = ScheduleTimeline.calendarsToRead(terms: many, week: key("2022-10-01"), today: 1,
+                                                known: ["z"])
+    precondition(mixed.count == 3 && mixed.first?.code == "z" && mixed.contains(old))
+    let allKnown = ScheduleTimeline.calendarsToRead(terms: many, week: 1, today: 1,
+                                                   known: Set(many.map(\.code)))
+    precondition(allKnown == many, "Do not drop an authorized, overlapping term to make space for a guess")
     let winter = AcademicTerm(code: "a", name: "2024–2025 学年秋季", current: false)
     let nearby = ["2025–2026 学年春季", "2025–2026 学年秋季", "2025–2026 暑期"].enumerated().map {
         AcademicTerm(code: String($0.offset), name: $0.element, current: $0.offset == 0)
