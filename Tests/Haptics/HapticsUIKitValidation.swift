@@ -19,7 +19,6 @@ struct HapticValidationPage: UIViewControllerRepresentable {
         let root: UIViewController
         switch screen {
         case "haptics-ocean": root = AquaCoreEasterEggController()
-        case "haptics-dial": root = HapticsStandaloneDialController()
         default: root = makeHapticsAboutController(environment: environment)
         }
         let navigation = CampusNavigationController(rootViewController: root)
@@ -34,33 +33,30 @@ struct HapticValidationPage: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UINavigationController, context: Context) { }
 }
 
-private final class HapticsStandaloneDialController: UIViewController {
-    let dial = CampusMechanicalDialView()
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        title = "机械拨轮"
-        view.backgroundColor = .systemGroupedBackground
-        let scroll = UIScrollView()
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        dial.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(scroll)
-        scroll.addSubview(dial)
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-            dial.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 20),
-            dial.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -20),
-            dial.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 16),
-            dial.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
-            dial.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)
-        ])
+@MainActor
+private func heartIsIdle(_ heart: CampusHapticExperienceView) -> Bool {
+    !heart.hapticsValidationPlaying && heart.hapticsValidationTasksCleared &&
+        heart.hapticsValidationAnimationCount == 0 && heart.hapticsValidationStatus.isEmpty
+}
+
+@MainActor
+private func heartbeatButton(in view: UIView) -> UIButton? {
+    if let button = view as? UIButton, button.accessibilityIdentifier == "experience.heartbeat.toggle" {
+        return button
     }
-    override func viewWillDisappear(_ animated: Bool) {
-        dial.stop()
-        super.viewWillDisappear(animated)
+    for child in view.subviews {
+        if let button = heartbeatButton(in: child) { return button }
     }
+    return nil
+}
+
+@MainActor
+private func buttonIsReachable(_ button: UIButton) -> Bool {
+    guard let window = button.window, button.isEnabled, button.bounds.height >= 44,
+          button.bounds.width >= 44 else { return false }
+    let center = CGPoint(x: button.bounds.midX, y: button.bounds.midY)
+    let hit = window.hitTest(button.convert(center, to: window), with: nil)
+    return hit === button || hit?.isDescendant(of: button) == true
 }
 
 private struct HapticsValidationFailure: LocalizedError {
@@ -81,40 +77,34 @@ func verifyHapticsMounted(screen: String) throws {
     if screen == "haptics-ocean" {
         guard let ocean = root as? AquaCoreEasterEggController,
               ocean.hapticsValidationOcean.window === window,
-              !ocean.hapticsValidationOcean.hapticsValidationPlaying,
-              ocean.hapticsValidationOcean.hapticsValidationAnimationCount == 0 else {
-            throw HapticsValidationFailure(message: "Actual ocean page missing or started without input")
-        }
-    } else if screen == "haptics-dial" {
-        guard let standalone = root as? HapticsStandaloneDialController,
-              standalone.dial.window === window,
-              standalone.dial.hapticsValidationIndex == 12,
-              !standalone.dial.hapticsValidationTracking else {
-            throw HapticsValidationFailure(message: "Actual standalone dial missing or not idle")
-        }
-        let size = standalone.dial.hapticsValidationGeometry()
-        guard let width = size["width"] as? Double, abs(width - 240) < 1 else {
-            throw HapticsValidationFailure(message: "Standalone real dial did not lay out at 240pt")
-        }
-        if ProcessInfo.processInfo.arguments.contains("--haptics-ax"),
-           standalone.dial.traitCollection.preferredContentSizeCategory != .accessibilityExtraExtraExtraLarge {
-            throw HapticsValidationFailure(message: "AX trait did not reach the real UIKit dial")
+              ocean.hapticsValidationOcean.hapticsValidationPlaying,
+              ocean.hapticsValidationOcean.hapticsValidationOceanStopVisible,
+              UIAccessibility.isReduceMotionEnabled || ocean.hapticsValidationOcean.hapticsValidationAnimationCount > 0 else {
+            throw HapticsValidationFailure(message: "Ocean did not start on appearance with a visible stop control")
         }
     } else {
-        guard let (heart, dial) = hapticsAboutControls(root), heart.window === window,
-              dial.window === window, !heart.hapticsValidationPlaying,
-              heart.hapticsValidationAnimationCount == 0, dial.hapticsValidationIndex == 12 else {
+        guard let heart = hapticsAboutControls(root), heart.window === window,
+              heartIsIdle(heart), hapticsBrandVisible(root) else {
             throw HapticsValidationFailure(message: "Actual ProfileSettingsController(.about) missing or not idle")
         }
-    }
-    // Optional evidence-only preview: an explicit fixture flag sends the real control action.
-    // The five mandatory screenshot launches omit this flag and remain idle.
-    if screen != "haptics-checks", ProcessInfo.processInfo.arguments.contains("--haptics-preview") {
-        if let ocean = root as? AquaCoreEasterEggController {
-            ocean.hapticsValidationOcean.hapticsValidationPress()
-        } else if let (heart, _) = hapticsAboutControls(root) {
-            heart.hapticsValidationPress()
+        if screen == "haptics-credits" {
+            hapticsToggleCredits(root)
+            navigation.view.layoutIfNeeded()
+            root.view.layoutIfNeeded()
+            guard root.title == "鸣谢", hapticsAcknowledgementsVisible(root),
+                  hapticsAboutControls(root) === heart, heartIsIdle(heart) else {
+                throw HapticsValidationFailure(message: "Credits did not open silently on the actual page")
+            }
         }
+        if ProcessInfo.processInfo.arguments.contains("--haptics-ax"),
+           heart.traitCollection.preferredContentSizeCategory != .accessibilityExtraExtraExtraLarge {
+            throw HapticsValidationFailure(message: "AX trait did not reach the actual heartbeat control")
+        }
+    }
+    // Ocean starts through the real appearance lifecycle, even for the optional preview.
+    if screen == "haptics-about", ProcessInfo.processInfo.arguments.contains("--haptics-preview"),
+       let heart = hapticsAboutControls(root) {
+        heart.hapticsValidationPress()
     }
 }
 
@@ -126,7 +116,7 @@ func verifyHapticsPreviewRunning(screen: String) throws {
     let experience: CampusHapticExperienceView?
     if let ocean = root as? AquaCoreEasterEggController {
         experience = ocean.hapticsValidationOcean
-    } else if let root, let (heart, _) = hapticsAboutControls(root) {
+    } else if let root, let heart = hapticsAboutControls(root) {
         experience = heart
     } else { experience = nil }
     guard let experience, experience.hapticsValidationPlaying,
@@ -143,14 +133,12 @@ func runHapticsUIKitChecks() async throws {
     let supports = CHHapticEngine.capabilitiesForHardware().supportsHaptics
     var cases: [[String: Any]] = []
     var cleanupExperiences: [CampusHapticExperienceView] = []
-    var cleanupDials: [CampusMechanicalDialView] = []
     defer {
         cleanupExperiences.forEach { $0.stop() }
-        cleanupDials.forEach { $0.stop() }
     }
     func record(_ name: String, _ passed: Bool, _ observed: [String: Any]) throws {
         cases.append(["name": name, "passed": passed, "observations": observed,
-                      "interaction": "programmatic UIKit control/accessibility/recognizer; no OS touch injection"])
+                      "interaction": "programmatic UIKit controls and navigation; no OS touch injection"])
         if !passed { throw HapticsValidationFailure(message: name) }
     }
     // A failed start belongs to the existing stop case; never add a success case
@@ -178,16 +166,13 @@ func runHapticsUIKitChecks() async throws {
         try verifyHapticsMounted(screen: "haptics-checks")
         guard let navigation = HapticsValidationMount.navigation,
               let about = navigation.topViewController,
-              let (heart, dial) = hapticsAboutControls(about),
+              let heart = hapticsAboutControls(about),
               let scene = navigation.view.window?.windowScene else {
             throw HapticsValidationFailure(message: "Mounted actual about controller has no controls/scene")
         }
         cleanupExperiences.append(heart)
-        cleanupDials.append(dial)
-        try record("manual_start_no_autoplay", !heart.hapticsValidationPlaying &&
-                   heart.hapticsValidationAnimationCount == 0 && heart.hapticsValidationTasksCleared &&
-                   !dial.hapticsValidationTracking && dial.hapticsValidationFeedbackAbsent,
-                   ["heart": heart.hapticsValidationObservation, "dial": dial.hapticsValidationObservation])
+        try record("manual_start_no_autoplay", heartIsIdle(heart) && hapticsBrandVisible(about),
+                   ["heart": heart.hapticsValidationObservation, "brand": hapticsBrandVisible(about)])
 
         let durations = try CampusHapticPlayer.hapticsValidationPatternDurations()
         try record("actual_corehaptics_pattern_construction", durations.values.allSatisfy { $0 > 0 && $0 <= 12.01 },
@@ -213,93 +198,60 @@ func runHapticsUIKitChecks() async throws {
                    heart.hapticsValidationAnimationCount == 0 && heart.hapticsValidationTasksCleared,
                    ["immediately_after_stop": heartStopped, "after_400ms": heart.hapticsValidationObservation])
 
-        dial.hapticsValidationSwitchOff()
-        let dialVisual = dial.hapticsValidationObservation
-        try record("dial_capability_visual_only", supports ||
-                   ((dialVisual["note"] as? String)?.contains("不支持") == true &&
-                    dialVisual["switch_enabled"] as? Bool == false), dialVisual)
-        dial.hapticsValidationBeginDrag()
-        let trackingBeforeSwitch = dial.hapticsValidationTracking
-        let indexBeforeSwitch = dial.hapticsValidationIndex
-        dial.hapticsValidationSwitchOff()
-        dial.hapticsValidationChangeDrag()
-        try record("switch_off_cancels_active_drag_without_revive", trackingBeforeSwitch &&
-                   !dial.hapticsValidationTracking && dial.hapticsValidationIndex == indexBeforeSwitch &&
-                   dial.hapticsValidationFeedbackAbsent, dial.hapticsValidationObservation)
-        let startIndex = dial.hapticsValidationIndex
-        dial.hapticsValidationIncrement()
-        let incremented = dial.hapticsValidationIndex
-        dial.hapticsValidationDecrement()
-        let decremented = dial.hapticsValidationIndex
-        dial.hapticsValidationPlus()
-        let plus = dial.hapticsValidationIndex
-        dial.hapticsValidationMinus()
-        try record("voiceover_methods_and_plus_minus_switch_off", incremented == startIndex + 1 &&
-                   decremented == startIndex && plus == startIndex + 1 &&
-                   dial.hapticsValidationIndex == startIndex && dial.hapticsValidationFeedbackAbsent,
-                   ["initial": startIndex, "increment": incremented, "decrement": decremented,
-                    "plus": plus, "final": dial.hapticsValidationObservation,
-                    "note": "Invokes accessibility methods, not a running VoiceOver gesture"])
+        try record("credits_stay_visible_after_stop", hapticsAcknowledgementsVisible(about) &&
+                   heartIsIdle(heart) && heart.hapticsValidationObservation["accessibility_value"] as? String == "已停止",
+                   ["title": about.title ?? "", "heart": heart.hapticsValidationObservation])
+        hapticsToggleCredits(about)
+        try await Task.sleep(for: .milliseconds(200))
+        try record("credits_return_restores_brand", hapticsBrandVisible(about) && !hapticsAcknowledgementsVisible(about) &&
+                   hapticsAboutControls(about) === heart && heartIsIdle(heart),
+                   ["brand": hapticsBrandVisible(about), "heart": heart.hapticsValidationObservation])
+        hapticsToggleCredits(about)
+        try await Task.sleep(for: .milliseconds(200))
+        try record("credits_navigation_without_playback", about.title == "鸣谢" &&
+                   hapticsAcknowledgementsVisible(about) && hapticsAboutControls(about) === heart && heartIsIdle(heart),
+                   ["title": about.title ?? "", "heart": heart.hapticsValidationObservation])
+        heart.hapticsValidationPress()
+        try await Task.sleep(for: .milliseconds(200))
+        let beforeCreditsReturn = heart.hapticsValidationObservation
+        try requireStarted("credits_return_stops_playback", heart.hapticsValidationPlaying &&
+                           hapticsAcknowledgementsVisible(about), beforeCreditsReturn)
+        hapticsToggleCredits(about)
+        try await Task.sleep(for: .milliseconds(300))
+        try record("credits_return_stops_playback", heartIsIdle(heart) && hapticsBrandVisible(about),
+                   ["before": beforeCreditsReturn, "after": heart.hapticsValidationObservation])
+
+        // No suspension before the second press: the startup task must still be pending.
+        heart.hapticsValidationPress()
+        let beforeEarlyStop = heart.hapticsValidationObservation
+        try requireStarted("heartbeat_cancel_during_startup", heart.hapticsValidationPlaying &&
+                           !heart.hapticsValidationTasksCleared, beforeEarlyStop)
+        heart.hapticsValidationPress()
+        try await Task.sleep(for: .milliseconds(300))
+        try record("heartbeat_cancel_during_startup", heartIsIdle(heart),
+                   ["before": beforeEarlyStop, "after": heart.hapticsValidationObservation])
 
         heart.hapticsValidationPress()
-        try await Task.sleep(for: .milliseconds(150))
-        let heartBeforeDial = heart.hapticsValidationObservation
-        try requireStarted("about_mutual_exclusion", heart.hapticsValidationPlaying,
-                           ["heart_before_dial": heartBeforeDial])
-        dial.hapticsValidationBeginDrag()
-        let dragStoppedHeart = !heart.hapticsValidationPlaying && dial.hapticsValidationTracking
-        let afterDialStart: [String: Any] = ["heart": heart.hapticsValidationObservation,
-                                             "dial": dial.hapticsValidationObservation]
-        try requireStarted("about_mutual_exclusion", dragStoppedHeart, afterDialStart)
+        let beforeRestart = heart.hapticsValidationObservation
+        try requireStarted("heartbeat_immediate_restart", heart.hapticsValidationPlaying, beforeRestart)
         heart.hapticsValidationPress()
-        try await Task.sleep(for: .milliseconds(150))
-        try record("about_mutual_exclusion", dragStoppedHeart && heart.hapticsValidationPlaying &&
-                   !dial.hapticsValidationTracking,
-                   ["heart_before_dial": heartBeforeDial, "after_dial_start": afterDialStart,
-                    "dial_start_stopped_heart": dragStoppedHeart, "heart": heart.hapticsValidationObservation,
-                    "dial": dial.hapticsValidationObservation])
+        let cancelled = heartIsIdle(heart)
+        heart.hapticsValidationPress()
+        try await Task.sleep(for: .milliseconds(350))
+        try record("heartbeat_immediate_restart", cancelled && heart.hapticsValidationPlaying &&
+                   (UIAccessibility.isReduceMotionEnabled || heart.hapticsValidationAnimationCount > 0) &&
+                   heart.hapticsValidationObservation["accessibility_value"] as? String == "播放中",
+                   ["before": beforeRestart, "cancelled": cancelled, "after": heart.hapticsValidationObservation])
         heart.stop()
 
-        let indexBeforeDrag = dial.hapticsValidationIndex
-        dial.hapticsValidationBeginDrag()
-        let recognizerBegan = dial.hapticsValidationTracking
-        dial.hapticsValidationChangeDrag()
-        let moved = dial.hapticsValidationIndex
-        dial.stop()
-        dial.hapticsValidationChangeDrag()
-        try record("recognizer_stop_does_not_revive", recognizerBegan && moved != indexBeforeDrag &&
-                   !dial.hapticsValidationTracking && dial.hapticsValidationIndex == moved,
-                   ["index_before_drag": indexBeforeDrag, "index_before_late_change": moved,
-                    "input": "synthetic UIPan subclass invokes real production rotate action; not OS touch",
-                    "after_late_change": dial.hapticsValidationObservation])
-        dial.hapticsValidationBeginDrag()
-        let beforeMultitouch = dial.hapticsValidationObservation
-        let indexBeforeMultitouch = dial.hapticsValidationIndex
-        try requireStarted("multitouch_cancels_without_revive", dial.hapticsValidationTracking, beforeMultitouch)
-        dial.hapticsValidationChangeDrag(touches: 2)
-        let afterMultitouch = dial.hapticsValidationObservation
-        let cancelledByMultitouch = !dial.hapticsValidationTracking
-        let afterTwoTouches = dial.hapticsValidationIndex
-        dial.hapticsValidationChangeDrag()
-        try record("multitouch_cancels_without_revive", cancelledByMultitouch &&
-                   afterTwoTouches == indexBeforeMultitouch && !dial.hapticsValidationTracking &&
-                   dial.hapticsValidationIndex == afterTwoTouches && dial.hapticsValidationFeedbackAbsent,
-                   ["before": beforeMultitouch, "after_cancel": afterMultitouch,
-                    "after": dial.hapticsValidationObservation])
-
-        let oldCallback = dial.onInteractionBegan
-        let beforeCallback = dial.hapticsValidationIndex
-        dial.onInteractionBegan = { [weak dial] in dial?.stop() }
-        dial.hapticsValidationPlus()
-        dial.onInteractionBegan = oldCallback
-        let dialCancelled = dial.hapticsValidationIndex == beforeCallback
-        let oldHeartCallback = heart.onPlaybackRequested
-        heart.onPlaybackRequested = { [weak heart] in heart?.stop() }
+        let oldHeartCallback = heart.onReveal
+        var callbackInvoked = false
+        heart.onReveal = { [weak heart] in callbackInvoked = true; heart?.stop() }
         heart.hapticsValidationPress()
-        heart.onPlaybackRequested = oldHeartCallback
+        heart.onReveal = oldHeartCallback
         try await Task.sleep(for: .milliseconds(150))
-        try record("explicit_stop_inside_callback_not_revived", dialCancelled && !heart.hapticsValidationPlaying,
-                   ["dial_index_unchanged": dialCancelled, "heart": heart.hapticsValidationObservation])
+        try record("explicit_stop_inside_callback_not_revived", callbackInvoked && heartIsIdle(heart),
+                   ["callback_invoked": callbackInvoked, "heart": heart.hapticsValidationObservation])
 
         let notifications: [(String, Notification.Name, Any?)] = [
             ("application_resign_active", UIApplication.willResignActiveNotification, nil),
@@ -315,24 +267,12 @@ func runHapticsUIKitChecks() async throws {
             let heartAfterNotification = heart.hapticsValidationObservation
             let stoppedHeart = !heart.hapticsValidationPlaying && heart.hapticsValidationTasksCleared &&
                 heart.hapticsValidationAnimationCount == 0
-            // The real about-page controls are mutually exclusive: exercise the
-            // dial separately so starting it cannot mask a heart notification bug.
-            dial.hapticsValidationBeginDrag()
-            let dialBeforeNotification = dial.hapticsValidationObservation
-            try requireStarted(name + "_stops", dial.hapticsValidationTracking,
-                               ["heart": heartBeforeNotification, "dial": dialBeforeNotification])
-            NotificationCenter.default.post(name: notification, object: object)
-            let dialAfterNotification = dial.hapticsValidationObservation
-            let stoppedDial = !dial.hapticsValidationTracking
-            let index = dial.hapticsValidationIndex
-            dial.hapticsValidationChangeDrag()
-            try record(name + "_stops", stoppedHeart && stoppedDial && !dial.hapticsValidationTracking &&
-                       dial.hapticsValidationIndex == index && dial.hapticsValidationFeedbackAbsent,
+            try await Task.sleep(for: .milliseconds(150))
+            try record(name + "_stops", stoppedHeart && heartIsIdle(heart),
                        ["notification_posted_programmatically": notification.rawValue,
                         "scene_identity_matches_window": (object as? UIScene) === scene,
-                        "before": ["heart": heartBeforeNotification, "dial": dialBeforeNotification],
-                        "after_notification": ["heart": heartAfterNotification, "dial": dialAfterNotification],
-                        "after": ["heart": heart.hapticsValidationObservation, "dial": dial.hapticsValidationObservation]])
+                        "before": heartBeforeNotification, "after_notification": heartAfterNotification,
+                        "after": heart.hapticsValidationObservation])
         }
 
         heart.hapticsValidationPress()
@@ -348,18 +288,19 @@ func runHapticsUIKitChecks() async throws {
                     "expected_seconds": CampusHapticExperience.heartbeat.duration,
                     "final": heart.hapticsValidationObservation])
 
-        let geometry = dial.hapticsValidationGeometry()
-        let hitKeys = ["center_dead_zone", "rim_accepts_angle", "rim_hits_real_control", "minus_hit", "plus_hit", "adjustable"]
-        try record("real_dial_geometry_local_hit_testing", hitKeys.allSatisfy { geometry[$0] as? Bool == true } &&
-                   (geometry["minimum_touches"] as? Int) == 1 && (geometry["maximum_touches"] as? Int) == 1 &&
-                   (geometry["minus_height"] as? Double ?? 0) >= 44 && (geometry["plus_height"] as? Double ?? 0) >= 44,
-                   geometry)
+        guard let button = heartbeatButton(in: heart) else {
+            throw HapticsValidationFailure(message: "Missing heartbeat button")
+        }
+        try record("heartbeat_geometry_and_accessibility", buttonIsReachable(button) && button.isAccessibilityElement &&
+                   button.accessibilityTraits.contains(.button) && button.configuration?.title == "感受心跳" &&
+                   button.accessibilityValue == "已停止" && button.accessibilityHint?.isEmpty == false,
+                   ["height": Double(button.bounds.height), "width": Double(button.bounds.width),
+                    "hit": buttonIsReachable(button), "heart": heart.hapticsValidationObservation])
 
         heart.hapticsValidationPress()
         try await Task.sleep(for: .milliseconds(100))
-        let aboutBeforeNavigation: [String: Any] = ["heart": heart.hapticsValidationObservation,
-                                                    "dial": dial.hapticsValidationObservation]
-        try requireStarted("actual_navigation_stops_about_and_ocean_is_manual",
+        let aboutBeforeNavigation = heart.hapticsValidationObservation
+        try requireStarted("actual_navigation_stops_about_and_starts_ocean",
                            heart.hapticsValidationPlaying, aboutBeforeNavigation)
         let oceanController = AquaCoreEasterEggController()
         navigation.pushViewController(oceanController, animated: false)
@@ -368,46 +309,45 @@ func runHapticsUIKitChecks() async throws {
         let ocean = oceanController.hapticsValidationOcean
         cleanupExperiences.append(ocean)
         let aboutAfterPlaybackNavigation: [String: Any] = ["heart": heart.hapticsValidationObservation,
-                                                           "dial": dial.hapticsValidationObservation,
                                                            "ocean": ocean.hapticsValidationObservation]
-        let aboutPlaybackStoppedByNavigation = !heart.hapticsValidationPlaying &&
-            heart.hapticsValidationTasksCleared && heart.hapticsValidationAnimationCount == 0 &&
-            !dial.hapticsValidationTracking && !ocean.hapticsValidationPlaying &&
-            ocean.hapticsValidationAnimationCount == 0 && ocean.window != nil
-        let aboutNavigationCase = "actual_navigation_stops_about_and_ocean_is_manual"
-        // Fail before returning/starting the dial: its mutual-exclusion callback
-        // must not hide a broken playback stop on the first navigation.
+        let aboutPlaybackStoppedByNavigation = heartIsIdle(heart) && ocean.hapticsValidationPlaying &&
+            ocean.hapticsValidationOceanStopVisible && ocean.window != nil
+        let aboutNavigationCase = "actual_navigation_stops_about_and_starts_ocean"
         if !aboutPlaybackStoppedByNavigation {
             try record(aboutNavigationCase, false,
                        ["before": aboutBeforeNavigation, "after": aboutAfterPlaybackNavigation])
         }
+        ocean.hapticsValidationPress()
+        try await Task.sleep(for: .milliseconds(250))
+        let oceanAfterStop = ocean.hapticsValidationObservation
+        if !ocean.hapticsValidationOceanIdle {
+            try record(aboutNavigationCase, false,
+                       ["before": aboutAfterPlaybackNavigation, "after_stop": oceanAfterStop])
+        }
         _ = navigation.popViewController(animated: false)
         navigation.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(250))
-        dial.hapticsValidationBeginDrag()
-        let aboutDialBeforeNavigation = dial.hapticsValidationObservation
-        try requireStarted(aboutNavigationCase, navigation.topViewController === about &&
-                           dial.window != nil && dial.hapticsValidationTracking, aboutDialBeforeNavigation)
+        guard navigation.topViewController === about, hapticsAcknowledgementsVisible(about), heartIsIdle(heart) else {
+            throw HapticsValidationFailure(message: "Returning from ocean lost the credits page or resumed playback")
+        }
+        hapticsToggleCredits(about)
+        try await Task.sleep(for: .milliseconds(200))
+        guard hapticsBrandVisible(about) else {
+            throw HapticsValidationFailure(message: "Could not return to about before ocean re-entry")
+        }
         navigation.pushViewController(oceanController, animated: false)
         navigation.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(250))
-        let aboutAfterDialNavigation: [String: Any] = ["heart": heart.hapticsValidationObservation,
-                                                       "dial": dial.hapticsValidationObservation,
-                                                       "ocean": ocean.hapticsValidationObservation]
-        try record("actual_navigation_stops_about_and_ocean_is_manual", aboutPlaybackStoppedByNavigation &&
-                   !heart.hapticsValidationPlaying && heart.hapticsValidationTasksCleared &&
-                   heart.hapticsValidationAnimationCount == 0 && !dial.hapticsValidationTracking &&
-                   dial.hapticsValidationFeedbackAbsent && !ocean.hapticsValidationPlaying &&
-                   ocean.hapticsValidationAnimationCount == 0 && ocean.window != nil,
+        try record("actual_navigation_stops_about_and_starts_ocean", aboutPlaybackStoppedByNavigation &&
+                   heartIsIdle(heart) && ocean.hapticsValidationPlaying &&
+                   ocean.hapticsValidationOceanStopVisible && ocean.window != nil,
                    ["before": aboutBeforeNavigation, "after": aboutAfterPlaybackNavigation,
-                    "dial_navigation": ["before": aboutDialBeforeNavigation, "after": aboutAfterDialNavigation]])
-        ocean.hapticsValidationPress()
-        try await Task.sleep(for: .milliseconds(250))
+                    "after_stop": oceanAfterStop, "reentry": ocean.hapticsValidationObservation])
         let oceanAnimationCount = ocean.hapticsValidationAnimationCount
         let oceanReduceMotion = UIAccessibility.isReduceMotionEnabled
         try record("ocean_unsupported_visual_fallback", ocean.hapticsValidationPlaying &&
                    (oceanReduceMotion || oceanAnimationCount > 0) &&
-                   (supports || ocean.hapticsValidationStatus.contains("不支持")),
+                   (supports || ocean.hapticsValidationCapability.contains("不支持")),
                    ["supports_haptics": supports, "physical_output_claimed": false,
                     "reduce_motion": oceanReduceMotion, "animation_count": oceanAnimationCount,
                     "actual": ocean.hapticsValidationObservation])
@@ -415,50 +355,64 @@ func runHapticsUIKitChecks() async throws {
         try await Task.sleep(for: .seconds(CampusHapticExperience.ocean.duration * 0.5))
         let oceanMidpoint = ocean.hapticsValidationPlaying
         try await Task.sleep(for: .seconds(CampusHapticExperience.ocean.duration * 0.5 + 0.5))
-        try record("ocean_finite_timeline", oceanMidpoint && !ocean.hapticsValidationPlaying &&
-                   ocean.hapticsValidationTasksCleared && ocean.hapticsValidationAnimationCount == 0,
+        try record("ocean_finite_timeline", oceanMidpoint && ocean.hapticsValidationOceanIdle,
                    ["elapsed_after_start_observation_seconds": Date().timeIntervalSince(oceanBegin),
                     "playing_at_midpoint": oceanMidpoint,
                     "expected_seconds": CampusHapticExperience.ocean.duration,
                     "final": ocean.hapticsValidationObservation])
-        ocean.hapticsValidationPress()
-        try await Task.sleep(for: .milliseconds(150))
+        func reenterOcean() async throws {
+            guard navigation.popViewController(animated: false) === oceanController else {
+                throw HapticsValidationFailure(message: "Expected ocean before re-entry")
+            }
+            try await Task.sleep(for: .milliseconds(150))
+            navigation.pushViewController(oceanController, animated: false)
+            navigation.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        try await reenterOcean()
         let oceanBeforeScene = ocean.hapticsValidationObservation
         try requireStarted("ocean_scene_stop", ocean.hapticsValidationPlaying, oceanBeforeScene)
         NotificationCenter.default.post(name: UIScene.willDeactivateNotification, object: scene)
-        try record("ocean_scene_stop", !ocean.hapticsValidationPlaying && ocean.hapticsValidationTasksCleared &&
-                   ocean.hapticsValidationAnimationCount == 0,
-                   ["before": oceanBeforeScene, "after": ocean.hapticsValidationObservation])
-        ocean.hapticsValidationPress()
+        let stoppedAtDeactivation = ocean.hapticsValidationOceanIdle
+        NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
         try await Task.sleep(for: .milliseconds(150))
+        try record("ocean_scene_stop", stoppedAtDeactivation && ocean.hapticsValidationOceanIdle,
+                   ["before": oceanBeforeScene, "stopped_at_deactivation": stoppedAtDeactivation,
+                    "after": ocean.hapticsValidationObservation])
+        try await reenterOcean()
         let oceanBeforeNavigation = ocean.hapticsValidationObservation
-        try requireStarted("ocean_navigation_stop_and_standalone_240pt", ocean.hapticsValidationPlaying,
+        try requireStarted("ocean_navigation_stop_and_about_return", ocean.hapticsValidationPlaying,
                            oceanBeforeNavigation)
-        let standalone = HapticsStandaloneDialController()
-        cleanupDials.append(standalone.dial)
-        navigation.setViewControllers([standalone], animated: false)
+        let popped = navigation.popViewController(animated: false)
         navigation.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(250))
-        standalone.view.layoutIfNeeded()
-        let standaloneGeometry = standalone.dial.hapticsValidationGeometry()
-        try record("ocean_navigation_stop_and_standalone_240pt", !ocean.hapticsValidationPlaying &&
-                   ocean.hapticsValidationTasksCleared && ocean.hapticsValidationAnimationCount == 0 &&
-                   standalone.dial.window != nil && !standalone.dial.hapticsValidationTracking &&
-                   abs((standaloneGeometry["width"] as? Double ?? 0) - 240) < 1 &&
-                   abs((standaloneGeometry["height"] as? Double ?? 0) - 240) < 1,
-                   ["before": oceanBeforeNavigation,
-                    "after": ["ocean": ocean.hapticsValidationObservation, "dial": standalone.dial.hapticsValidationObservation],
-                    "dial": standaloneGeometry])
-        standalone.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
-        standalone.view.setNeedsLayout()
-        standalone.view.layoutIfNeeded()
+        try record("ocean_navigation_stop_and_about_return", popped === oceanController &&
+                   navigation.topViewController === about && ocean.hapticsValidationOceanIdle &&
+                   ocean.window == nil && hapticsBrandVisible(about) && heartIsIdle(heart),
+                   ["before": oceanBeforeNavigation, "after": ocean.hapticsValidationObservation,
+                    "brand": hapticsBrandVisible(about), "heart": heart.hapticsValidationObservation])
+        about.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        about.view.setNeedsLayout()
+        about.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(250))
-        try record("real_container_ax_trait", standalone.dial.traitCollection.preferredContentSizeCategory ==
-                   .accessibilityExtraExtraExtraLarge, standalone.dial.hapticsValidationObservation)
+        var ancestor = button.superview
+        while let view = ancestor {
+            if let scroll = view as? UIScrollView {
+                scroll.scrollRectToVisible(button.convert(button.bounds, to: scroll), animated: false)
+                break
+            }
+            ancestor = view.superview
+        }
+        about.view.layoutIfNeeded()
+        try record("real_container_ax_trait", button.traitCollection.preferredContentSizeCategory ==
+                   .accessibilityExtraExtraExtraLarge && buttonIsReachable(button) && heartIsIdle(heart) &&
+                   button.titleLabel?.adjustsFontForContentSizeCategory == true,
+                   ["category": button.traitCollection.preferredContentSizeCategory.rawValue,
+                    "height": Double(button.bounds.height), "hit": buttonIsReachable(button),
+                    "heart": heart.hapticsValidationObservation])
         // No running visual sessions remain when either marker is written.
         heart.stop()
         ocean.stop()
-        standalone.dial.stop()
         try persist(true, "\(cases.count) actual UIKit haptics cases; simulator visual fallback; no physical haptic claim")
     } catch {
         if cases.last?["passed"] as? Bool != false {

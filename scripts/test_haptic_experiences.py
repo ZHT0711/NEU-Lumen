@@ -53,7 +53,15 @@ class HapticExperienceContracts(unittest.TestCase):
             self.assertIn(token, self.view)
         self.assertIn('case playing, unsupported, unavailable', self.player)
 
-    def test_manual_start_and_cancellable_deadline(self):
+    def test_ocean_starts_on_appearance_and_stops_on_departure(self):
+        appearance = self.ocean.split('override func viewDidAppear(', 1)[1].split('override func ', 1)[0]
+        self.assertIn('waveExperience.playOceanOnAppearance()', appearance)
+        departure = self.ocean.split('override func viewWillDisappear(', 1)[1].split('override func ', 1)[0]
+        self.assertIn('waveExperience.stop()', departure)
+        self.assertIn('UIScene.didActivateNotification', self.view)
+        self.assertIn('UIApplication.didBecomeActiveNotification', self.view)
+
+    def test_no_initializer_playback_and_cancellable_deadline(self):
         initializer = self.view.split('init(_ experience:', 1)[1].split('required init?', 1)[0]
         self.assertNotIn('haptics.play(', initializer)
         for token in ('sessionID != nil { stop(); return }', 'Task.sleep(for: .seconds(duration))',
@@ -95,10 +103,24 @@ class HapticExperienceContracts(unittest.TestCase):
             self.assertIn(token, self.ocean)
         self.assertIn('case .about: aboutPage', self.profile)
 
-    def test_mutual_exclusion_cannot_revive_a_cancelled_request(self):
+    def test_heartbeat_uses_a_compact_pink_icon_and_keeps_touch_target(self):
+        for token in ('pointSize: experience == .ocean ? 22 : 17', 'config.imagePlacement = .leading',
+                      'UIConfigurationColorTransformer { _ in .systemPink }', 'config.baseForegroundColor = .label',
+                      'actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)', '"感受心跳"'):
+            self.assertIn(token, self.view)
+        initializer = self.view.split('init(_ experience:', 1)[1].split('required init?', 1)[0]
+        self.assertIn('statusLabel.isHidden = true', initializer)
+        preview = self.view.split('private func beginPreview(', 1)[1].split('private func stopPlayback(', 1)[0]
+        self.assertIn('if experience == .heartbeat, let capabilityNote', preview)
+        self.assertIn('statusLabel.text = capabilityNote', preview)
+        stop = self.view.split('private func stopPlayback(', 1)[1].split('private func updateButton()', 1)[0]
+        self.assertIn('statusLabel.isHidden = true', stop)
+        self.assertIn('statusLabel.text = nil', stop)
+
+    def test_revealing_credits_cannot_revive_a_cancelled_request(self):
         toggle = self.view.split('private func toggle()', 1)[1].split('private func beginPreview', 1)[0]
         before_callback = toggle.index('let revision = playbackRevision')
-        callback = toggle.index('onPlaybackRequested?()')
+        callback = toggle.index('if experience == .heartbeat { onReveal?() }')
         after_callback = toggle.index('guard revision == playbackRevision')
         session = toggle.index('let identity = UUID()')
         self.assertLess(before_callback, callback)
@@ -106,16 +128,13 @@ class HapticExperienceContracts(unittest.TestCase):
         self.assertLess(after_callback, session)
         stop = self.view.split('private func stopPlayback(', 1)[1].split('private func updateButton()', 1)[0]
         self.assertLess(stop.index('playbackRevision &+= 1'), stop.index('guard sessionID != nil'))
-        self.assertIn('dial.onInteractionBegan = { [weak heartbeat] in heartbeat?.stop() }', self.profile)
-        self.assertIn('heartbeat.onPlaybackRequested = { [weak dial] in dial?.stop() }', self.profile)
+        self.assertIn('heartbeat.onReveal =', self.profile)
 
     def test_future_ci_requires_real_native_haptic_suites_in_every_mode(self):
         workflow = (ROOT / '.github/workflows/build-unsigned.yml').read_text()
         catalog = workflow.split('- name: Test categories, timetable, grades and cookies', 1)[1].split('\n      - name:', 1)[0]
         after_modes = catalog.index('(cd scripts && python3 -m unittest "${suites[@]}")')
-        for suite in ('test_haptic_experiences.py', 'test_mechanical_dial.py'):
-            command = f'python3 scripts/{suite} --require-swift -v'
-            self.assertGreater(catalog.index(command), after_modes)
+        self.assertGreater(catalog.index('python3 scripts/test_haptic_experiences.py --require-swift -v'), after_modes)
         # Merely wiring future tests must not enable a new push-triggered feature build.
         trigger = workflow.split('\npermissions:', 1)[0]
         self.assertNotIn('feature/haptic-experiences', trigger)

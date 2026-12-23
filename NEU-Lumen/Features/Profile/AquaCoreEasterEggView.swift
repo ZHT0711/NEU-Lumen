@@ -73,6 +73,11 @@ final class AquaCoreEasterEggController: UIViewController {
         ])
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        waveExperience.playOceanOnAppearance()
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         waveExperience.stop()
         super.viewWillDisappear(animated)

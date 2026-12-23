@@ -161,7 +161,9 @@ class UIPreviewTests(unittest.TestCase):
         common = runner.split('if [[ "${UI_PREVIEW_PROFILE:-full}" == nightly ]]', 1)[0]
         self.assertIn('launch_screenshot_page haptics-checks', common)
         self.assertIn('wait_ui_marker haptics-checks.txt', common)
-        self.assertIn('launch_screenshot_page haptics-dial --haptics-ax', common)
+        self.assertIn('for HAPTIC_SCREEN in haptics-about haptics-ocean haptics-credits; do', common)
+        self.assertIn('launch_screenshot_page haptics-about --haptics-ax', common)
+        self.assertIn('screenshot "$OUTPUT/haptics-about-ax-light.png"', common)
         verifier = (root / 'scripts/verify_ui_screenshots.sh').read_text()
         nightly_verifier = verifier.split('  nightly)', 1)[1].split('    ;;', 1)[0]
         self.assertIn('SCREENS=(card services native-map campus-journey)', nightly_verifier)
@@ -228,7 +230,7 @@ class UIPreviewTests(unittest.TestCase):
         verifier = (root / 'scripts/verify_ui_screenshots.sh').read_text()
         captures = re.search(r'for CAPTURE in ([^;]+); do', verifier).group(1).split()
         self.assertEqual(tuple(name + '.png' for name in captures), preview.HAPTIC_SCREENSHOTS)
-        kinds = tuple(re.sub(r'-(?:ax-)?(?:light|dark)$', '', name) for name in captures)
+        kinds = tuple(re.sub(r'-(?:light|dark)$', '', name) for name in captures)
         expected_passes = tuple(line for capture, kind in zip(captures, kinds)
                                 for line in ('PASS: rendered screenshot content ' + kind,
                                              'PASS: haptics capture ' + capture + '.png'))

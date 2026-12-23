@@ -77,12 +77,8 @@ if [[ "$PROFILE" == full ]]; then
 fi
 
 : > "$OUTPUT/haptics-content-checks.txt"
-for CAPTURE in haptics-about-light haptics-about-dark haptics-ocean-light haptics-dial-light haptics-dial-ax-light; do
-  case "$CAPTURE" in
-    haptics-about-*) HAPTIC_KIND=haptics-about ;;
-    haptics-ocean-*) HAPTIC_KIND=haptics-ocean ;;
-    haptics-dial-*) HAPTIC_KIND=haptics-dial ;;
-  esac
+for CAPTURE in haptics-about-light haptics-about-dark haptics-ocean-light haptics-credits-light haptics-about-ax-light; do
+  HAPTIC_KIND="${CAPTURE%-*}"
   "$OCR" "$OUTPUT/$CAPTURE.png" "screen:$HAPTIC_KIND" 2>&1 \
     | tee -a "$OUTPUT/haptics-content-checks.txt" | tee -a "$LOG"
   # This filename-bound PASS is emitted only after the real Vision pipeline succeeds.

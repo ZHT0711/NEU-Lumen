@@ -58,7 +58,7 @@ NIGHTLY_CHECKS = ('campus-entrances-screenshot.txt', 'service-title-academic-cen
                   'services-panel-light-checks.txt', 'services-panel-dark-checks.txt', 'affairs-card-margins.txt')
 
 HAPTIC_SCREENSHOTS = ('haptics-about-light.png', 'haptics-about-dark.png', 'haptics-ocean-light.png',
-                      'haptics-dial-light.png', 'haptics-dial-ax-light.png')
+                      'haptics-credits-light.png', 'haptics-about-ax-light.png')
 HAPTIC_CHECKS = ('haptics-checks.txt', 'haptics-content-checks.txt')
 HAPTIC_EVIDENCE = 'haptics-evidence.json'
 # Schema v1 emitted by Tests/Haptics/HapticsUIKitValidation.swift. Keep this
@@ -68,34 +68,34 @@ HAPTIC_CASE_NAMES = (
     'actual_corehaptics_pattern_construction',
     'heartbeat_start_and_capability_visual',
     'heartbeat_explicit_stop_no_revive',
-    'dial_capability_visual_only',
-    'switch_off_cancels_active_drag_without_revive',
-    'voiceover_methods_and_plus_minus_switch_off',
-    'about_mutual_exclusion',
-    'recognizer_stop_does_not_revive',
-    'multitouch_cancels_without_revive',
+    'credits_stay_visible_after_stop',
+    'credits_return_restores_brand',
+    'credits_navigation_without_playback',
+    'credits_return_stops_playback',
+    'heartbeat_cancel_during_startup',
+    'heartbeat_immediate_restart',
     'explicit_stop_inside_callback_not_revived',
     'application_resign_active_stops',
     'application_background_stops',
     'scene_deactivate_stops',
     'scene_background_stops',
     'heartbeat_finite_timeline',
-    'real_dial_geometry_local_hit_testing',
-    'actual_navigation_stops_about_and_ocean_is_manual',
+    'heartbeat_geometry_and_accessibility',
+    'actual_navigation_stops_about_and_starts_ocean',
     'ocean_unsupported_visual_fallback',
     'ocean_finite_timeline',
     'ocean_scene_stop',
-    'ocean_navigation_stop_and_standalone_240pt',
+    'ocean_navigation_stop_and_about_return',
     'real_container_ax_trait',
 )
-HAPTIC_INTERACTION = 'programmatic UIKit control/accessibility/recognizer; no OS touch injection'
+HAPTIC_INTERACTION = 'programmatic UIKit controls and navigation; no OS touch injection'
 HAPTIC_SOURCE = 'actual UIKit controllers and production controls in disposable simulator copy'
 HAPTIC_DETAIL = (f'{len(HAPTIC_CASE_NAMES)} actual UIKit haptics cases; '
                  'simulator visual fallback; no physical haptic claim')
 # Each actual OCR success is followed by its capture identity, emitted only
 # after the pipefail-protected OCR pipeline succeeds in verify_ui_screenshots.sh.
 HAPTIC_OCR_PASSES = tuple(line for capture, kind in zip(HAPTIC_SCREENSHOTS, (
-    'haptics-about', 'haptics-about', 'haptics-ocean', 'haptics-dial', 'haptics-dial'))
+    'haptics-about', 'haptics-about', 'haptics-ocean', 'haptics-credits', 'haptics-about-ax'))
     for line in ('PASS: rendered screenshot content ' + kind, 'PASS: haptics capture ' + capture))
 SCREENSHOTS += HAPTIC_SCREENSHOTS
 CHECKS += HAPTIC_CHECKS

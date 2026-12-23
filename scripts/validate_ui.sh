@@ -123,7 +123,7 @@ xcrun simctl ui "$SIM_ID" appearance light
 launch_screenshot_page haptics-checks
 wait_ui_marker haptics-checks.txt 90
 cp "$CONTAINER/Documents/haptics-evidence.json" "$OUTPUT/haptics-evidence.json"
-for HAPTIC_SCREEN in haptics-about haptics-ocean haptics-dial; do
+for HAPTIC_SCREEN in haptics-about haptics-ocean haptics-credits; do
   launch_screenshot_page "$HAPTIC_SCREEN"
   xcrun simctl io "$SIM_ID" screenshot "$OUTPUT/$HAPTIC_SCREEN-light.png"
 done
@@ -131,8 +131,8 @@ xcrun simctl ui "$SIM_ID" appearance dark
 launch_screenshot_page haptics-about
 xcrun simctl io "$SIM_ID" screenshot "$OUTPUT/haptics-about-dark.png"
 xcrun simctl ui "$SIM_ID" appearance light
-launch_screenshot_page haptics-dial --haptics-ax
-xcrun simctl io "$SIM_ID" screenshot "$OUTPUT/haptics-dial-ax-light.png"
+launch_screenshot_page haptics-about --haptics-ax
+xcrun simctl io "$SIM_ID" screenshot "$OUTPUT/haptics-about-ax-light.png"
 if [[ "${UI_PREVIEW_PROFILE:-full}" == nightly ]]; then
   # Nightly captures the current app and changed native services, without the
   # full browser/persistence/ActivityKit matrix used by formal releases.

@@ -442,7 +442,7 @@ struct UIValidationRoot: View {
         Group {
             if ready {
                 switch screen {
-                case "haptics-about", "haptics-ocean", "haptics-dial", "haptics-checks":
+                case "haptics-about", "haptics-ocean", "haptics-credits", "haptics-checks":
                     HapticValidationPage(screen: screen)
                 case "schedule": ScheduleView()
                 case "services", "services-directory": ServicesView()

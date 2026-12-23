@@ -1,9 +1,7 @@
 import UIKit
 
-/// Explicit start/stop, finite duration, no sound, and no vibration just for opening a page.
+/// The ocean starts on presentation. The heartbeat always requires a tap.
 final class CampusHapticExperienceView: UIView {
-    /// Lets a nearby interactive experience stop before this finite pattern starts.
-    var onPlaybackRequested: (() -> Void)?
     /// Reveal the host's accompanying content on an explicit start, never on stop or appearance.
     var onReveal: (() -> Void)?
 
@@ -13,6 +11,7 @@ final class CampusHapticExperienceView: UIView {
     private let statusLabel = UILabel()
     private let waves = OceanWavePreview()
     private var sessionID: UUID?
+    private var pendingOceanPlayback = false
     private var startup: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
     private var capabilityNote: String?
@@ -29,17 +28,28 @@ final class CampusHapticExperienceView: UIView {
         var config = UIButton.Configuration.plain()
         config.image = UIImage(systemName: experience == .ocean ? "waveform" : "heart.fill")
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
-            pointSize: experience == .ocean ? 22 : 60, weight: .medium)
-        config.imagePlacement = .top
-        config.imagePadding = 10
-        config.baseForegroundColor = experience == .ocean ? .white : .systemRed
-        config.contentInsets = .init(top: 12, leading: 12, bottom: 12, trailing: 12)
+            pointSize: experience == .ocean ? 22 : 17, weight: .medium)
+        if experience == .heartbeat {
+            config.imagePlacement = .leading
+            config.imagePadding = 6
+            config.imageColorTransformer = UIConfigurationColorTransformer { _ in .systemPink }
+            config.baseForegroundColor = .label
+            config.contentInsets = .init(top: 6, leading: 8, bottom: 6, trailing: 8)
+        } else {
+            config.imagePlacement = .top
+            config.imagePadding = 10
+            config.baseForegroundColor = .white
+            config.contentInsets = .init(top: 12, leading: 12, bottom: 12, trailing: 12)
+        }
         actionButton.configuration = config
         actionButton.titleLabel?.font = .preferredFont(forTextStyle: .headline)
         actionButton.titleLabel?.adjustsFontForContentSizeCategory = true
         actionButton.titleLabel?.numberOfLines = 0
         actionButton.titleLabel?.textAlignment = .center
-        actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        let minimumHeight = actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        // A hidden arranged subview gets a required zero-height constraint from UIStackView.
+        if experience == .ocean { minimumHeight.priority = UILayoutPriority(999) }
+        minimumHeight.isActive = true
         actionButton.accessibilityIdentifier = experience == .ocean ? "experience.ocean.toggle" : "experience.heartbeat.toggle"
         actionButton.addAction(UIAction { [weak self] _ in self?.toggle() }, for: .primaryActionTriggered)
 
@@ -47,9 +57,9 @@ final class CampusHapticExperienceView: UIView {
         statusLabel.adjustsFontForContentSizeCategory = true
         statusLabel.numberOfLines = 0
         statusLabel.textAlignment = .center
-        statusLabel.textColor = experience == .ocean ? UIColor.white.withAlphaComponent(0.82) : .secondaryLabel
-        statusLabel.text = restingDescription
-        let items: [UIView] = experience == .ocean ? [waves, actionButton, statusLabel] : [actionButton, statusLabel]
+        statusLabel.textColor = .secondaryLabel
+        statusLabel.isHidden = true
+        let items: [UIView] = experience == .ocean ? [waves, actionButton] : [actionButton, statusLabel]
         let stack = UIStackView(arrangedSubviews: items)
         stack.axis = .vertical
         stack.spacing = 6
@@ -58,11 +68,16 @@ final class CampusHapticExperienceView: UIView {
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -18)
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: experience == .ocean ? 16 : 4),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: experience == .ocean ? -18 : -4)
         ])
         waves.heightAnchor.constraint(equalToConstant: 72).isActive = true
         updateButton()
+        if experience == .ocean {
+            for name in [UIScene.didActivateNotification, UIApplication.didBecomeActiveNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(startPendingOcean), name: name, object: nil)
+            }
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(suspendPlayback),
             name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(suspendPlayback),
@@ -83,21 +98,31 @@ final class CampusHapticExperienceView: UIView {
     }
 
     /// Called before navigation/dismissal as well as on detachment and app deactivation.
-    func stop() { stopPlayback(completed: false) }
+    func stop() {
+        pendingOceanPlayback = false
+        stopPlayback()
+    }
 
-    private var restingDescription: String {
-        experience == .ocean
-            ? "轻触体验两次潮起潮落，12 秒后自动停止。不播放音效。"
-            : "轻触红心，感受六组一强一弱的模拟心跳。非真实心率。"
+    func playOceanOnAppearance() {
+        guard experience == .ocean, sessionID == nil else { return }
+        // On cold launch the page may appear before the scene and app are both active.
+        pendingOceanPlayback = true
+        startPendingOcean()
+    }
+
+    @objc private func startPendingOcean() {
+        guard pendingOceanPlayback else { return }
+        toggle()
     }
 
     private func toggle() {
         if sessionID != nil { stop(); return }
-        guard window?.windowScene?.activationState == .foregroundActive,
+        guard experience == .heartbeat || pendingOceanPlayback,
+              window?.windowScene?.activationState == .foregroundActive,
               UIApplication.shared.applicationState == .active else { return }
-        onReveal?()
+        pendingOceanPlayback = false
         let revision = playbackRevision
-        onPlaybackRequested?()
+        if experience == .heartbeat { onReveal?() }
         // The callback may navigate, detach, or explicitly stop us. Do not revive that request.
         guard revision == playbackRevision,
               window?.windowScene?.activationState == .foregroundActive,
@@ -106,17 +131,16 @@ final class CampusHapticExperienceView: UIView {
         sessionID = identity
         capabilityNote = nil
         updateButton()
-        statusLabel.text = "正在准备体验……再次轻触可取消。"
         deadline = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             guard !Task.isCancelled, self?.sessionID == identity else { return }
-            self?.stopPlayback(completed: false, interrupted: true)
+            self?.stopPlayback()
         }
         startup = Task { @MainActor [weak self, haptics = self.haptics, experience = self.experience] in
             guard self?.sessionID == identity, !Task.isCancelled else { return }
             let availability = await haptics.play(experience) { [weak self] in
                 guard self?.sessionID == identity else { return }
-                self?.stopPlayback(completed: false, interrupted: true)
+                self?.stopPlayback()
             }
             guard let self, self.sessionID == identity, !Task.isCancelled else { return }
             self.startup = nil
@@ -129,20 +153,21 @@ final class CampusHapticExperienceView: UIView {
         deadline = nil
         switch availability {
         case .cancelled:
-            stopPlayback(completed: false)
+            stopPlayback()
             return
         case .playing:
-            statusLabel.text = experience == .ocean ? "潮起，潮落……再次轻触可停止。" : "咚—咚……再次轻触可停止。"
+            break
         case .unsupported:
             capabilityNote = "当前设备不支持此触觉，仅显示视觉体验。"
-            statusLabel.text = capabilityNote
         case .unavailable:
             capabilityNote = "触觉暂时不可用，仅显示视觉体验。"
-            statusLabel.text = capabilityNote
         }
-        updateButton()
-        if let capabilityNote, UIAccessibility.isVoiceOverRunning {
-            UIAccessibility.post(notification: .announcement, argument: capabilityNote)
+        if experience == .heartbeat, let capabilityNote {
+            statusLabel.text = capabilityNote
+            statusLabel.isHidden = false
+            if UIAccessibility.isVoiceOverRunning {
+                UIAccessibility.post(notification: .announcement, argument: capabilityNote)
+            }
         }
         layoutIfNeeded()
         startAnimations()
@@ -150,11 +175,11 @@ final class CampusHapticExperienceView: UIView {
         deadline = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .seconds(duration)) } catch { return }
             guard !Task.isCancelled, self?.sessionID == identity else { return }
-            self?.stopPlayback(completed: true)
+            self?.stopPlayback()
         }
     }
 
-    private func stopPlayback(completed: Bool, interrupted: Bool = false) {
+    private func stopPlayback() {
         playbackRevision &+= 1
         guard sessionID != nil else { return }
         sessionID = nil
@@ -166,14 +191,16 @@ final class CampusHapticExperienceView: UIView {
         waves.stop()
         actionButton.imageView?.layer.removeAnimation(forKey: "simulated-heartbeat")
         updateButton()
-        statusLabel.text = capabilityNote ?? (interrupted ? "体验已暂停，轻触可重新开始。" :
-            completed ? "体验结束。" + restingDescription : restingDescription)
+        statusLabel.isHidden = true
+        statusLabel.text = nil
+        capabilityNote = nil
     }
 
     private func updateButton() {
         let playing = sessionID != nil
         var config = actionButton.configuration
-        config?.title = experience == .ocean ? (playing ? "停止海浪" : "感受海浪") : (playing ? "停止心跳" : "感受心跳")
+        actionButton.isHidden = experience == .ocean && !playing
+        config?.title = experience == .ocean ? "停止海浪" : (playing ? "停止心跳" : "感受心跳")
         config?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
             attributes.font = UIFont.preferredFont(forTextStyle: .headline)
@@ -181,7 +208,7 @@ final class CampusHapticExperienceView: UIView {
         }
         actionButton.configuration = config
         actionButton.accessibilityValue = playing ? "播放中" : "已停止"
-        actionButton.accessibilityHint = playing ? "立即停止触觉和动画" : "点按播放短暂体验，不会自动循环"
+        actionButton.accessibilityHint = playing ? "立即停止触觉和动画" : "播放六组模拟心跳，非真实心率"
     }
 
     private func startAnimations() {

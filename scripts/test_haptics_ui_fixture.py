@@ -136,17 +136,17 @@ class HapticsUIFixtureContracts(unittest.TestCase):
                         self.assertFalse((destination / "NEU-Lumen/App/HapticsUIKitValidation.swift").exists())
                 path.write_text(original)
 
-    def test_routes_are_actual_controllers_and_real_dial(self):
-        for route in ("haptics-about", "haptics-ocean", "haptics-dial", "haptics-checks"):
+    def test_routes_are_actual_controllers_and_credits(self):
+        for route in ("haptics-about", "haptics-ocean", "haptics-credits", "haptics-checks"):
             self.assertIn('"' + route + '"', self.app)
         for actual in ("makeHapticsAboutController(environment:", "AquaCoreEasterEggController()",
-                       "let dial = CampusMechanicalDialView()", "root.view.window", "--haptics-ax"):
+                       "hapticsToggleCredits(root)", "root.view.window", "--haptics-ax"):
             self.assertIn(actual, self.runner)
         self.assertIn("ProfileSettingsController(environment: environment, page: .about)",
                       (FIXTURES / "ProfileAccess.swift").read_text())
         factory = self.runner.split("func makeUIViewController", 1)[1].split("func updateUIViewController", 1)[0]
         self.assertNotIn("hapticsValidationPress()", factory)
-        self.assertNotIn("hapticsValidationBeginDrag()", factory)
+        self.assertNotIn("hapticsToggleCredits(", factory)
 
     def test_snapshot_marker_after_mounted_verification(self):
         marker = self.app.index('try ("PASS: screenshot page mounted "')
@@ -154,9 +154,12 @@ class HapticsUIFixtureContracts(unittest.TestCase):
         self.assertLess(self.app.index("try await runHapticsUIKitChecks()"), marker)
         self.assertIn("else if screen.hasPrefix(\"haptics-\")", self.app)
 
-    def test_preview_opt_in_only_after_idle_assertions(self):
+    def test_preview_only_presses_heartbeat_after_idle_assertions(self):
         mount = self.runner.split("func verifyHapticsMounted", 1)[1].split("func verifyHapticsPreviewRunning", 1)[0]
-        preview = mount.index('screen != "haptics-checks"')
+        preview = mount.index('if screen == "haptics-about"')
+        self.assertIn("ocean.hapticsValidationOcean.hapticsValidationPlaying", mount[:preview])
+        self.assertIn("ocean.hapticsValidationOcean.hapticsValidationOceanStopVisible", mount[:preview])
+        self.assertNotIn("hapticsValidationOcean.hapticsValidationPress()", mount)
         self.assertGreater(preview, mount.index('Actual ProfileSettingsController(.about) missing or not idle'))
         self.assertIn('contains("--haptics-preview")', mount[preview:])
         self.assertIn("hapticsValidationPress()", mount[preview:])
@@ -176,7 +179,7 @@ class HapticsUIFixtureContracts(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         self.assertNotIn('supports == true', self.runner)
         self.assertIn('heart.hapticsValidationStatus.contains("不支持")', self.runner)
-        self.assertIn('ocean.hapticsValidationStatus.contains("不支持")', self.runner)
+        self.assertIn('ocean.hapticsValidationCapability.contains("不支持")', self.runner)
         self.assertEqual(self.runner.count('"playing_at_midpoint"'), 2)
 
     def test_stop_cases_assert_this_start_before_the_stop_and_keep_before_after(self):
@@ -184,20 +187,20 @@ class HapticsUIFixtureContracts(unittest.TestCase):
         self.assertIn('if !active { try record(name, false,', helper)
         self.assertIn('"phase": "start_precondition", "before": before', helper)
         segments = [
-            ("let beforeMultitouch", 'try requireStarted("multitouch_cancels_without_revive", dial.hapticsValidationTracking',
-             "dial.hapticsValidationChangeDrag(touches: 2)", "let oldCallback"),
+            ("let beforeCreditsReturn", 'try requireStarted("credits_return_stops_playback", heart.hapticsValidationPlaying',
+             "hapticsToggleCredits(about)", "let beforeEarlyStop"),
+            ("let beforeEarlyStop", 'try requireStarted("heartbeat_cancel_during_startup", heart.hapticsValidationPlaying',
+             "heart.hapticsValidationPress()", "let beforeRestart"),
+            ("let beforeRestart", 'try requireStarted("heartbeat_immediate_restart", heart.hapticsValidationPlaying',
+             "heart.hapticsValidationPress()", "let oldHeartCallback"),
             ("let heartBeforeNotification", 'try requireStarted(name + "_stops", heart.hapticsValidationPlaying',
-             "NotificationCenter.default.post", "let dialBeforeNotification"),
-            ("let dialBeforeNotification", 'try requireStarted(name + "_stops", dial.hapticsValidationTracking',
-             "NotificationCenter.default.post", 'heart.hapticsValidationPress()\n        let heartbeatBegin'),
-            ("let aboutBeforeNavigation", 'try requireStarted("actual_navigation_stops_about_and_ocean_is_manual",\n                           heart.hapticsValidationPlaying',
-             "navigation.pushViewController", "let oceanAnimationCount"),
-            ("let aboutDialBeforeNavigation", 'try requireStarted(aboutNavigationCase, navigation.topViewController === about &&\n                           dial.window != nil && dial.hapticsValidationTracking',
+             "NotificationCenter.default.post", "let heartbeatBegin"),
+            ("let aboutBeforeNavigation", 'try requireStarted("actual_navigation_stops_about_and_starts_ocean",\n                           heart.hapticsValidationPlaying',
              "navigation.pushViewController", "let oceanAnimationCount"),
             ("let oceanBeforeScene", 'try requireStarted("ocean_scene_stop", ocean.hapticsValidationPlaying',
              "NotificationCenter.default.post", "let oceanBeforeNavigation"),
-            ("let oceanBeforeNavigation", 'try requireStarted("ocean_navigation_stop_and_standalone_240pt", ocean.hapticsValidationPlaying',
-             "navigation.setViewControllers", "standalone.traitOverrides"),
+            ("let oceanBeforeNavigation", 'try requireStarted("ocean_navigation_stop_and_about_return", ocean.hapticsValidationPlaying',
+             "navigation.popViewController", "about.traitOverrides"),
         ]
         for begin, required, action, end in segments:
             block = self.runner.split(begin, 1)[1].split(end, 1)[0]
@@ -209,35 +212,43 @@ class HapticsUIFixtureContracts(unittest.TestCase):
                 without_precondition = block.replace(required, "", 1)
                 with self.assertRaises(AssertionError):
                     self.assertIn(required, without_precondition)
-        for begin, end in (("let beforeMultitouch", "let oldCallback"),
+        for begin, end in (("let beforeCreditsReturn", "let beforeEarlyStop"),
+                           ("let beforeEarlyStop", "let beforeRestart"),
+                           ("let beforeRestart", "let oldHeartCallback"),
                            ("for (name, notification, object) in notifications", "let heartbeatBegin"),
                            ("let aboutBeforeNavigation", "let oceanAnimationCount"),
                            ("let oceanBeforeScene", "let oceanBeforeNavigation"),
-                           ("let oceanBeforeNavigation", "standalone.traitOverrides")):
+                           ("let oceanBeforeNavigation", "about.traitOverrides")):
             block = self.runner.split(begin, 1)[1].split(end, 1)[0]
             self.assertIn('"before":', block)
             self.assertIn('"after":', block)
         notifications = self.runner.split("for (name, notification, object) in notifications", 1)[1].split("let heartbeatBegin", 1)[0]
-        self.assertIn("stoppedHeart && stoppedDial && !dial.hapticsValidationTracking", notifications)
-        self.assertIn("cancelledByMultitouch &&", self.runner)
-        self.assertIn("afterTwoTouches == indexBeforeMultitouch", self.runner)
+        self.assertIn("stoppedHeart && heartIsIdle(heart)", notifications)
+        self.assertIn("callbackInvoked && heartIsIdle(heart)", self.runner)
         navigation = self.runner.split("let aboutBeforeNavigation", 1)[1].split("let oceanAnimationCount", 1)[0]
         self.assertLess(navigation.index("if !aboutPlaybackStoppedByNavigation"),
                         navigation.index("navigation.popViewController(animated: false)"))
-        self.assertIn('"dial_navigation": ["before": aboutDialBeforeNavigation, "after": aboutAfterDialNavigation]', navigation)
+        self.assertIn('"reentry": ocean.hapticsValidationObservation', navigation)
         self.assertEqual(navigation.count("navigation.pushViewController(oceanController, animated: false)"), 2)
 
-    def test_mutual_exclusion_requires_both_active_sides_before_switching(self):
-        block = self.runner.split('let heartBeforeDial =', 1)[1].split('let indexBeforeDrag', 1)[0]
-        first = 'try requireStarted("about_mutual_exclusion", heart.hapticsValidationPlaying,'
-        second = 'try requireStarted("about_mutual_exclusion", dragStoppedHeart, afterDialStart)'
-        self.assertLess(block.index(first), block.index('dial.hapticsValidationBeginDrag()'))
-        self.assertLess(block.index(second), block.index('heart.hapticsValidationPress()'))
-        self.assertIn('"heart_before_dial": heartBeforeDial, "after_dial_start": afterDialStart', block)
-        for required in (first, second):
-            with self.subTest(required=required):
-                with self.assertRaises(AssertionError):
-                    self.assertIn(required, block.replace(required, '', 1))
+    def test_ocean_appears_without_input_and_stops_without_resuming(self):
+        block = self.runner.split("let oceanController =", 1)[1].split("about.traitOverrides", 1)[0]
+        self.assertEqual(block.count("ocean.hapticsValidationPress()"), 1)
+        self.assertLess(block.index("if !aboutPlaybackStoppedByNavigation"), block.index("ocean.hapticsValidationPress()"))
+        self.assertLess(block.index("if !ocean.hapticsValidationOceanIdle"), block.index("navigation.popViewController"))
+        self.assertEqual(block.count("try await reenterOcean()"), 2)
+        self.assertIn("oceanMidpoint && ocean.hapticsValidationOceanIdle", block)
+        self.assertLess(block.index("UIScene.didActivateNotification"),
+                        block.index("stoppedAtDeactivation && ocean.hapticsValidationOceanIdle"))
+
+    def test_credits_and_return_preserve_the_same_real_control(self):
+        mount = self.runner.split('if screen == "haptics-credits"', 1)[1].split('if screen == "haptics-about"', 1)[0]
+        self.assertLess(mount.index('hapticsToggleCredits(root)'), mount.index('hapticsAcknowledgementsVisible(root)'))
+        self.assertIn('hapticsAboutControls(root) === heart, heartIsIdle(heart)', mount)
+        self.assertNotIn('hapticsValidationPress()', mount)
+        self.assertIn('hapticsAboutControls(about) === heart && heartIsIdle(heart)', self.runner)
+        self.assertIn('heartIsIdle(heart) && hapticsBrandVisible(about)', self.runner)
+        self.assertIn('heart.onReveal = oldHeartCallback', self.runner)
 
     def test_mandatory_start_cases_assert_actual_animation_or_reduce_motion(self):
         for name, prefix in (("heartbeat_start_and_capability_visual", "heart"),
@@ -256,14 +267,14 @@ class HapticsUIFixtureContracts(unittest.TestCase):
         expected = {
             "manual_start_no_autoplay", "actual_corehaptics_pattern_construction",
             "heartbeat_start_and_capability_visual", "heartbeat_explicit_stop_no_revive",
-            "dial_capability_visual_only", "switch_off_cancels_active_drag_without_revive",
-            "voiceover_methods_and_plus_minus_switch_off", "about_mutual_exclusion",
-            "recognizer_stop_does_not_revive", "multitouch_cancels_without_revive",
+            "credits_stay_visible_after_stop", "credits_return_restores_brand",
+            "credits_navigation_without_playback", "credits_return_stops_playback",
+            "heartbeat_cancel_during_startup", "heartbeat_immediate_restart",
             "explicit_stop_inside_callback_not_revived", "application_resign_active_stops",
             "application_background_stops", "scene_deactivate_stops", "scene_background_stops",
-            "heartbeat_finite_timeline", "real_dial_geometry_local_hit_testing",
-            "actual_navigation_stops_about_and_ocean_is_manual", "ocean_unsupported_visual_fallback",
-            "ocean_finite_timeline", "ocean_scene_stop", "ocean_navigation_stop_and_standalone_240pt",
+            "heartbeat_finite_timeline", "heartbeat_geometry_and_accessibility",
+            "actual_navigation_stops_about_and_starts_ocean", "ocean_unsupported_visual_fallback",
+            "ocean_finite_timeline", "ocean_scene_stop", "ocean_navigation_stop_and_about_return",
             "real_container_ax_trait",
         }
         literal_names = re.findall(r'try record\("([^"\\]+)"', self.runner)
@@ -272,19 +283,21 @@ class HapticsUIFixtureContracts(unittest.TestCase):
                               re.findall(r'\("([^"\\]+)", (?:UIApplication|UIScene)\.', notification_block)]
         self.assertEqual(len(literal_names + notification_names), 23)
         self.assertEqual(set(literal_names + notification_names), expected)
-        self.assertIn('"interaction": "programmatic UIKit control/accessibility/recognizer; no OS touch injection"', self.runner)
+        self.assertIn('"interaction": "programmatic UIKit controls and navigation; no OS touch injection"', self.runner)
         self.assertIn('"source": "actual UIKit controllers and production controls in disposable simulator copy"', self.runner)
 
-    def test_private_access_is_in_own_type_extensions(self):
-        source = (FIXTURES / "DialAccess.swift").read_text()
-        outer = source.split("extension CampusDialControl", 1)[0]
-        for private in ("dial.model", "dial.rotate(", "dial.trackingAngle("):
-            self.assertNotIn(private, outer)
-        self.assertIn("extension CampusDialControl", source)
-        self.assertIn("UIPanGestureRecognizer", source)
-        self.assertIn("not described as an OS touch", source)
-        self.assertIn("sendActions(for: .touchUpInside)", source)
-        self.assertIn("dial.accessibilityIncrement()", source)
+    def test_heartbeat_geometry_and_accessibility_use_production_button(self):
+        source = (FIXTURES / "ExperienceAccess.swift").read_text()
+        self.assertIn("extension CampusHapticExperienceView", source)
+        self.assertIn("actionButton.sendActions(for: .primaryActionTriggered)", source)
+        for required in ('button.accessibilityIdentifier == "experience.heartbeat.toggle"',
+                         'button.bounds.height >= 44', 'button.bounds.width >= 44',
+                         'window.hitTest(button.convert(center, to: window)',
+                         'button.accessibilityTraits.contains(.button)', 'button.isAccessibilityElement',
+                         'button.titleLabel?.adjustsFontForContentSizeCategory == true'):
+            self.assertIn(required, self.runner)
+        ax = self.runner.split('try record("real_container_ax_trait"', 1)[1].split('try persist(true', 1)[0]
+        self.assertIn('.accessibilityExtraExtraExtraLarge && buttonIsReachable(button)', ax)
 
 
 if __name__ == "__main__":

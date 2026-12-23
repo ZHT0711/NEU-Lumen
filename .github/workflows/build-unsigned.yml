@@ -152,7 +152,7 @@ jobs:
             suites=()
             for path in scripts/test_*.py; do
               case "$path" in
-                scripts/test_academic_queries.py|scripts/test_browser_downloads.py|scripts/test_campus_reminders.py|scripts/test_haptic_experiences.py|scripts/test_mechanical_dial.py) continue ;;
+                scripts/test_academic_queries.py|scripts/test_browser_downloads.py|scripts/test_campus_reminders.py|scripts/test_haptic_experiences.py) continue ;;
               esac
               suites+=("${path##*/}")
             done
@@ -166,7 +166,6 @@ jobs:
           (cd scripts && python3 -m unittest "${suites[@]}")
           # Both fast Nightly and formal builds must compile and run the real new models.
           python3 scripts/test_haptic_experiences.py --require-swift -v
-          python3 scripts/test_mechanical_dial.py --require-swift -v
 
       - name: Test holidays, favorites and card form parser
         shell: bash

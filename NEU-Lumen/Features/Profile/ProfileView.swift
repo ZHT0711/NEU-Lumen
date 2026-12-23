@@ -137,7 +137,6 @@ private final class ProfileSettingsController: CampusListController {
     private let environment: AppEnvironment
     private let page: Page
     private var heartbeatExperience: CampusHapticExperienceView?
-    private var mechanicalDial: CampusMechanicalDialView?
     private var showingCredits = false
     private var credits: ProfileAcknowledgementsView?
     private var aboutBrand: UIView?
@@ -161,15 +160,12 @@ private final class ProfileSettingsController: CampusListController {
         title = page.rawValue
         if page == .about {
             let heartbeat = CampusHapticExperienceView(.heartbeat)
-            let dial = CampusMechanicalDialView()
             heartbeatExperience = heartbeat
-            mechanicalDial = dial
-            dial.onInteractionBegan = { [weak heartbeat] in heartbeat?.stop() }
-            heartbeat.onPlaybackRequested = { [weak dial] in dial?.stop() }
-            let header = UIStackView(arrangedSubviews: [ProfileIdentityView.brand(), heartbeat, dial])
+            let header = UIStackView(arrangedSubviews: [ProfileIdentityView.brand(), heartbeat])
             let prompt = UILabel()
             prompt.text = "喜欢我的项目吗"
-            prompt.font = AppTheme.font(.title2, weight: .bold)
+            prompt.font = AppTheme.font(.subheadline, weight: .medium)
+            prompt.textColor = .secondaryLabel
             prompt.textAlignment = .center
             prompt.accessibilityTraits = .header
             prompt.adjustsFontForContentSizeCategory = true
@@ -182,12 +178,11 @@ private final class ProfileSettingsController: CampusListController {
             heartbeat.onReveal = { [weak self] in self?.showCredits(true) }
             updateCreditsButton()
             header.axis = .vertical
-            header.spacing = 12
+            header.spacing = 8
+            header.setCustomSpacing(20, after: header.arrangedSubviews[0])
             header.isLayoutMarginsRelativeArrangement = true
             header.directionalLayoutMargins = .init(top: 0, leading: 20, bottom: 12, trailing: 20)
             setHeader(header)
-            // Drags starting on the knob rotate it; other touches still scroll the page.
-            tableView.panGestureRecognizer.require(toFail: dial.rotationGesture)
         }
         navigationItem.largeTitleDisplayMode = .never
         observe()
@@ -200,7 +195,6 @@ private final class ProfileSettingsController: CampusListController {
 
     override func viewWillDisappear(_ animated: Bool) {
         heartbeatExperience?.stop()
-        mechanicalDial?.stop()
         super.viewWillDisappear(animated)
     }
 
@@ -236,7 +230,6 @@ private final class ProfileSettingsController: CampusListController {
     private func showCredits(_ visible: Bool) {
         guard page == .about, showingCredits != visible, let aboutHeader, let aboutBrand, let credits else { return }
         if !visible { heartbeatExperience?.stop() }
-        mechanicalDial?.stop()
         showingCredits = visible
         title = visible ? "鸣谢" : page.rawValue
         updateCreditsButton()
@@ -247,6 +240,7 @@ private final class ProfileSettingsController: CampusListController {
             } else {
                 credits.removeFromSuperview()
                 aboutHeader.insertArrangedSubview(aboutBrand, at: 0)
+                aboutHeader.setCustomSpacing(20, after: aboutBrand)
             }
             render(sections)
             view.setNeedsLayout()
@@ -332,16 +326,15 @@ private final class ProfileSettingsController: CampusListController {
             ])]
         }
         return [
-            CampusListSection(title: "关于", rows: [
-                .text("鸣谢", icon: "heart", action: { [weak self] in self?.showCredits(true) }),
-                .text("版本", detail: profileVersion),
-                .text("数据来源", detail: "东北大学一号通门户"),
+            CampusListSection(title: "项目", rows: [
                 .text("GitHub 仓库", detail: "ZHT0711/NEU-Lumen", icon: "link", action: {
                     if let url = URL(string: "https://github.com/ZHT0711/NEU-Lumen") { UIApplication.shared.open(url) }
                 }),
+                .text("贡献者与鸣谢", icon: "person.2", action: { [weak self] in self?.showCredits(true) }),
                 .text("慕课解析器开源许可", icon: "doc.plaintext", action: { [weak self] in self?.navigationController?.pushViewController(ProfileLicenseController(), animated: true) })
             ]),
-            CampusListSection(title: "隐私与免责声明", rows: [
+            CampusListSection(title: "数据与隐私", rows: [
+                .text("数据来源", detail: "东北大学一号通门户", icon: "building.columns"),
                 .text("NEU-Lumen 是东北大学一号通门户（personal.neu.edu.cn）的第三方原生 iOS 客户端，与学校官方无关。凭据仅保存在本机钥匙串，不上传、不打日志；请遵守学校相关使用规定。")
             ])
         ]
@@ -493,19 +486,27 @@ private final class ProfileIdentityView: UIView {
     }
 
     static func brand() -> UIView {
-        let logo = UIImageView(image: UIImage(named: "NEULogo"))
-        let motto = UIImageView(image: UIImage(named: "NEUMotto"))
-        for image in [logo, motto] { image.contentMode = .scaleAspectFit }
-        logo.heightAnchor.constraint(equalToConstant: 30).isActive = true
-        motto.heightAnchor.constraint(equalToConstant: 26).isActive = true
-        motto.isAccessibilityElement = true
-        motto.accessibilityLabel = "校训：知行合一"
-        let stack = UIStackView(arrangedSubviews: [logo, motto])
+        let name = label("NEU-Lumen", font: AppTheme.font(.largeTitle, weight: .bold, design: .rounded), color: .white)
+        name.accessibilityTraits = .header
+        let version = label("版本 " + profileVersion, font: AppTheme.font(.footnote, monospacedDigits: true),
+                            color: .white.withAlphaComponent(0.86))
+        let motto = label("自强不息    知行合一", font: AppTheme.font(.subheadline, weight: .semibold),
+                          color: UIColor(red: 1, green: 0.87, blue: 0.61, alpha: 1))
+        for line in [name, version, motto] { line.textAlignment = .center }
+        let stack = UIStackView(arrangedSubviews: [name, version, motto])
         stack.axis = .vertical
-        stack.spacing = 10
-        stack.isLayoutMarginsRelativeArrangement = true
-        stack.directionalLayoutMargins = .init(top: 12, leading: 16, bottom: 12, trailing: 16)
-        return stack
+        stack.spacing = 4
+        stack.setCustomSpacing(16, after: version)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let card = ProfileCampusBanner(frame: .zero)
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 24),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -80)
+        ])
+        return card
     }
 
     private static func label(_ text: String, font: UIFont, color: UIColor) -> UILabel {
@@ -516,6 +517,37 @@ private final class ProfileIdentityView: UIView {
         label.textColor = color
         label.numberOfLines = 0
         return label
+    }
+}
+
+/// Reserve the lower strip for both campus gates at every text size.
+private final class ProfileCampusBanner: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+    private let gates = CAShapeLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        layer.cornerCurve = .continuous
+        layer.cornerRadius = AppTheme.sectionCardRadius
+        (layer as? CAGradientLayer)?.colors = [
+            UIColor(red: 0.035, green: 0.16, blue: 0.34, alpha: 1).cgColor,
+            UIColor(red: 0.06, green: 0.33, blue: 0.52, alpha: 1).cgColor
+        ]
+        gates.fillColor = nil
+        gates.strokeColor = UIColor.white.withAlphaComponent(0.68).cgColor
+        gates.lineJoin = .round
+        gates.lineCap = .round
+        layer.addSublayer(gates)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let width = min(440, max(0, bounds.width - 24))
+        gates.path = CampusGatesArt().cgPath(in: CGRect(x: bounds.midX - width / 2, y: bounds.maxY - 80,
+                                                       width: width, height: 72))
     }
 }
 

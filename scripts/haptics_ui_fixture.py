@@ -9,7 +9,6 @@ APPENDS = {
     "ProfileAccess.swift": "NEU-Lumen/Features/Profile/ProfileView.swift",
     "OceanAccess.swift": "NEU-Lumen/Features/Profile/AquaCoreEasterEggView.swift",
     "ExperienceAccess.swift": "NEU-Lumen/Components/CampusHapticExperienceView.swift",
-    "DialAccess.swift": "NEU-Lumen/Components/CampusMechanicalDialView.swift",
     "PlayerAccess.swift": "NEU-Lumen/Core/Services/CampusHapticPlayer.swift",
 }
 
