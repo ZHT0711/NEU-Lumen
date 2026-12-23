@@ -148,7 +148,7 @@ if __name__ == '__main__':
         sources = [MODELS/'AcademicQueries.swift', MODELS/'AcademicQueryParser.swift', MODELS/'AcademicPageReader.swift',
                    MODELS/'AcademicPlanPresentation.swift', MODELS/'PersonalAcademicProgram.swift', MODELS/'AcademicServices.swift', CORE/'Persistence/AcademicPlanCacheStore.swift',
                    MODELS/'DataReliability.swift', CORE/'Support/LoadState.swift', CORE/'Support/JSONHelpers.swift',
-                   MODELS/'CourseModels.swift', CORE/'Services/Semester.swift', MODELS/'ExamTimetable.swift',
+                   MODELS/'CourseModels.swift', MODELS/'TimetableSemester.swift', CORE/'Services/Semester.swift', MODELS/'ExamTimetable.swift',
                    ROOT/'Tests/Academic/main.swift']
         with tempfile.TemporaryDirectory(prefix='lumen-academic-') as tmp:
             binary = Path(tmp)/'academic-tests'

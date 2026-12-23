@@ -16,7 +16,7 @@ class SchedulePerformanceTests(unittest.TestCase):
         sources = [
             'Core/Support/JSONHelpers.swift', 'Core/Models/PortalModels.swift',
             'Core/Models/CourseModels.swift', 'Core/Models/HolidayRules.swift',
-            'Core/Models/SystemAgendaReadPolicy.swift', 'Core/Services/Semester.swift',
+            'Core/Models/SystemAgendaReadPolicy.swift', 'Core/Models/TimetableSemester.swift', 'Core/Services/Semester.swift',
         ]
         with tempfile.TemporaryDirectory(prefix='lumen-schedule-') as temporary:
             binary = Path(temporary) / 'schedule-tests'

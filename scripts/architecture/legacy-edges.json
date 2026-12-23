@@ -43,9 +43,6 @@
   "NEU-Lumen/Core/Models/NativeMail.swift": {
     "pure-outward: NetworkError": 3
   },
-  "NEU-Lumen/Core/Models/PersonalBackup.swift": {
-    "pure-outward: SemesterConfiguration": 1
-  },
   "NEU-Lumen/Core/Services/AcademicExamAlarmStore.swift": {
     "core-to-presentation: AppTheme": 1
   },

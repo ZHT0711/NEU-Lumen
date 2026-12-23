@@ -135,6 +135,7 @@ jobs:
             NEU-Lumen/Core/Models/GradeModels.swift \
             NEU-Lumen/Core/Models/GradeAnalysis.swift \
             NEU-Lumen/Core/Models/AcademicResponse.swift \
+            NEU-Lumen/Core/Models/TimetableSemester.swift \
             NEU-Lumen/Core/Services/Semester.swift \
             NEU-Lumen/Core/Networking/CookieJar.swift \
             NEU-Lumen/Core/Networking/NetworkError.swift \
@@ -178,6 +179,7 @@ jobs:
             NEU-Lumen/Core/Models/CourseModels.swift \
             NEU-Lumen/Core/Models/HTMLInputFields.swift \
             NEU-Lumen/Core/Models/HolidayRules.swift \
+            NEU-Lumen/Core/Models/TimetableSemester.swift \
             NEU-Lumen/Core/Services/Semester.swift \
             NEU-Lumen/Core/Services/HolidayStore.swift \
             NEU-Lumen/Core/Persistence/ServiceFavorites.swift \
@@ -285,6 +287,7 @@ jobs:
             NEU-Lumen/Core/Models/CourseModels.swift \
             NEU-Lumen/Core/Models/HolidayRules.swift \
             NEU-Lumen/Core/Models/PersonalBackup.swift \
+            NEU-Lumen/Core/Models/TimetableSemester.swift \
             NEU-Lumen/Core/Services/Semester.swift \
             Tests/PersonalBackup/main.swift \
             -o "${RUNNER_TEMP}/personal-backup-tests"

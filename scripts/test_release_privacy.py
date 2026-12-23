@@ -73,7 +73,7 @@ class ReleasePrivacyContracts(unittest.TestCase):
             self.skipTest('Swift compiler unavailable; account fixture not executed')
         sources = ['Core/Support/JSONHelpers.swift', 'Core/Models/PortalModels.swift',
                    'Core/Models/CourseModels.swift', 'Core/Models/HolidayRules.swift',
-                   'Core/Models/SystemAgendaReadPolicy.swift', 'Core/Services/Semester.swift',
+                   'Core/Models/SystemAgendaReadPolicy.swift', 'Core/Models/TimetableSemester.swift', 'Core/Services/Semester.swift',
                    'Core/Persistence/PlannerEventStore.swift']
         with tempfile.TemporaryDirectory(prefix='lumen-privacy-') as directory:
             executable = Path(directory) / 'planner'
