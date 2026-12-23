@@ -64,7 +64,7 @@ final class WebDAVBackupController: UIViewController, UITextFieldDelegate {
 
         var detail: String {
             switch action {
-            case .upload: "会用当前设备的数据替换服务器上的 NEU-Lumen 备份。"
+            case .upload: return "会用当前设备的数据替换服务器上的 NEU-Lumen 备份。"
             case .restore(let backup):
                 let semesters = backup.settings.personalSemesters
                 let semesterNotice = semesters.isEmpty
