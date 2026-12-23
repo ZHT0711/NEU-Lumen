@@ -107,6 +107,10 @@ struct CampusReminderCandidate: Identifiable, Codable, Equatable {
         kind == .custom && destination == MathExamReminderSource.destination && sourceKey == "personal"
     }
 
+    var isPersonalShuttle: Bool {
+        kind == .custom && sourceKey == "personal" && destination == "reminders" && id.hasPrefix("personal:shuttle.")
+    }
+
     // Timed records have always ended in :eventSeconds:leadMinutes. Strip from
     // the right so a platform's own ID can contain punctuation, including colons.
     static func assignmentTarget(record: String, destination: String) -> AssignmentTarget? {
@@ -187,6 +191,17 @@ struct CampusPersonalReminder: Identifiable, Codable, Equatable {
     var mathExam: MathExamReminderSource? = nil
     var candidate: CampusReminderCandidate {
         .init(id: "personal:" + id, kind: kind, title: title, body: body, fireAt: date, destination: destination, sourceKey: "personal")
+    }
+
+    /// The store queues the plan before submitting it to iOS. Only matching history
+    /// confirms that this particular revision was accepted or already present.
+    func hasConfirmedSchedule(upcoming: [CampusReminderCandidate], history: [CampusReminderCandidate]) -> Bool {
+        let expected = candidate
+        func matches(_ row: CampusReminderCandidate) -> Bool {
+            !row.cancelled && row.id == expected.id && row.fireAt == date && row.kind == kind &&
+                row.destination == destination && row.title == String(title.prefix(100)) && row.body == String(body.prefix(500))
+        }
+        return upcoming.contains(where: matches) && history.contains(where: matches)
     }
 }
 
@@ -285,9 +300,12 @@ enum CampusReminderPolicy {
         let fired = Dictionary(grouping: history.filter { !$0.cancelled && $0.fireAt <= now }, by: \.id)
         let eligible = (incoming + retained).filter { item in
             guard let earlier = fired[item.id] else { return true }
-            // Math imports keep a stable ID when explicitly moved to another minute.
-            // Unchanged occurrences and every other source retain fired-ID suppression.
-            return item.isPersonalMath && earlier.allSatisfy { $0.isPersonalMath && $0.fireAt < item.fireAt }
+            // A later explicit revision can reuse a stable exam or departure ID.
+            // The original minute and all other source types stay suppressed.
+            return earlier.allSatisfy { old in
+                old.fireAt < item.fireAt && ((item.isPersonalMath && old.isPersonalMath) ||
+                    (item.isPersonalShuttle && old.isPersonalShuttle))
+            }
         }
         return planned(eligible, preferences: preferences, now: now)
     }

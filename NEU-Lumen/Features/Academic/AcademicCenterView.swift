@@ -22,6 +22,7 @@ struct AcademicCenterView: View {
             case .exams: AcademicExamsView().academicDetailTitle("考试安排")
             case .calendar: AcademicCalendarView()
             case .plan: AcademicPlanView()
+            case .classroom: AcademicServicesView(initialQuery: AcademicServiceSearchQuery.emptyClassroomPrefill)
             case .directory: AcademicServicesView()
             case .grades, .schedule: EmptyView()
             }
@@ -53,7 +54,7 @@ extension View {
 }
 
 private enum AcademicHubEntry: Hashable {
-    case grades, schedule, exams, calendar, plan, directory
+    case grades, schedule, exams, calendar, plan, classroom, directory
 
     var copy: (String, String, String) {
         switch self {
@@ -62,7 +63,8 @@ private enum AcademicHubEntry: Hashable {
         case .exams: ("考试安排", "时间、地点、座位与提醒", "pencil.and.list.clipboard")
         case .calendar: ("校历与周次", "学期日期与教学周", "calendar")
         case .plan: ("培养计划", "个人方案与学分要求", "list.bullet.rectangle.portrait")
-        case .directory: ("全部教务功能", "空闲教室、选课与学校业务", "square.grid.2x2")
+        case .classroom: ("空教室查询", "空闲、占用与使用情况查询", "building.2")
+        case .directory: ("全部教务功能", "选课、考试、学籍与学校业务", "square.grid.2x2")
         }
     }
 }
@@ -82,7 +84,7 @@ private struct AcademicHubTable: UIViewControllerRepresentable {
 }
 
 private final class AcademicHubController: UITableViewController {
-    private let sections: [[AcademicHubEntry]] = [[.grades, .schedule], [.exams, .calendar, .plan], [.directory]]
+    private let sections: [[AcademicHubEntry]] = [[.grades, .schedule], [.exams, .calendar, .plan], [.classroom, .directory]]
     private var term: String
     var open: (AcademicHubEntry) -> Void
 

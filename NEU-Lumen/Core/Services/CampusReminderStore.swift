@@ -222,7 +222,9 @@ final class CampusReminderStore {
                 }
             }
             if let index = history.firstIndex(where: { $0.id == item.id }) {
-                if !item.isPersonalMath || history[index].fireAt == item.fireAt { item.read = history[index].read }
+                if !(item.isPersonalMath || item.isPersonalShuttle) || history[index].fireAt == item.fireAt {
+                    item.read = history[index].read
+                }
                 history[index] = item
             } else { history.append(item) }
         }

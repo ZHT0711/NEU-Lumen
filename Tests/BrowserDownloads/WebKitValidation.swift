@@ -549,13 +549,18 @@ func verifyNativeServiceDocument(browser: PortalBrowser, base: URL) async throws
     },400));
     document.querySelector('[emap-role=FQ-search-btn]').addEventListener('click',()=>{
       window.syntheticQueries++;
-      document.querySelector('#tablesynthetic-grid tbody').innerHTML='<tr role="row"><td role="gridcell">合成A101</td><td role="gridcell">08:30-10:10</td></tr>';
+      document.querySelector('#tablesynthetic-grid tbody').innerHTML=
+        '<tr role="row"><td role="gridcell">合成北区一号楼 A101</td><td role="gridcell">08:30-10:10</td></tr>'+
+        '<tr role="row"><td role="gridcell">合成北区一号楼 Ａ１０２</td><td role="gridcell">10:30-12:10</td></tr>'+
+        '<tr role="row"><td role="gridcell">合成南区二号楼 C301</td><td role="gridcell">14:00-15:40</td></tr>';
     });
     document.querySelector('[data-action=synthetic-write]').addEventListener('click',()=>window.syntheticWrites++);
     for(const action of document.querySelectorAll('a[pager-flag]'))action.addEventListener('click',()=>{
       document.querySelector('.bh-pager-num').textContent='11-20 总记录数 20';
       document.querySelector('[pager-flag=gotoPage]').value='2';
-      document.querySelector('#tablesynthetic-grid tbody').innerHTML='<tr role="row"><td role="gridcell">合成B201</td><td role="gridcell">10:30-12:10</td></tr>';
+      document.querySelector('#tablesynthetic-grid tbody').innerHTML=
+        '<tr role="row"><td role="gridcell">合成北区三号楼 B201</td><td role="gridcell">08:30-10:10</td></tr>'+
+        '<tr role="row"><td role="gridcell">合成南区四号楼 D401</td><td role="gridcell">10:30-12:10</td></tr>';
     });
     document.querySelector('[pager-flag=gotoPage]').addEventListener('keyup',event=>{
       if(event.keyCode===13)document.querySelector('.bh-pager-num').textContent='跳转到第'+event.target.value+'页';
@@ -572,7 +577,10 @@ func verifyNativeServiceDocument(browser: PortalBrowser, base: URL) async throws
     guard let schoolCampus = snapshot.fields.first(where: { $0.label == "学校校区" }),
           let schoolDate = snapshot.fields.first(where: { $0.label == "空闲日期" }) else { throw NetworkError(message: "Missing EMAP data-caption labels") }
     try require(schoolDate.kind == "date", "EMAP date wrapper labels its otherwise unnamed inner input")
-    try require(snapshot.tables.first?.headers == ["教室名称", "空闲时间"], "jqxGrid outer header DIVs label the inner HTML table")
+    guard let unqueriedTable = snapshot.tables.first else { throw NetworkError(message: "Missing EMAP table before query") }
+    try require(unqueriedTable.headers == ["教室名称", "空闲时间"], "jqxGrid outer header DIVs label the inner HTML table")
+    try require(unqueriedTable.state == .unqueried && unqueriedTable.dataRows.isEmpty && unqueriedTable.filteredRows(matching: "A101").isEmpty, "school placeholder row stays unqueried instead of appearing as free rooms")
+    try require(unqueriedTable.supportsRoomFilter, "classroom headers enable current-page room filtering")
     try require(Set(snapshot.actions.filter { $0.query == true }.map(\.title)).isSuperset(of: ["搜索", "首页", "上一页", "下一页", "末页"]), "delegated EMAP search and icon-only pager anchors are native actions")
     try require(snapshot.fields.contains(where: { $0.label == "跳转页码" && $0.commit == "page" }), "school page jump input has a meaningful label")
     result = try await call("open", token: snapshot.token, action: schoolCampus.id)
@@ -603,12 +611,40 @@ func verifyNativeServiceDocument(browser: PortalBrowser, base: URL) async throws
     result = try await call("act", token: snapshot.token, action: schoolQuery.id, values: [schoolKeyword.id: "合成"])
     try require(result["activated"] as? Bool == true, "query accepts user edits even when school live filter summary changes")
     snapshot = try await read()
-    try require(snapshot.tables.first?.rows.first == ["合成A101", "08:30-10:10"], "EMAP search result retains its real column labels")
+    guard let classroomTable = snapshot.tables.first else { throw NetworkError(message: "Missing EMAP result table") }
+    try require(classroomTable.state == .results, "EMAP search with rows is a current-page result")
+    try require(classroomTable.dataRows == [["合成北区一号楼 A101", "08:30-10:10"], ["合成北区一号楼 Ａ１０２", "10:30-12:10"], ["合成南区二号楼 C301", "14:00-15:40"]], "EMAP search result retains its real column labels and current-page rows")
+    try require(classroomTable.dataRows.count == 3, "current-page count reflects only the rows the school rendered")
+    try require(classroomTable.filteredRows(matching: "北区").count == 2, "building filter matches only the current page")
+    try require(classroomTable.filteredRows(matching: "北区　ａ１０２") == [["合成北区一号楼 Ａ１０２", "10:30-12:10"]], "room filter folds width, case and whitespace across building and room number")
+    try require(classroomTable.filteredRows(matching: "北区 a101").count == 1, "room filter matches ASCII case-insensitively")
+    try require(classroomTable.filteredRows(matching: "东区").isEmpty && classroomTable.state == .results && classroomTable.dataRows.count == 3, "no local filter match never fabricates a school empty page")
     guard let nextPage = snapshot.actions.first(where: { $0.title == "下一页" }) else { throw NetworkError(message: "Missing semantic school pager") }
     result = try await call("act", token: snapshot.token, action: nextPage.id)
     try require(result["activated"] as? Bool == true, "semantic pager still clicks the original school icon anchor")
     snapshot = try await read()
-    try require(snapshot.tables.first?.rows.first?.first == "合成B201" && snapshot.notices.contains("11-20 总记录数 20"), "EMAP next-page result and record range read back")
+    guard let pagedTable = snapshot.tables.first else { throw NetworkError(message: "Missing EMAP paged table") }
+    try require(pagedTable.rows.first?.first == "合成北区三号楼 B201" && snapshot.notices.contains("11-20 总记录数 20"), "EMAP next-page result and record range read back")
+    try require(pagedTable.state == .results && pagedTable.dataRows.count == 2, "next page replaces the current-page result count")
+    try require(pagedTable.filteredRows(matching: "A101").isEmpty, "previous page rooms are not matched after paging")
+    try require(pagedTable.filteredRows(matching: "北区").compactMap { $0.first } == ["合成北区三号楼 B201"], "building filter stays scoped to the newly loaded page")
+    _ = try await web.evaluateJavaScript("(()=>{document.getElementById('synthetic-grid').setAttribute('aria-busy','true');return true})()")
+    snapshot = try await read()
+    try require(snapshot.tables.first?.loading == true && snapshot.tables.first?.state == .loading, "aria-busy keeps the table in a loading state")
+    try require(snapshot.tables.first?.filteredRows(matching: "B201").isEmpty == true, "stale rows are not exposed as current results while loading")
+    _ = try await web.evaluateJavaScript("(()=>{const grid=document.getElementById('synthetic-grid');grid.removeAttribute('aria-busy');const loading=document.createElement('div');loading.id='synthetic-load';loading.className='jqx-grid-load';loading.textContent='加载中';loading.style.width='20px';loading.style.height='20px';grid.appendChild(loading);return true})()")
+    snapshot = try await read()
+    try require(snapshot.tables.first?.loading == true && snapshot.tables.first?.state == .loading, "visible jqx-grid-load overlay is treated as loading")
+    _ = try await web.evaluateJavaScript("(()=>{document.getElementById('synthetic-load').remove();document.querySelector('#tablesynthetic-grid tbody').innerHTML='';const grid=document.getElementById('synthetic-grid');const empty=document.createElement('div');empty.id='synthetic-empty';empty.className='jqx-grid-empty-cell';empty.textContent='暂无数据';grid.appendChild(empty);return true})()")
+    snapshot = try await read()
+    guard let emptyTable = snapshot.tables.first else { throw NetworkError(message: "Zero-row jqxGrid must still be readable") }
+    try require(emptyTable.state == .empty(message: "暂无数据") && emptyTable.emptyMessage == "暂无数据", "zero-row jqxGrid keeps the school empty message")
+    try require(emptyTable.rows.isEmpty && emptyTable.dataRows.isEmpty && emptyTable.filteredRows(matching: "B201").isEmpty, "empty page never reuses the previous page rooms")
+    _ = try await web.evaluateJavaScript("(()=>{document.getElementById('synthetic-empty').remove();return true})()")
+    snapshot = try await read()
+    guard let silentEmpty = snapshot.tables.first else { throw NetworkError(message: "Zero-row jqxGrid without empty text must still be readable") }
+    try require(silentEmpty.state == .empty(message: nil) && silentEmpty.emptyMessage == nil && silentEmpty.rows.isEmpty, "zero-row page without school text is an empty result, distinct from unqueried")
+    try require(silentEmpty.filteredRows(matching: "").isEmpty, "zero-row page exposes no free-room claims")
     guard let pageNumber = snapshot.fields.first(where: { $0.commit == "page" }) else { throw NetworkError(message: "Missing page jump") }
     result = try await call("change", token: snapshot.token, action: pageNumber.id, values: [pageNumber.id: "1"])
     try require(result["filled"] as? Bool == true, "native page jump updates school field and Enter handler")

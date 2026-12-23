@@ -8,6 +8,249 @@ precondition(serviceMenus.count == 2 && serviceMenus[0].category == "合成培�
 precondition(serviceMenus[0].url?.path == "/jwapp/sys/pyfagl/*default/index.do" && serviceMenus[0].url?.fragment == "/pyfacxcd")
 precondition(serviceMenus[1].url?.port == 8080 && serviceMenus[1].url?.fragment == "tab")
 precondition(AcademicServiceParser.schoolURL("javascript:alert(1)") == nil)
+
+let classroomMenus: [String: Any] = ["code": 0, "datas": [
+    ["menuId": "resources", "menuName": "教学资源", "children": [
+        ["menuId": "free", "menuName": "空闲教室", "entry": "/sys/jwxt/classroom/free.do?mode=free"],
+        ["menuId": "empty", "menuName": "空教室", "appName": "jxyy", "menuCode": "emptyRoom"],
+        ["menuId": "idle", "menuName": "教室空闲查询", "entry": "https://jwxt.neu.edu.cn/jwapp/sys/classroom/idle.do#query"],
+        ["menuId": "freeQuery", "menuName": "空闲教室查询", "entry": "/sys/jwxt/classroom/freeQuery.do"]
+    ]],
+    ["menuId": "borrow", "menuName": "教室借用", "children": [
+        ["menuId": "borrowEntry", "menuName": "教室借用", "entry": "/sys/jwxt/classroom/borrow.do"],
+        ["menuId": "borrowApproval", "menuName": "教室借用审批", "entry": "/sys/jwxt/classroom/approve.do"],
+        ["menuId": "freeBorrow", "menuName": "空闲教室借用申请", "entry": "/sys/jwxt/classroom/apply.do"]
+    ]],
+    ["menuId": "other", "menuName": "其他业务", "children": [
+        ["menuId": "course", "menuName": "选课", "entry": "/sys/jwxt/course/select.do"],
+        ["menuId": "aviation", "menuName": "航空教室", "entry": "/sys/jwxt/other/aviation.do"]
+    ]]
+]]
+let classroomServices = try AcademicServiceParser.menus(classroomMenus)
+let freeClassroomTitles: Set<String> = ["空闲教室", "空教室", "教室空闲查询", "空闲教室查询"]
+precondition(classroomServices.count == 9)
+precondition(Set(classroomServices.filter { freeClassroomTitles.contains($0.title) }.map(\.category)) == ["教学资源"])
+precondition(classroomServices.first { $0.title == "空闲教室" }?.url?.absoluteString
+    == "https://jwxt.neu.edu.cn/jwapp/sys/jwxt/classroom/free.do?mode=free")
+precondition(classroomServices.first { $0.title == "空闲教室" }?.path == "教学资源 › 空闲教室")
+precondition(classroomServices.first { $0.title == "空教室" }?.url?.path == "/jwapp/sys/jxyy/*default/index.do"
+    && classroomServices.first { $0.title == "空教室" }?.url?.query == "forceApp=jxyy&EMAP_LANG=zh"
+    && classroomServices.first { $0.title == "空教室" }?.url?.fragment == "/emptyRoom")
+precondition(classroomServices.first { $0.title == "教室空闲查询" }?.url?.absoluteString
+    == "https://jwxt.neu.edu.cn/jwapp/sys/classroom/idle.do#query")
+precondition(AcademicServiceSearchQuery.emptyClassroomPrefill == "空教室查询")
+let emptyClassroomQuery = AcademicServiceSearchQuery(AcademicServiceSearchQuery.emptyClassroomPrefill)
+precondition(emptyClassroomQuery.isFreeClassroomQuery)
+precondition(Set(emptyClassroomQuery.filter(classroomServices).map(\.title)) == freeClassroomTitles)
+for text in ["空教室查询", "空闲教室", "空教室", "教室空闲查询", "空闲 教室", "查询 空教室", " \t空闲　教室\n"] {
+    let query = AcademicServiceSearchQuery(text)
+    precondition(query.isFreeClassroomQuery, "应识别为空教室查询：\(text)")
+    precondition(Set(query.filter(classroomServices).map(\.title)) == freeClassroomTitles,
+                 "应只匹配空闲教室授权菜单：\(text)")
+}
+let explicitBorrow = AcademicServiceSearchQuery("教室 借用")
+precondition(!explicitBorrow.isFreeClassroomQuery)
+precondition(Set(explicitBorrow.filter(classroomServices).map(\.title)) == ["教室借用", "教室借用审批", "空闲教室借用申请"])
+let multiFieldQuery = AcademicServiceSearchQuery("教学 空闲")
+precondition(!multiFieldQuery.isFreeClassroomQuery)
+precondition(Set(multiFieldQuery.filter(classroomServices).map(\.title)) == ["空闲教室", "教室空闲查询", "空闲教室查询"])
+precondition(AcademicServiceSearchQuery("航空教室").filter(classroomServices).map(\.title) == ["航空教室"])
+precondition(Set(AcademicServiceSearchQuery("空教室查询").filter(classroomServices, category: "教学资源").map(\.title)) == freeClassroomTitles)
+precondition(AcademicServiceSearchQuery("空教室查询").filter(classroomServices, category: "教室借用").isEmpty)
+precondition(AcademicServiceSearchQuery("").filter(classroomServices, category: "其他业务").map(\.title) == ["选课", "航空教室"])
+precondition(AcademicServiceSearchQuery("  ").isEmpty && AcademicServiceSearchQuery("  ").filter(classroomServices).count == 9)
+let nestedFreeClassroom = AcademicServiceItem(id: "nested-free", title: "空闲教室查询", category: "教室借用",
+    path: "教室借用 › 空闲教室查询", url: URL(string: "https://jwxt.neu.edu.cn/jwapp/sys/classroom/free.do"))
+let nestedBorrowApproval = AcademicServiceItem(id: "nested-borrow", title: "借用申请", category: "空闲教室",
+    path: "空闲教室 › 借用申请", url: URL(string: "https://jwxt.neu.edu.cn/jwapp/sys/classroom/apply.do"))
+precondition(emptyClassroomQuery.matches(nestedFreeClassroom))
+precondition(!emptyClassroomQuery.matches(nestedBorrowApproval))
+let findClassroomQuery = AcademicServiceSearchQuery("找教室")
+precondition(findClassroomQuery.isFreeClassroomQuery)
+precondition(Set(findClassroomQuery.filter(classroomServices).map(\.title)) == freeClassroomTitles)
+let hunnanFreeClassroom = AcademicServiceItem(id: "hunnan-free", title: "空闲教室", category: "浑南",
+    path: "浑南 › 空闲教室", url: URL(string: "https://jwxt.neu.edu.cn/jwapp/sys/classroom/hunnan.do"))
+let hunnanAviation = AcademicServiceItem(id: "hunnan-aviation", title: "航空教室", category: "浑南",
+    path: "浑南 › 航空教室", url: URL(string: "https://jwxt.neu.edu.cn/jwapp/sys/other/aviation.do"))
+let hunnanBorrow = AcademicServiceItem(id: "hunnan-borrow", title: "空闲教室借用申请", category: "浑南",
+    path: "浑南 › 空闲教室借用申请", url: URL(string: "https://jwxt.neu.edu.cn/jwapp/sys/classroom/apply.do"))
+let hunnanQuery = AcademicServiceSearchQuery("浑南 空教室")
+precondition(hunnanQuery.isFreeClassroomQuery)
+precondition(hunnanQuery.filter(classroomServices + [hunnanFreeClassroom, hunnanAviation, hunnanBorrow]).map(\.id) == ["hunnan-free"])
+let availableFreeClassroom = AcademicServiceItem(id: "available-free", title: "空闲教室", category: "可用",
+    path: "可用 › 空闲教室", url: nil)
+let slotFreeClassroom = AcademicServiceItem(id: "slot-free", title: "空闲教室", category: "时段",
+    path: "时段 › 空闲教室", url: nil)
+let plainFreeClassroom = AcademicServiceItem(id: "plain-free", title: "空闲教室", category: "教学资源",
+    path: "教学资源 › 空闲教室", url: nil)
+let filterPool = [availableFreeClassroom, slotFreeClassroom, plainFreeClassroom, hunnanAviation]
+precondition(AcademicServiceSearchQuery("可用 空教室").filter(filterPool).map(\.id) == ["available-free"])
+precondition(AcademicServiceSearchQuery("时段 空教室").filter(filterPool).map(\.id) == ["slot-free"])
+for text in ["浑南空教室", "南湖校区空闲教室", "空 教室", "查空教室", "找教室", "空教室 浑南", "空教室查询"] {
+    precondition(AcademicServiceSearchQuery(text).isFreeClassroomQuery, "应识别为空教室查询：\(text)")
+}
+for text in ["空 教室", "查空教室", "找教室"] {
+    let query = AcademicServiceSearchQuery(text)
+    precondition(Set(query.filter(classroomServices).map(\.title)) == freeClassroomTitles,
+                 "分离写法仍应只匹配空闲教室授权菜单：\(text)")
+}
+let nanhuFreeClassroom = AcademicServiceItem(id: "nanhu-free", title: "空闲教室", category: "南湖校区",
+    path: "南湖校区 › 空闲教室", url: nil)
+let hunnanPathFreeClassroom = AcademicServiceItem(id: "hunnan-path-free", title: "空闲教室", category: "教学资源",
+    path: "教学资源 › 浑南校区 › 空闲教室", url: nil)
+let hunnanTitleFreeClassroom = AcademicServiceItem(id: "hunnan-title-free", title: "浑南空教室查询",
+    category: "教学资源", path: "教学资源 › 浑南空教室查询", url: nil)
+let hunnanReview = AcademicServiceItem(id: "hunnan-review", title: "空闲教室审核", category: "浑南",
+    path: "浑南 › 空闲教室审核", url: nil)
+let hunnanApproval = AcademicServiceItem(id: "hunnan-approval", title: "空闲教室审批", category: "浑南",
+    path: "浑南 › 空闲教室审批", url: nil)
+let campusClassroomPool = [hunnanFreeClassroom, hunnanPathFreeClassroom, hunnanTitleFreeClassroom,
+    nanhuFreeClassroom, plainFreeClassroom, hunnanAviation, hunnanBorrow, hunnanReview, hunnanApproval]
+let hunnanTitles: Set<String> = ["空闲教室", "浑南空教室查询"]
+for text in ["浑南空教室", "空教室 浑南", "浑南 空教室", "查询 浑南 空教室", "搜索 浑南空教室"] {
+    let query = AcademicServiceSearchQuery(text)
+    precondition(Set(query.filter(campusClassroomPool).map(\.title)) == hunnanTitles,
+                 "浑南空教室查询应覆盖分类、路径与标题且排除其他校区和审批类菜单：\(text)")
+}
+precondition(Set(AcademicServiceSearchQuery("南湖校区空闲教室").filter(campusClassroomPool).map(\.id)) == ["nanhu-free"])
+precondition(Set(AcademicServiceSearchQuery("空 教室").filter(campusClassroomPool).map(\.id))
+    == Set(["hunnan-free", "hunnan-path-free", "hunnan-title-free", "nanhu-free", "plain-free"]))
+let hunnanAvailableFreeClassroom = AcademicServiceItem(id: "hunnan-available-free", title: "空闲教室",
+    category: "浑南", path: "浑南 › 可用 › 空闲教室", url: nil)
+precondition(AcademicServiceSearchQuery("浑南空教室 可用")
+    .filter(filterPool + [hunnanAvailableFreeClassroom]).map(\.id) == ["hunnan-available-free"])
+precondition(!AcademicServiceSearchQuery("航空教室").isFreeClassroomQuery)
+let aviationQueryItem = AcademicServiceItem(id: "aviation-query", title: "航空教室查询", category: "其他业务",
+    path: "其他业务 › 航空教室查询", url: nil)
+let aviationQuery = AcademicServiceSearchQuery("航空教室查询")
+precondition(!aviationQuery.isFreeClassroomQuery)
+precondition(aviationQuery.filter(classroomServices + [aviationQueryItem]).map(\.title) == ["航空教室查询"])
+for text in ["借用", "审核", "审批", "空教室借用", "空教室审核", "空教室审批", "空闲教室 借用", "空闲教室 审批"] {
+    precondition(!AcademicServiceSearchQuery(text).isFreeClassroomQuery, "不应识别为空教室查询：\(text)")
+}
+precondition(AcademicServiceSearchQuery("空闲教室 借用").filter(classroomServices).map(\.title) == ["空闲教室借用申请"])
+print("Academic classroom search: prefill aliases, categories, multi-word lookup, retained filters, real URLs and borrow/approval exclusion passed")
+
+func classroomService(_ id: String, _ title: String, category: String = "教学资源", url: URL? = nil) -> AcademicServiceItem {
+    AcademicServiceItem(id: id, title: title, category: category, path: category + " › " + title, url: url)
+}
+func classroomRouteItem(_ value: String) -> AcademicServiceItem {
+    classroomService("route", "空闲教室查询", url: URL(string: value))
+}
+func classroomDecision(
+    queryText: String = AcademicServiceSearchQuery.emptyClassroomPrefill,
+    dedicatedEntry: Bool = true,
+    category: String? = nil,
+    didUserFilter: Bool = false,
+    alreadyOpened: Bool = false,
+    loadState: AcademicClassroomMenuState = .loaded,
+    loadError: String? = nil,
+    accountIsCurrent: Bool = true,
+    items: [AcademicServiceItem]
+) -> AcademicClassroomEntryDecision {
+    AcademicClassroomEntryPolicy.automaticDecision(
+        dedicatedEntry: dedicatedEntry,
+        query: AcademicServiceSearchQuery(queryText),
+        category: category,
+        didUserFilter: didUserFilter,
+        alreadyOpened: alreadyOpened,
+        loadState: loadState,
+        loadError: loadError,
+        accountIsCurrent: accountIsCurrent,
+        items: items
+    )
+}
+
+let verifiedClassroomURL = URL(string: "https://jwxt.neu.edu.cn/jwapp/sys/kxjas/*default/index.do?forceApp=kxjas&EMAP_LANG=zh#/kxjscxxs")!
+let verifiedClassroomItem = classroomService("verified-classroom", "空闲教室查询", url: verifiedClassroomURL)
+precondition(verifiedClassroomItem.isVerifiedClassroomAvailabilityPage)
+precondition(classroomRouteItem("https://jwxt.neu.edu.cn:443/jwapp/sys/kxjas/*default/index.do#/kxjscxxs")
+    .isVerifiedClassroomAvailabilityPage)
+for invalidRoute in [
+    "http://jwxt.neu.edu.cn/jwapp/sys/kxjas/*default/index.do#/kxjscxxs",
+    "https://jwxt.neu.edu.cn:8443/jwapp/sys/kxjas/*default/index.do#/kxjscxxs",
+    "https://user@jwxt.neu.edu.cn/jwapp/sys/kxjas/*default/index.do#/kxjscxxs",
+    "https://jwxt.neu.edu.cn.evil.example/jwapp/sys/kxjas/*default/index.do#/kxjscxxs",
+    "https://jwxt.neu.edu.cn/jwapp/sys/jxyy/*default/index.do#/kxjscxxs",
+    "https://jwxt.neu.edu.cn/jwapp/sys/kxjas/*default/index.do#/other",
+    "https://jwxt.neu.edu.cn/jwapp/sys/kxjas/*default/index.do",
+    "https://jwxt.neu.edu.cn/jwapp/sys/kxjas/*default/index.do#/kxjscxxs/extra"
+] {
+    precondition(!classroomRouteItem(invalidRoute).isVerifiedClassroomAvailabilityPage,
+                 "不应核验为 kxjas/kxjscxxs 原生入口：\(invalidRoute)")
+}
+
+let occupancyClassroom = classroomService("occupancy-classroom", "教室占用情况查询")
+let usageClassroom = classroomService("usage-classroom", "教室使用情况查询")
+let stateClassroom = classroomService("state-classroom", "教室状态查询")
+let occupancyApproval = classroomService("occupancy-approval", "教室占用审批")
+let usageApplication = classroomService("usage-application", "教室使用情况申请")
+let borrowFree = classroomService("borrow-free", "空闲教室借用审批")
+let aviationOccupancy = classroomService("aviation-occupancy", "航空教室占用情况")
+let labUsage = classroomService("lab-usage", "实验室使用情况查询")
+let labOccupancy = classroomService("lab-occupancy", "实验室占用情况")
+let freeSlot = classroomService("free-slot", "空闲时段")
+let classroomIntentPool = [verifiedClassroomItem, occupancyClassroom, usageClassroom, stateClassroom,
+                           occupancyApproval, usageApplication, borrowFree, aviationOccupancy,
+                           labUsage, labOccupancy, freeSlot]
+let freeIntent = AcademicServiceSearchQuery("空闲教室")
+precondition(freeIntent.classroomIntent == .free)
+precondition(freeIntent.filter(classroomIntentPool).map(\.id) == ["verified-classroom"])
+precondition(AcademicServiceSearchQuery("空闲").filter(classroomIntentPool).map(\.id) == ["verified-classroom"])
+precondition(AcademicServiceSearchQuery("使用情况").filter(classroomIntentPool).map(\.id)
+    == ["verified-classroom", "occupancy-classroom", "usage-classroom", "state-classroom"])
+precondition(AcademicServiceSearchQuery("占用情况").filter(classroomIntentPool).map(\.id)
+    == ["verified-classroom", "occupancy-classroom"])
+for text in ["教室占用情况查询", "查询 教室占用", "空教室占用情况"] {
+    let query = AcademicServiceSearchQuery(text)
+    precondition(query.classroomIntent == .occupancy, "应识别为教室占用查询：\(text)")
+    precondition(query.filter(classroomIntentPool).map(\.id) == ["verified-classroom", "occupancy-classroom"],
+                 "只应匹配空闲与占用类查询：\(text)")
+}
+for text in ["教室使用情况查询", "空教室使用情况", "教室状态"] {
+    let query = AcademicServiceSearchQuery(text)
+    precondition(query.classroomIntent == .usage, "应识别为教室使用情况查询：\(text)")
+    precondition(query.filter(classroomIntentPool).map(\.id)
+        == ["verified-classroom", "occupancy-classroom", "usage-classroom", "state-classroom"],
+        "使用情况查询应覆盖学校实际提供的空闲、占用与使用状态入口：\(text)")
+}
+let hunnanOccupancy = classroomService("hunnan-occupancy", "教室占用情况", category: "浑南校区")
+let filteredOccupancy = AcademicServiceSearchQuery("浑南 教室占用")
+precondition(filteredOccupancy.classroomIntent == .occupancy)
+precondition(filteredOccupancy.filter([verifiedClassroomItem, occupancyClassroom, hunnanOccupancy]).map(\.id) == ["hunnan-occupancy"])
+let prefixedOccupancy = AcademicServiceSearchQuery("查询 浑南 教室占用")
+precondition(prefixedOccupancy.classroomIntent == .occupancy)
+precondition(prefixedOccupancy.filter([verifiedClassroomItem, occupancyClassroom, hunnanOccupancy]).map(\.id) == ["hunnan-occupancy"])
+for text in ["空教室借用", "空闲教室借用", "教室占用审批", "教室占用预约", "教室使用申请", "空闲教室审核", "教室租用", "航空教室占用情况"] {
+    precondition(!AcademicServiceSearchQuery(text).isClassroomAvailabilityQuery, "借用、审批或误匹配不应进入可用性自动策略：\(text)")
+}
+precondition(AcademicServiceSearchQuery("空闲教室借用").filter(classroomIntentPool).map(\.id) == ["borrow-free"])
+precondition(AcademicServiceSearchQuery("教室占用审批").filter(classroomIntentPool).map(\.id) == ["occupancy-approval"])
+precondition(AcademicServiceSearchQuery("航空教室占用情况").filter(classroomIntentPool).map(\.id) == ["aviation-occupancy"])
+
+let unavailableFreeItem = classroomService("unavailable-free", "空闲教室查询")
+let legacyFreeItem = classroomService("legacy-free", "空闲教室", url: URL(string: "https://jwxt.neu.edu.cn/jwapp/sys/classroom/free.do"))
+let externalFreeItem = classroomService("external-free", "空闲教室", url: URL(string: "https://example.edu/classroom"))
+let secondVerifiedFreeItem = classroomService("second-verified", "空闲教室", url: verifiedClassroomURL)
+precondition(classroomDecision(items: [verifiedClassroomItem]) == .open(verifiedClassroomURL))
+precondition(classroomDecision(items: [verifiedClassroomItem, occupancyApproval, borrowFree]) == .open(verifiedClassroomURL))
+precondition(classroomDecision(items: [verifiedClassroomItem, unavailableFreeItem]) == .stay(.multipleOptions))
+precondition(classroomDecision(items: [verifiedClassroomItem, secondVerifiedFreeItem]) == .stay(.multipleOptions))
+precondition(classroomDecision(items: [unavailableFreeItem]) == .stay(.unavailable))
+precondition(classroomDecision(items: [legacyFreeItem]) == .stay(.unverifiedTarget))
+precondition(classroomDecision(items: [externalFreeItem]) == .stay(.unverifiedTarget))
+precondition(classroomDecision(didUserFilter: true, items: [verifiedClassroomItem]) == .stay(.userFiltering))
+precondition(classroomDecision(category: "教学资源", items: [verifiedClassroomItem]) == .stay(.userFiltering))
+precondition(classroomDecision(queryText: "空闲教室", items: [verifiedClassroomItem]) == .stay(.userFiltering))
+precondition(classroomDecision(alreadyOpened: true, items: [verifiedClassroomItem]) == .stay(.alreadyOpened))
+precondition(classroomDecision(accountIsCurrent: false, items: [verifiedClassroomItem]) == .stay(.accountChanged))
+precondition(classroomDecision(dedicatedEntry: false, items: [verifiedClassroomItem]) == .stay(.notDedicatedEntry))
+precondition(classroomDecision(loadState: .idle, items: [verifiedClassroomItem]) == .stay(.menuLoading))
+precondition(classroomDecision(loadState: .loading, items: [verifiedClassroomItem]) == .stay(.menuLoading))
+precondition(classroomDecision(loadState: .failed, items: [verifiedClassroomItem]) == .stay(.loadFailed))
+precondition(classroomDecision(loadError: "刷新失败", items: [verifiedClassroomItem]) == .stay(.loadFailed))
+precondition(classroomDecision(items: [classroomService("course", "选课")]) == .stay(.noMatch))
+print("Academic classroom entry: occupancy/usage/free intents, borrow exclusion, strict kxjas/kxjscxxs routing, unique automatic entry and account/load guards passed")
 let examRow: [String: Any] = ["taskId": "synthetic-exam", "courseDesc": "合成高等数学", "examDate": "2026-12-01",
                               "startTime": "14:00", "examTimeDescription": "14:00–16:00", "examPlace": "A101", "examSeatNo": 12]
 func parseExams(_ rows: [[String: Any]]) throws -> [AcademicExam] {

@@ -5,6 +5,7 @@ enum AppDestination: Hashable {
     case web(URL)
     case card
     case academic
+    case emptyClassrooms(query: String)
     case ecode
     case nativeService(NativeCampusService)
 

@@ -25,6 +25,9 @@ final class CampusNavigationController: UINavigationController, UINavigationCont
             present(browser, animated: true)
         case .card: pushViewController(CampusCardController(environment: environment, sceneState: sceneState), animated: true)
         case .academic: pushHosted(AcademicCenterView(), environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
+        case .emptyClassrooms(let query):
+            pushHosted(AcademicServicesView(initialQuery: query),
+                       environment: environment, sceneState: sceneState, tabBarRequest: tabBarRequest)
         case .ecode: pushViewController(ECodeController(environment: environment, sceneState: sceneState), animated: true)
         case .nativeService(let service):
             let host = NativeServiceHost(initial: service) { [weak self] in

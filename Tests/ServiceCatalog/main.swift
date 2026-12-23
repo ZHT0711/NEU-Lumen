@@ -45,14 +45,17 @@ func matchingNativeServices(_ query: String) -> [NativeCampusService] {
 
 let nativeSearchExpectations: [(query: String, service: NativeCampusService)] = [
     ("电费", .payment), ("交网费", .payment), ("饭卡", .payment), ("宿舍 电费", .payment), ("JFDT", .payment),
+    ("一卡通", .payment), ("一卡通 充值", .payment), ("YKT", .payment),
     ("查成绩", .academic), ("教务", .academic),
     ("绩点", .academic), ("gPa", .academic), ("查成绩  GPA", .academic),
+    ("找教室", .academic), ("找 教室", .academic), ("找教室 空闲教室", .academic), ("空 教室", .academic),
     ("空教室", .academic), ("空闲教室", .academic), ("选课", .academic), ("考试安排", .academic),
+    ("教室占用", .academic), ("教室使用情况", .academic),
     ("未及格", .analysis), ("加权均分", .analysis),
     ("TSG", .library), ("借书", .library),
     ("Web VPN", .vpn), ("校外访问", .vpn),
-    ("教务查询", .academic), ("生活缴费", .payment), ("校园邮箱", .mail),
-    ("校园新闻", .news), ("校园导航", .map), ("校园电话簿", .telephone),
+    ("教务查询", .academic), ("生活缴费", .payment), ("校园邮箱", .mail), ("XXYX", .mail), ("校园 邮箱", .mail),
+    ("校园新闻", .news), ("校园导航", .map), ("校内导航", .map), ("导航", .map), ("XYDT", .map), ("校园电话簿", .telephone),
     ("下载 PDF", .downloads), ("　PdF下载", .downloads),
 ]
 for expectation in nativeSearchExpectations {
@@ -63,12 +66,40 @@ for blank in ["", " \n\t"] {
     precondition(matchingNativeServices(blank) == NativeCampusService.allCases,
                  "空白原生查询保留全部服务")
 }
-precondition(matchingNativeServices("d").isEmpty,
-             "单字母不能命中原生拼音缩写")
+for letter in ["d", "a", "p", "t", "v", "w", "y"] {
+    precondition(matchingNativeServices(letter).isEmpty,
+                 "单字母「\(letter)」不能因 Pathly、WebVPN 或拼音缩写而误命中")
+}
+precondition(ServiceSearchQuery.isSingleLatinLetter("a") && ServiceSearchQuery.isSingleLatinLetter("Z"),
+             "单字符拦截应识别拉丁字母缩写")
+for term in ["-", "+", "1", "教"] {
+    precondition(!ServiceSearchQuery.isSingleLatinLetter(term),
+                 "单字符拦截不能覆盖标点、数字或中文「\(term)」")
+}
+for partial in ["JF", "YK", "XX", "XY", "TS"] {
+    precondition(matchingNativeServices(partial).isEmpty,
+                 "不完整缩写「\(partial)」不能误命中")
+}
+precondition(matchingNativeServices("生活 缴费") == [.payment],
+             "查询词「生活」来自分组名时，AND 仍只能命中同时满足「缴费」的服务")
+precondition(matchingNativeServices("生活 借书").isEmpty,
+             "分组词不能绕过 AND 条件命中另一分组的服务")
+precondition(matchingNativeServices("教室 缴费").isEmpty,
+             "别名拼接不能把分属不同服务的词误配成入口")
 precondition(matchingNativeServices("中心附件").isEmpty,
              "标题尾部与副标题开头不能拼接成词")
 precondition(matchingNativeServices("电费 借书").isEmpty,
              "相斥词必须同时满足，不能返回任一服务")
+let learningAndLife: Set<NativeCampusService> = [.academic, .payment, .affairs, .agenda, .analysis, .map]
+let campusResources: Set<NativeCampusService> = [.mail, .news, .vpn, .downloads, .library, .telephone]
+precondition(Set(matchingNativeServices("学习与生活")) == learningAndLife, "原生搜索可按学习与生活分组命中")
+precondition(Set(matchingNativeServices("校园资源")) == campusResources, "原生搜索可按校园资源分组命中")
+precondition(matchingNativeServices("校园资源 邮箱") == [.mail], "原生分组和关键词按 AND 联合匹配")
+precondition(matchingNativeServices("校园资源 电费").isEmpty, "原生分组与相斥关键词不能同时命中")
+precondition(NativeCampusService.academic.entryURL(apps: []) == NativeCampusService.academic.fallbackURL
+             && NativeCampusService.academic.fallbackURL.host == "jwxt.neu.edu.cn"
+             && NativeCampusService.academic.fallbackURL.path == "/jwapp/sys/homeapp/index.do",
+             "找教室进入真实教务目录，不使用校园地图或虚构入口")
 
 let portalSearchApps = [
     app("合成教务入口", category: "教学学习", desc: "选课与成绩查询"),
@@ -96,11 +127,49 @@ precondition(favoriteSearchCatalog.filtered(query: "合成", category: nil).map(
              "收藏子列表只在收藏范围内筛选并保持收藏顺序")
 precondition(favoriteSearchCatalog.filtered(query: "成绩 公示", category: nil).isEmpty,
              "收藏筛选不能扩大到未收藏的门户应用")
-for nativeAlias in ["电费", "JFDT", "TSG"] {
+for shuttleQuery in ["校车时刻", "校车时刻表"] {
+    precondition(ServiceSearchQuery(shuttleQuery).matchesStudentShuttle)
+    precondition(matchingNativeServices(shuttleQuery).isEmpty,
+                 "班车查询不能误命中不相关的 NativeCampusService")
+    precondition(portalSearchCatalog.filtered(query: shuttleQuery, category: nil).isEmpty,
+                 "门户没有真实班车记录时不能捏造「\(shuttleQuery)」PortalApp")
+}
+for term in ["学生班车", "班车 时刻", "浑南 校车", "南湖 班车", "校车", "校车 时间", "通勤车",
+             "南湖校车", "浑南校区班车", "南湖到浑南 校车", "浑南到南湖班车时间", "班车提醒"] {
+    precondition(ServiceSearchQuery(term).matchesStudentShuttle, term)
+}
+for term in ["教工班车", "校车 预约", "校车 余票", "校车 缴费", "校车 位置", "南湖校区教工班车", "南湖到浑南校车座位",
+             "南湖", "浑南校区", "浑南 南湖"] {
+    precondition(!ServiceSearchQuery(term).matchesStudentShuttle, term)
+}
+precondition(ServiceSearchQuery("研修室 南湖").bookingGuides.map(\.name) == ["研修室预约 · 南湖"])
+precondition(ServiceSearchQuery("浑南 研修室预约").bookingGuides.map(\.name) == ["研修室预约 · 浑南"])
+precondition(ServiceSearchQuery("研修室").bookingGuides.count == 2)
+precondition(ServiceSearchQuery("体育馆预约").bookingGuides.map(\.name) == ["体育场馆预约"])
+precondition(ServiceSearchQuery("活动 场地").bookingGuides.map(\.name) == ["学生活动场地预约"])
+precondition(ServiceSearchQuery("预约 教室").bookingGuides.isEmpty)
+let guides = ServiceSearchQuery("预约").bookingGuides
+precondition(guides.count == 4 && Set(guides.map(\.url)).count == 4)
+precondition(guides.allSatisfy { $0.url.scheme == "https" && $0.url.host == "ehall.neu.edu.cn" && $0.url.path == "/db_portal/guide" })
+let existingPortalCatalog = ServiceCatalog(apps: [
+    app("一卡通系统", category: "校园生活"),
+    app("邮件系统", category: "公共服务", desc: "新版学生邮件地址"),
+    app("缴费服务大厅", category: "财务资产"),
+])
+precondition(existingPortalCatalog.filtered(query: "一卡通", category: "校园生活").map(\.name) == ["一卡通系统"],
+             "真实门户一卡通记录继续可搜索")
+precondition(existingPortalCatalog.filtered(query: "缴费 服务", category: "财务资产").map(\.name) == ["缴费服务大厅"],
+             "门户多词 AND 与分类过滤兼容")
+precondition(existingPortalCatalog.filtered(query: "校园邮箱", category: nil).isEmpty,
+             "门户没有校园邮箱字样时不能由原生别名伪造门户记录")
+precondition(existingPortalCatalog.filtered(query: "导航", category: nil).isEmpty,
+             "门户没有导航记录时不能由原生别名伪造门户记录")
+for nativeAlias in ["电费", "JFDT", "TSG", "一卡通", "YKT", "生活缴费", "校园邮箱", "XXYX",
+                    "校园导航", "XYDT", "找教室"] {
     precondition(portalSearchCatalog.filtered(query: nativeAlias, category: nil).isEmpty,
                  "原生别名「\(nativeAlias)」不能污染门户搜索")
 }
-print("ServiceCatalog search: native aliases, query boundaries and portal filtering passed")
+print("ServiceCatalog search: classroom, shuttle boundary, aliases, AND, groups and portal filtering passed")
 
 // Exercise the same routing function used by Home/Services favorites, not a fixture replica.
 func routingApp(_ entry: String, mobile: String = "", id: String = "SYNTH-ROUTE") -> PortalApp {

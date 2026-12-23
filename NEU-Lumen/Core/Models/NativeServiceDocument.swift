@@ -1,13 +1,13 @@
 import Foundation
 
-struct NativeServiceDocument: Decodable {
-    struct Option: Decodable, Identifiable {
+struct NativeServiceDocument: Decodable, Equatable {
+    struct Option: Decodable, Identifiable, Equatable {
         let value: String
         let title: String
         let selected: Bool?
         var id: String { value }
     }
-    struct Field: Decodable, Identifiable {
+    struct Field: Decodable, Identifiable, Equatable {
         let id: String
         let label: String
         let key: String?
@@ -23,7 +23,7 @@ struct NativeServiceDocument: Decodable {
         let commit: String?
         let queryField: Bool?
     }
-    struct Action: Decodable, Identifiable {
+    struct Action: Decodable, Identifiable, Equatable {
         let id: String
         let title: String
         let context: String
@@ -34,12 +34,148 @@ struct NativeServiceDocument: Decodable {
                 ["上一页", "下一页", "首页", "末页", "Next »", "« Previous", "›", "‹", "»", "«"].contains(title)
         }
     }
-    struct Table: Decodable, Identifiable {
+    struct Table: Decodable, Identifiable, Equatable {
+        enum State: Equatable {
+            case loading
+            case unqueried
+            case placeholder
+            case empty(message: String?)
+            case results
+        }
+
         let id: String
         let title: String
         let headers: [String]
         let rows: [[String]]
         let truncated: Bool
+        let loading: Bool?
+        let emptyMessage: String?
+
+        private static let unqueriedPrefixes = [
+            "尚未查询", "暂未查询", "请先查询", "尚未搜索", "未开始查询", "请先选择",
+            "尚未选择", "请选择查询条件", "请选择要查询"
+        ]
+        private static let emptyPhrases = [
+            "暂无", "无数据", "无结果", "无记录", "无匹配", "无符合条件",
+            "没有数据", "没有结果", "没有记录", "没有找到", "没有查询到", "没有符合条件",
+            "未查询到", "未找到", "未检索到", "查询不到", "查询结果为空", "找不到"
+        ]
+        private static let placeholderCompanions = ["未知", "--", "-", "—", "未提供"]
+        private static let classroomEmptyTerms = ["空闲", "空余", "空教室", "可用", "可选", "符合条件", "满足条件"]
+        private static let classroomEmptyNegations = [
+            "没有", "暂无", "查无", "找不到", "查询不到", "未找到", "未查询到",
+            "未检索到", "未查到", "未搜索到", "未发现"
+        ]
+
+        /// 只有教室可用性表才把“未知/--/未提供”等全占位行当成占位内容。
+        private var isClassroomAvailability: Bool {
+            let labels = Self.normalized(([title] + headers).joined(separator: " "))
+            return supportsRoomFilter && ["教室", "classroom", "free room"].contains { labels.contains($0) }
+        }
+
+        var state: State {
+            if loading == true { return .loading }
+            let meaningfulRows = rows.filter(hasMeaningfulText)
+            let data = meaningfulRows.filter(isDataRow)
+            if !data.isEmpty { return .results }
+            if meaningfulRows.contains(where: isUnqueriedRow) { return .unqueried }
+            if let message = meaningfulRows.lazy.flatMap({ $0 })
+                .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+                .first(where: isEmptyTableMessage) {
+                return .empty(message: message)
+            }
+            let message = (emptyMessage ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if Self.isUnqueriedMessage(message) { return .unqueried }
+            if isClassroomAvailability, Self.isCompanion(message) { return .placeholder }
+            if isClassroomAvailability, message.isEmpty, !meaningfulRows.isEmpty { return .placeholder }
+            return message.isEmpty ? .empty(message: nil) : .empty(message: message)
+        }
+
+        var dataRows: [[String]] {
+            rows.filter(isDataRow)
+        }
+
+        var supportsRoomFilter: Bool {
+            let labels = ([title] + headers).joined(separator: " ")
+                .folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "zh_CN"))
+            let explicit = ["教学楼", "楼栋", "空闲教室", "空教室", "教室名称", "教室号", "空闲时间", "classroom", "free room"]
+            if explicit.contains(where: { labels.contains($0) }) { return true }
+            return labels.contains("教室") && labels.contains("空闲")
+        }
+
+        func filteredRows(matching query: String) -> [[String]] {
+            guard state == .results else { return [] }
+            let terms = Self.normalized(query).split(whereSeparator: \.isWhitespace).map(String.init)
+            guard !terms.isEmpty else { return dataRows }
+            return dataRows.filter { row in
+                let haystack = row.map { Self.compact($0) }.joined(separator: " ")
+                return terms.allSatisfy { haystack.contains($0) }
+            }
+        }
+
+        private static func normalized(_ value: String) -> String {
+            value.folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "zh_CN"))
+        }
+
+        private static func compact(_ value: String) -> String {
+            normalized(value).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+
+        private static func isUnqueriedMessage(_ text: String) -> Bool {
+            let value = compact(text)
+            guard !value.isEmpty else { return false }
+            return value == "未查询" || unqueriedPrefixes.contains { value.contains($0) }
+        }
+
+        private static func isEmptyMessage(_ text: String) -> Bool {
+            let value = compact(text)
+            guard !value.isEmpty else { return false }
+            return emptyPhrases.contains { value.contains($0) }
+        }
+
+        private func isEmptyTableMessage(_ text: String) -> Bool {
+            Self.isEmptyMessage(text) || (isClassroomAvailability && Self.isClassroomEmptyMessage(text))
+        }
+
+        /// 教室表的无结果措辞；明确排除“无障碍教室”等以“无”开头的正常场地名称。
+        private static func isClassroomEmptyMessage(_ text: String) -> Bool {
+            let value = compact(text)
+            guard !value.isEmpty else { return false }
+            if isEmptyMessage(value) { return true }
+            if classroomEmptyNegations.contains(where: { value.contains($0) }) { return true }
+            guard value.contains("无") else { return false }
+            return value.contains("无教室") || classroomEmptyTerms.contains { value.contains($0) }
+        }
+
+        private static func isCompanion(_ text: String) -> Bool {
+            placeholderCompanions.contains(compact(text))
+        }
+
+        private func hasMeaningfulText(_ row: [String]) -> Bool {
+            row.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+
+        private func isUnqueriedRow(_ row: [String]) -> Bool {
+            let cells = row.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            guard cells.contains(where: Self.isUnqueriedMessage) else { return false }
+            return cells.allSatisfy { Self.isUnqueriedMessage($0) || Self.isEmptyMessage($0) || Self.isCompanion($0) }
+        }
+
+        private func isDataRow(_ row: [String]) -> Bool {
+            let cells = row.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            guard !cells.isEmpty else { return false }
+            let classroom = isClassroomAvailability
+            func placeholder(_ text: String) -> Bool {
+                Self.isUnqueriedMessage(text) || Self.isEmptyMessage(text) ||
+                    (classroom && (Self.isClassroomEmptyMessage(text) || Self.isCompanion(text)))
+            }
+            let hasPlaceholder = cells.contains(where: placeholder)
+            guard hasPlaceholder else { return true }
+            return !cells.allSatisfy {
+                Self.isUnqueriedMessage($0) || Self.isEmptyMessage($0) || Self.isCompanion($0) ||
+                    (classroom && Self.isClassroomEmptyMessage($0))
+            }
+        }
     }
     let token: String
     let title: String
@@ -50,6 +186,7 @@ struct NativeServiceDocument: Decodable {
     let needsWeb: Bool
     let requiresWebsite: Bool?
     let draftIdentity: String?
+
 
     /// Reads the currently rendered school document. The original DOM retains
     /// hidden CSRF fields, form actions, JavaScript validators and order identifiers.
@@ -297,11 +434,11 @@ struct NativeServiceDocument: Decodable {
                 queryField:!!el.closest('.emap-FQ-container') || Array.from(el.attributes).some(a=>a.name.startsWith('wire:model.live')),options});
         }
         for (const table of doc.querySelectorAll('table,[role=grid],[role=table]')) {
-            if (!visible(table) || table.querySelector('table,[role=grid],[role=table]')) continue;
             const html=table.tagName==='TABLE';
-            const headerNodes=Array.from(table.querySelectorAll(html?'thead th':'[role=columnheader]')).filter(visible);
             // jqxGrid renders its column header DIVs next to an inner HTML TABLE.
             const grid=html?table.parentElement?.closest('[role=grid],.jqx-grid'):null;
+            if ((!visible(table) && !(grid && visible(grid))) || table.querySelector('table,[role=grid],[role=table]')) continue;
+            const headerNodes=Array.from(table.querySelectorAll(html?'thead th':'[role=columnheader]')).filter(visible);
             if(!headerNodes.length && grid)headerNodes.push(...Array.from(grid.querySelectorAll('[role=columnheader]')).filter(visible));
             if(html && !headerNodes.length && table.rows[0]?.querySelector('th'))headerNodes.push(...Array.from(table.rows[0].cells));
             const headers=headerNodes.map(text);
@@ -309,8 +446,13 @@ struct NativeServiceDocument: Decodable {
                 Array.from(table.querySelectorAll('[role=row]')).filter(row=>visible(row) &&
                     row.closest('table,[role=grid],[role=table]')===table && row.querySelector('[role=gridcell],[role=cell]'));
             const rows=all.slice(0,200).map(row=>Array.from(html?row.cells:row.querySelectorAll('[role=gridcell],[role=cell]')).map(text)).filter(row=>row.some(Boolean));
-            if (!rows.length) continue;
-            tables.push({id:'t'+serial++,title:clean(table.caption?.textContent || table.getAttribute('aria-label') || doc.title,256),headers,rows,truncated:all.length>200});
+            const scope=grid || table;
+            const loading=scope.getAttribute('aria-busy')==='true' || scope.matches('.jqx-grid-load,.jqx-grid-loading,.jqx-grid-loading-container') ||
+                Array.from(scope.querySelectorAll('[aria-busy="true"],.jqx-grid-load,.jqx-grid-loading,.jqx-grid-loading-container')).some(visible);
+            const emptyMessage=Array.from(scope.querySelectorAll('.jqx-grid-emptycell,.jqx-grid-empty-cell')).filter(visible).map(text).find(Boolean) || '';
+            if (!rows.length && !headers.length && !loading && !emptyMessage) continue;
+            tables.push({id:'t'+serial++,title:clean(table.caption?.textContent || table.getAttribute('aria-label') || grid?.getAttribute('aria-label') || doc.title,256),
+                headers,rows,truncated:all.length>200,loading,emptyMessage:emptyMessage || null});
             if (tables.length>=30) { needsWeb=true; break; }
         }
         for (const el of doc.querySelectorAll('a[href],a[onclick],a.bh-btn,a[pager-flag],button,input[type=submit],input[type=button],[role=button],[role=tab],[role=menuitem],[onclick],[data-action],[emap-role=FQ-search-btn]')) {
@@ -327,7 +469,7 @@ struct NativeServiceDocument: Decodable {
             if (actions.length>=200) { needsWeb=true; break; }
         }
         for(const pager of doc.querySelectorAll('.bh-pager-num,.bh-pager-no'))if(visible(pager) && text(pager))notices.push(text(pager));
-        for (const el of doc.querySelectorAll('[role=alert],.alert,.error,.validation-summary-errors,.jqx-grid-emptycell,.ant-empty-description,.ant-message-notice-content,.jqx-notification-content')) {
+        for (const el of doc.querySelectorAll('[role=alert],.alert,.error,.validation-summary-errors,.jqx-grid-emptycell,.jqx-grid-empty-cell,.ant-empty-description,.ant-message-notice-content,.jqx-notification-content')) {
             if (visible(el) && text(el)) notices.push(text(el));
         }
         if (doc.querySelector('input[type=file],[contenteditable=true],canvas')) needsWeb=true;
@@ -349,4 +491,34 @@ struct NativeServiceDocument: Decodable {
     globalThis[key]=state;
     return {token:state.token,...contents};
     """#
+}
+
+/// 翻页后有限次核对当前页数据；至少连续两次读到相同的新内容才确认，原数据始终由调用方保留。
+struct NativeServicePagingGate {
+    enum Outcome: Equatable { case waiting, confirmed, timedOut }
+
+    static let maximumReads = 30
+    static let pollIntervalMilliseconds = 150
+    private let baseline: [NativeServiceDocument.Table]
+    private var pending: [NativeServiceDocument.Table]?
+    private(set) var reads = 0
+
+    init(baseline: NativeServiceDocument) {
+        self.baseline = baseline.tables
+    }
+
+    mutating func evaluate(_ candidate: NativeServiceDocument) -> Outcome {
+        guard reads < Self.maximumReads else { return .timedOut }
+        reads += 1
+        // The page-number field can advance before the old rows are replaced.
+        let snapshot = candidate.tables
+        let loading = snapshot.contains { $0.loading == true }
+        guard !loading, !snapshot.isEmpty, snapshot != baseline else {
+            pending = nil
+            return reads >= Self.maximumReads ? .timedOut : .waiting
+        }
+        if pending == snapshot { return .confirmed }
+        pending = snapshot
+        return reads >= Self.maximumReads ? .timedOut : .waiting
+    }
 }

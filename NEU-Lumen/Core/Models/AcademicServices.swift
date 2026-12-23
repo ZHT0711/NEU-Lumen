@@ -7,6 +7,242 @@ struct AcademicServiceItem: Identifiable, Equatable {
     let path: String
     let url: URL?
     var isSchoolAcademicPage: Bool { url?.host == "jwxt.neu.edu.cn" }
+
+    /// The school verified `kxjas/kxjscxxs` empty-classroom page on 2026-11-14.
+    /// Only this same-school native route is eligible for an automatic entry.
+    var isVerifiedClassroomAvailabilityPage: Bool {
+        guard let url,
+              url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "jwxt.neu.edu.cn",
+              url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.path == "/jwapp/sys/kxjas/*default/index.do",
+              components.fragment == "/kxjscxxs" else { return false }
+        return true
+    }
+}
+
+enum AcademicClassroomQueryIntent: Equatable {
+    case free
+    case occupancy
+    case usage
+}
+
+/// 教务授权目录的查询规则：支持多词 AND、目录分类和有边界的教室可用性查询意图。
+struct AcademicServiceSearchQuery: Equatable {
+    static let emptyClassroomPrefill = "空教室查询"
+
+    let rawText: String
+    let terms: [String]
+    let classroomIntent: AcademicClassroomQueryIntent?
+    private let remainingFilters: [String]
+
+    init(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = Self.normalized(trimmed)
+        let terms = normalized.split(whereSeparator: \.isWhitespace).map(String.init)
+        let availability = Self.classroomAvailability(in: normalized)
+        self.rawText = trimmed
+        self.terms = terms
+        self.classroomIntent = availability?.intent
+        self.remainingFilters = availability?.remainingFilters ?? terms
+    }
+
+    var isEmpty: Bool { terms.isEmpty }
+    var isFreeClassroomQuery: Bool { classroomIntent == .free }
+    var isClassroomAvailabilityQuery: Bool { classroomIntent != nil }
+
+    func matches(_ item: AcademicServiceItem, category: String? = nil) -> Bool {
+        if let category, item.category != category { return false }
+        guard !terms.isEmpty else { return true }
+        let title = Self.normalized(item.title)
+        let path = Self.normalized(item.path)
+        let fields = [title, path, Self.normalized(item.category)]
+        if let intent = classroomIntent {
+            guard !Self.containsOperationWord(title) else { return false }
+            let titleMatches = Self.containsAvailabilityPattern(title, intent: intent)
+            if !titleMatches, Self.containsOperationWord(path) { return false }
+            guard titleMatches || Self.containsAvailabilityPattern(path, intent: intent) else { return false }
+            return remainingFilters.allSatisfy { term in fields.contains { $0.contains(term) } }
+        }
+        return terms.allSatisfy { term in fields.contains { $0.contains(term) } }
+    }
+
+    func filter(_ items: [AcademicServiceItem], category: String? = nil) -> [AcademicServiceItem] {
+        items.filter { matches($0, category: category) }
+    }
+
+    private struct ClassroomAvailability {
+        let intent: AcademicClassroomQueryIntent
+        let remainingFilters: [String]
+    }
+
+    private static let operationWords = ["借", "审批", "审核", "驳回", "预约", "预订", "预定", "申请", "租借", "租用"]
+    private static let lookupPrefixes = ["查询", "查找", "搜索", "查看", "寻找", "查", "找"]
+    private static let lookupSuffixes = ["情况", "状态", "信息", "查询", "查找", "搜索", "查看", "寻找", "查", "找"]
+    private static let availabilityPhrases: [(phrase: String, intent: AcademicClassroomQueryIntent)] = [
+        ("空教室使用情况", .usage), ("空教室占用情况", .occupancy),
+        ("教室使用情况", .usage), ("教室占用情况", .occupancy),
+        ("空闲教室", .free), ("教室空闲", .free), ("空余教室", .free), ("教室空余", .free),
+        ("教室占用", .occupancy), ("占用教室", .occupancy), ("教室使用", .usage), ("教室状态", .usage),
+        ("空教室使用", .usage), ("空教室占用", .occupancy), ("空教室状态", .usage),
+        ("使用情况", .usage), ("占用情况", .occupancy),
+        ("空教室", .free), ("找教室", .free), ("空闲", .free), ("空余", .free), ("占用", .occupancy)
+    ]
+    private static let exactOnlyPhrases: Set<String> = ["空闲", "空余", "占用"]
+    private static let freePatterns = ["空闲教室", "教室空闲", "空余教室", "教室空余", "空教室", "找教室", "空闲", "空余"]
+    private static let occupancyPatterns = ["教室占用情况", "教室占用", "占用教室", "占用情况", "占用"]
+    private static let usagePatterns = ["教室使用情况", "教室使用", "使用情况", "教室状态"]
+
+    private static func normalized(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\u{3000}", with: " ")
+            .folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "zh_CN"))
+            .lowercased()
+    }
+
+    private static func containsOperationWord(_ text: String) -> Bool {
+        operationWords.contains { text.contains($0) }
+    }
+
+    private static func classroomAvailability(in text: String) -> ClassroomAvailability? {
+        let characters = Array(text)
+        let compact = characters.enumerated().filter { !$0.element.isWhitespace }
+        let values = compact.map(\.element)
+        let compactText = String(values)
+        guard !containsOperationWord(compactText), !compactText.contains("航空教室"),
+              let match = availabilityMatch(in: values) else { return nil }
+        var start = match.range.lowerBound
+        var end = match.range.upperBound
+        var changed = true
+        while changed {
+            changed = false
+            for word in lookupPrefixes {
+                let pattern = Array(word)
+                guard start >= pattern.count,
+                      values[(start - pattern.count)..<start].elementsEqual(pattern) else { continue }
+                start -= pattern.count
+                changed = true
+                break
+            }
+        }
+        changed = true
+        while changed {
+            changed = false
+            for word in lookupSuffixes {
+                let pattern = Array(word)
+                guard end + pattern.count <= values.count,
+                      values[end..<(end + pattern.count)].elementsEqual(pattern) else { continue }
+                end += pattern.count
+                changed = true
+                break
+            }
+        }
+        let range = start..<end
+        let removed = Set(compact[range].map(\.offset))
+        let remaining = characters.enumerated().compactMap { removed.contains($0.offset) ? nil : $0.element }
+        let remainingFilters = trimmedLookupFilters(
+            String(remaining).split(whereSeparator: \.isWhitespace).map(String.init)
+        )
+        guard !(exactOnlyPhrases.contains(match.phrase) && !remainingFilters.isEmpty) else { return nil }
+        return ClassroomAvailability(intent: match.intent, remainingFilters: remainingFilters)
+    }
+
+    private static func trimmedLookupFilters(_ filters: [String]) -> [String] {
+        var values = filters
+        while let first = values.first, lookupPrefixes.contains(first) { values.removeFirst() }
+        while let last = values.last, lookupSuffixes.contains(last) { values.removeLast() }
+        return values
+    }
+
+    private static func availabilityMatch(in values: [Character]) -> (range: Range<Int>, intent: AcademicClassroomQueryIntent, phrase: String)? {
+        for entry in availabilityPhrases {
+            let pattern = Array(entry.phrase)
+            guard pattern.count <= values.count else { continue }
+            for start in 0...(values.count - pattern.count) where values[start..<(start + pattern.count)].elementsEqual(pattern) {
+                if entry.phrase == "空教室", start > 0, values[start - 1] == "航" { continue }
+                return (start..<(start + pattern.count), entry.intent, entry.phrase)
+            }
+        }
+        return nil
+    }
+
+    private static func containsAvailabilityPattern(_ text: String, intent: AcademicClassroomQueryIntent) -> Bool {
+        let compact = String(text.filter { !$0.isWhitespace })
+        guard compact.contains("教室"), !compact.contains("航空教室") else { return false }
+        let patterns: [String]
+        switch intent {
+        case .free:
+            patterns = freePatterns
+        case .occupancy:
+            patterns = freePatterns + occupancyPatterns
+        case .usage:
+            patterns = freePatterns + occupancyPatterns + usagePatterns
+        }
+        return patterns.contains { compact.contains($0) }
+    }
+}
+
+enum AcademicClassroomMenuState: Equatable {
+    case idle
+    case loading
+    case loaded
+    case failed
+}
+
+enum AcademicClassroomEntryBlock: Equatable {
+    case accountChanged
+    case notDedicatedEntry
+    case alreadyOpened
+    case userFiltering
+    case menuLoading
+    case loadFailed
+    case noMatch
+    case multipleOptions
+    case unavailable
+    case unverifiedTarget
+}
+
+enum AcademicClassroomEntryDecision: Equatable {
+    case open(URL)
+    case stay(AcademicClassroomEntryBlock)
+}
+
+/// Decides whether the dedicated empty-classroom entry may open one verified native query automatically.
+enum AcademicClassroomEntryPolicy {
+    static func automaticDecision(
+        dedicatedEntry: Bool,
+        query: AcademicServiceSearchQuery,
+        category: String?,
+        didUserFilter: Bool,
+        alreadyOpened: Bool,
+        loadState: AcademicClassroomMenuState,
+        loadError: String?,
+        accountIsCurrent: Bool,
+        items: [AcademicServiceItem]
+    ) -> AcademicClassroomEntryDecision {
+        guard accountIsCurrent else { return .stay(.accountChanged) }
+        guard dedicatedEntry else { return .stay(.notDedicatedEntry) }
+        guard !alreadyOpened else { return .stay(.alreadyOpened) }
+        guard !didUserFilter, category == nil,
+              query.rawText == AcademicServiceSearchQuery.emptyClassroomPrefill,
+              query.isFreeClassroomQuery else { return .stay(.userFiltering) }
+        switch loadState {
+        case .idle, .loading:
+            return .stay(.menuLoading)
+        case .failed:
+            return .stay(.loadFailed)
+        case .loaded:
+            if loadError != nil { return .stay(.loadFailed) }
+        }
+        let matches = query.filter(items)
+        guard !matches.isEmpty else { return .stay(.noMatch) }
+        guard matches.count == 1, let item = matches.first else { return .stay(.multipleOptions) }
+        guard let url = item.url else { return .stay(.unavailable) }
+        guard item.isVerifiedClassroomAvailabilityPage else { return .stay(.unverifiedTarget) }
+        return .open(url)
+    }
 }
 
 struct AcademicExam: Codable, Identifiable, Equatable {

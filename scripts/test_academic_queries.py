@@ -113,6 +113,43 @@ class AcademicContracts(unittest.TestCase):
         self.assertIn('AcademicWebSyncSheet(plan: plan)', plan)
         self.assertIn('repo.restoreAcademicPlan(id)', plan)
 
+    def test_load_academic_services_lifecycle_fixture(self):
+        swift = shutil.which('swiftc')
+        self.assertIsNotNone(swift, 'swiftc is required for academic directory lifecycle tests')
+        def source(start, end):
+            offset = REPO.index(start)
+            return REPO[offset:REPO.index(end, offset)]
+
+        production = source('    func loadAcademicServices(force:', '    func academicExams(term:')
+        identity = (source('    private var requestContext:', '    /// Bind a presented editor')
+                    + source('    private var currentAccountKey:', '    var hasCurrentLiveActivityAccount:')
+                    + source('    private func withRecovery<T>', '    private func run<T>'))
+        services = (MODELS / 'AcademicServices.swift').read_text(encoding='utf-8')
+        item_source = services[:services.index('struct AcademicServiceSearchQuery')]
+        fixture = (ROOT / 'Tests/Academic/DirectoryLifecycle.swift').read_text(encoding='utf-8')
+        harness_source = fixture.replace('    // Production directory read', production).replace(
+            '    // Production request identity and recovery', identity)
+
+        with tempfile.TemporaryDirectory(prefix='lumen-directory-lifecycle-') as tmp:
+            temp = Path(tmp)
+            item_model = temp / 'AcademicServiceItem.swift'
+            harness = temp / 'DirectoryLifecycleHarness.swift'
+            binary = temp / 'directory-lifecycle-tests'
+            item_model.write_text(item_source, encoding='utf-8')
+            harness.write_text(harness_source, encoding='utf-8')
+            subprocess.run([
+                swift, '-swift-version', '5', '-warnings-as-errors', '-parse-as-library',
+                str(CORE / 'Support/LoadState.swift'),
+                str(CORE / 'Networking/NetworkError.swift'),
+                str(MODELS / 'DataReliability.swift'),
+                str(CORE / 'Support/JSONHelpers.swift'),
+                str(item_model),
+                str(harness),
+                '-o', str(binary),
+            ], check=True)
+            subprocess.run([str(binary)], check=True, cwd=ROOT, timeout=30)
+
+
 def run_exam_calendar(swift):
     # Exercise the actual bridge logic against in-memory stores, including on non-Apple hosts.
     sources = [MODELS/'AcademicQueries.swift', MODELS/'AcademicQueryParser.swift', MODELS/'AcademicServices.swift',

@@ -16,6 +16,9 @@ struct NativeServiceDocumentView: View {
     @State private var request = UUID()
     @State private var fieldRevisions: [String: UUID] = [:]
     @State private var choiceQueries: [String: String] = [:]
+    @State private var tableQueries: [String: String] = [:]
+    @State private var pagingTask: Task<Void, Never>?
+    @State private var pageNotice: String?
     private static let world = WKContentWorld.world(name: "NEULumen.ServiceDocument")
 
     private var fieldsHeading: String {
@@ -39,6 +42,14 @@ struct NativeServiceDocumentView: View {
                     Button("打开学校页面") { Task { await openWebsite() } }
                 }
             }
+            if let pageNotice {
+                Section {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text(pageNotice).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
             if let document {
                 ForEach(Array(document.notices.enumerated()), id: \.offset) { _, notice in
                     Text(notice).foregroundStyle(.orange).textSelection(.enabled)
@@ -49,20 +60,7 @@ struct NativeServiceDocumentView: View {
                     }
                 }
                 ForEach(document.tables) { table in
-                    Section(service == .telephone ? "办公联系方式" : table.title) {
-                        ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
-                            if service == .telephone, let entry = CampusPhoneEntry(cells: row) {
-                                CampusPhoneRow(entry: entry)
-                            } else { VStack(alignment: .leading, spacing: 6) {
-                                ForEach(Array(row.enumerated()), id: \.offset) { index, value in
-                                    if index < table.headers.count && !table.headers[index].isEmpty {
-                                        LabeledContent(table.headers[index], value: value.isEmpty ? "未提供" : value)
-                                    } else if !value.isEmpty { Text(value) }
-                                }
-                            }.font(.subheadline).textSelection(.enabled).padding(.vertical, 4) }
-                        }
-                        if table.truncated { Text("本页已显示前 200 行，可通过学校分页继续查看。").font(.caption).foregroundStyle(.secondary) }
-                    }
+                    tableSection(table)
                 }
                 let pages = document.actions.filter(\.isPaging)
                 if !pages.isEmpty {
@@ -70,7 +68,7 @@ struct NativeServiceDocumentView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack {
                                 ForEach(pages) { action in
-                                    Button(action.title) { Task { await activate(action) } }
+                                    Button(action.title) { startPaging(action) }
                                         .frame(minWidth: 44, minHeight: 44).buttonStyle(.bordered)
                                 }
                             }
@@ -108,6 +106,9 @@ struct NativeServiceDocumentView: View {
         .scrollDismissesKeyboard(.interactively)
         .privacySensitive()
         .task(id: String(active) + String(browser.isLoading) + (browser.currentURL?.absoluteString ?? "") + environment.session.requestEpoch.uuidString) {
+            pagingTask?.cancel()
+            pagingTask = nil
+            pageNotice = nil
             guard active else { return }
             if service == .telephone, !browser.isLoading, let cached = browser.telephoneDirectory,
                cached.epoch == environment.session.requestEpoch, cached.revision == browser.documentRevision {
@@ -119,11 +120,14 @@ struct NativeServiceDocumentView: View {
                 }
                 return
             }
-            document = nil; values = [:]; pendingAction = nil; confirmedAction = nil; fieldRevisions = [:]; choiceQueries = [:]
+            document = nil; values = [:]; pendingAction = nil; confirmedAction = nil; fieldRevisions = [:]; choiceQueries = [:]; tableQueries = [:]
             if !browser.isLoading { await read() }
         }
         .refreshable { await read(preservingEdits: true) }
         .onDisappear {
+            pagingTask?.cancel()
+            pagingTask = nil
+            pageNotice = nil
             browser.saveNativeFormDraft(document: document, values: values)
             fieldRevisions = [:]
         }
@@ -133,7 +137,7 @@ struct NativeServiceDocumentView: View {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard !busy, !browser.isLoading, pendingAction == nil, confirmedAction == nil else { continue }
                 let status = try? await execute(command: "watch")
-                guard status?["changed"] as? Bool == true, pendingAction == nil, confirmedAction == nil else { continue }
+                guard status?["changed"] as? Bool == true, !busy, pendingAction == nil, confirmedAction == nil else { continue }
                 await read(preservingEdits: true)
             }
         }
@@ -164,6 +168,81 @@ struct NativeServiceDocumentView: View {
                 .navigationTitle("核对操作").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { pendingAction = nil } } }
             }
+        }
+    }
+
+    @ViewBuilder private func tableSection(_ table: NativeServiceDocument.Table) -> some View {
+        let canFilter = service != .telephone && table.supportsRoomFilter
+        let query = canFilter ? (tableQueries[table.id] ?? "") : ""
+        let hasQuery = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let rows = table.filteredRows(matching: query)
+        Section(service == .telephone ? "办公联系方式" : table.title) {
+            switch table.state {
+            case .loading:
+                ProgressView("正在读取学校当前页…")
+            case .unqueried:
+                Text("尚未加载查询结果，请先选择条件并查询。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            case .placeholder:
+                Text("当前页只有占位内容，无法确认教室或空闲时间；未作为查询结果，请以学校原页为准。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            case .empty(let message):
+                Text(message.map { "学校当前页未返回结果（\($0)）。" } ?? "学校当前页未返回结果行。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            case .results:
+                if canFilter {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                        TextField("筛选当前页的楼栋或教室号", text: Binding(
+                            get: { tableQueries[table.id] ?? "" },
+                            set: { tableQueries[table.id] = $0 }
+                        ))
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        if hasQuery {
+                            Button("清空筛选", systemImage: "xmark.circle.fill") {
+                                tableQueries[table.id] = ""
+                            }
+                            .labelStyle(.iconOnly).foregroundStyle(.secondary)
+                            .frame(minWidth: 44, minHeight: 44)
+                        }
+                    }
+                }
+                if rows.isEmpty {
+                    Text(hasQuery
+                         ? "当前页已读取的 \(table.dataRows.count) 条结果中没有匹配行。筛选只作用于当前页。"
+                         : "当前页已读取的 \(table.dataRows.count) 条结果中没有可显示的行。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        tableRow(table, row: row)
+                    }
+                }
+                if canFilter, !(hasQuery && rows.isEmpty) {
+                    Text(hasQuery
+                         ? "学校当前页读取到 \(table.dataRows.count) 条结果，当前筛选显示 \(rows.count) 条。筛选仅作用于当前页。"
+                         : "学校当前页读取到 \(table.dataRows.count) 条结果。")
+                        .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+            if table.truncated {
+                Text("当前页仅读取前 200 条，未读取的行不作推断。").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private func tableRow(_ table: NativeServiceDocument.Table, row: [String]) -> some View {
+        if service == .telephone, let entry = CampusPhoneEntry(cells: row) {
+            CampusPhoneRow(entry: entry)
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(row.enumerated()), id: \.offset) { index, value in
+                    if index < table.headers.count && !table.headers[index].isEmpty {
+                        LabeledContent(table.headers[index], value: value.isEmpty ? "未提供" : value)
+                    } else if !value.isEmpty {
+                        Text(value)
+                    }
+                }
+            }.font(.subheadline).textSelection(.enabled).padding(.vertical, 4)
         }
     }
 
@@ -306,6 +385,9 @@ struct NativeServiceDocumentView: View {
     }
 
     private func read(preservingEdits: Bool = false, changedKey: String? = nil) async {
+        pagingTask?.cancel()
+        pagingTask = nil
+        pageNotice = nil
         let drafts: [String: String] = preservingEdits ? Dictionary((document?.fields ?? []).compactMap { field in
             guard let key = field.key, key != changedKey, let value = values[field.id], value != field.value else { return nil }
             return (key, value)
@@ -320,25 +402,41 @@ struct NativeServiceDocumentView: View {
             guard request == token else { return }
             let cachedDrafts = browser.takeNativeFormDraft(for: result)
             let sameFormIdentity = document.map { NativeFormDraftCache().matchesContext($0, result) } ?? false
-            document = result
-            if service == .telephone {
-                browser.telephoneDirectory = (result, browser.documentRevision, environment.session.requestEpoch)
-            }
-            values = Dictionary(uniqueKeysWithValues: result.fields.map { field in
-                let canKeepQuery = service == .academic && field.queryField == true
-                let localDraft = (sameFormIdentity || canKeepQuery) ? field.key.flatMap { drafts[$0] } : nil
-                let draft = localDraft ?? cachedDrafts[field.id]
-                let valid = draft.map { value in
-                    !field.readOnly && (!["select", "radio", "choice"].contains(field.kind) || field.options.contains { $0.value == value })
-                } ?? false
-                return (field.id, valid ? draft! : field.value)
-            })
-            error = nil
+            adoptRead(result, previous: document, drafts: drafts, cachedDrafts: cachedDrafts,
+                      sameFormIdentity: sameFormIdentity)
             if result.requiresWebsite == true { showWebsite() }
         } catch {
             guard request == token, !NetworkError.isCancellation(error) else { return }
-            document = nil; values = [:]; self.error = NetworkError.from(error).message
+            document = nil; values = [:]; tableQueries = [:]; self.error = NetworkError.from(error).message
         }
+    }
+
+    private func adoptRead(_ result: NativeServiceDocument, previous: NativeServiceDocument?,
+                           drafts: [String: String], cachedDrafts: [String: String], sameFormIdentity: Bool) {
+        let previousTables = Dictionary(uniqueKeysWithValues: (previous?.tables ?? []).map { ($0.id, $0) })
+        document = result
+        let tableIDs = Set(result.tables.map(\.id))
+        tableQueries = tableQueries.filter { tableIDs.contains($0.key) }
+        for table in result.tables {
+            guard let old = previousTables[table.id] else { continue }
+            if old.title != table.title || old.headers != table.headers || old.rows != table.rows ||
+                old.loading != table.loading || old.emptyMessage != table.emptyMessage {
+                tableQueries[table.id] = nil
+            }
+        }
+        if service == .telephone {
+            browser.telephoneDirectory = (result, browser.documentRevision, environment.session.requestEpoch)
+        }
+        values = Dictionary(uniqueKeysWithValues: result.fields.map { field in
+            let canKeepQuery = service == .academic && field.queryField == true
+            let localDraft = (sameFormIdentity || canKeepQuery) ? field.key.flatMap { drafts[$0] } : nil
+            let draft = localDraft ?? cachedDrafts[field.id]
+            let valid = draft.map { value in
+                !field.readOnly && (!["select", "radio", "choice"].contains(field.kind) || field.options.contains { $0.value == value })
+            } ?? false
+            return (field.id, valid ? draft! : field.value)
+        })
+        error = nil
     }
 
     private func keyboard(for field: NativeServiceDocument.Field) -> UIKeyboardType {
@@ -416,14 +514,25 @@ struct NativeServiceDocumentView: View {
         busy = false
     }
 
+    private func startPaging(_ action: NativeServiceDocument.Action) {
+        guard !busy else { return }
+        pagingTask?.cancel()
+        pageNotice = nil
+        pagingTask = Task { @MainActor in await activate(action) }
+    }
+
     private func activate(_ action: NativeServiceDocument.Action) async {
-        guard !busy, document != nil else { return }
+        guard !busy, let original = document else { return }
+        if action.isPaging, service == .academic, original.tables.contains(where: \.supportsRoomFilter) {
+            await activatePaging(action, original: original)
+            return
+        }
         busy = true
         defer { busy = false }
         do {
             let result = try await execute(command: "act", actionID: action.id)
             guard result["activated"] as? Bool == true else { return }
-            document = nil; values = [:]
+            document = nil; values = [:]; tableQueries = [:]
             if service == .academic || action.query == true {
                 try await Task.sleep(for: .milliseconds(250))
                 await read()
@@ -431,6 +540,55 @@ struct NativeServiceDocumentView: View {
         } catch {
             if !NetworkError.isCancellation(error) { self.error = NetworkError.from(error).message }
             document = nil
+        }
+    }
+
+    private func activatePaging(_ action: NativeServiceDocument.Action, original: NativeServiceDocument) async {
+        let epoch = environment.session.requestEpoch
+        let token = UUID()
+        request = token
+        busy = true
+        pageNotice = "正在等待学校返回新页，当前仍显示上一页…"
+        defer {
+            if request == token {
+                pageNotice = nil
+                busy = false
+            }
+        }
+        do {
+            // 一次点击只执行一次；后续只读回核对，超时也不会重放。
+            let result = try await execute(command: "act", actionID: action.id)
+            guard result["activated"] as? Bool == true, request == token, !Task.isCancelled,
+                  environment.session.requestEpoch == epoch, document?.token == original.token else { return }
+            var gate = NativeServicePagingGate(baseline: original)
+            while !Task.isCancelled, gate.reads < NativeServicePagingGate.maximumReads {
+                try await Task.sleep(for: .milliseconds(NativeServicePagingGate.pollIntervalMilliseconds))
+                guard request == token, !Task.isCancelled, environment.session.requestEpoch == epoch,
+                      document?.token == original.token else { return }
+                let raw = try await execute(command: "read")
+                let candidate = try JSONDecoder().decode(NativeServiceDocument.self,
+                                                          from: JSONSerialization.data(withJSONObject: raw))
+                guard request == token, !Task.isCancelled, environment.session.requestEpoch == epoch,
+                      document?.token == original.token else { return }
+                switch gate.evaluate(candidate) {
+                case .waiting:
+                    continue
+                case .confirmed:
+                    let drafts = browser.takeNativeFormDraft(for: candidate)
+                    adoptRead(candidate, previous: original, drafts: [:], cachedDrafts: drafts,
+                              sameFormIdentity: false)
+                    if candidate.requiresWebsite == true { showWebsite() }
+                    return
+                case .timedOut:
+                    self.error = "尚未确认学校已返回新页，仍显示上一页。可稍后重新读取或打开学校原页；不会重复点击翻页。"
+                    return
+                }
+            }
+        } catch {
+            guard request == token, !Task.isCancelled, environment.session.requestEpoch == epoch else { return }
+            if !NetworkError.isCancellation(error) {
+                self.error = "尚未确认学校已返回新页，仍显示上一页。" + NetworkError.from(error).message
+            }
         }
     }
 
@@ -447,4 +605,3 @@ struct NativeServiceDocumentView: View {
         }
     }
 }
-

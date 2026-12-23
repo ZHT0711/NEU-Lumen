@@ -1,5 +1,6 @@
 """Native routing/UI source contracts plus execution of the shipped Coremail reader."""
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import tempfile
@@ -8,6 +9,14 @@ import unittest
 ROOT=Path(__file__).resolve().parents[1]
 
 class NativeServicesTests(unittest.TestCase):
+    def test_classroom_table_status_and_current_page_filter(self):
+        with tempfile.TemporaryDirectory(prefix='lumen-rooms-') as directory:
+            executable = Path(directory) / 'room-tests'
+            subprocess.run(['swiftc', '-swift-version', '5', '-warnings-as-errors',
+                            str(ROOT/'NEU-Lumen/Core/Models/NativeServiceDocument.swift'),
+                            str(ROOT/'Tests/NativeClassroom/main.swift'), '-o', str(executable)], check=True)
+            subprocess.run([str(executable)], check=True, timeout=30, cwd=ROOT)
+
     @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable')
     def test_shenyang_places_and_transit_links(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -17,6 +26,50 @@ class NativeServicesTests(unittest.TestCase):
                             str(ROOT/'NEU-Lumen/Core/Models/ShenyangLife.swift'),
                             str(ROOT/'Tests/ShenyangLife/main.swift'), '-o', str(executable)], check=True)
             subprocess.run([str(executable)], check=True, timeout=30)
+
+    @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable')
+    def test_campus_shuttle_schedule(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "campus-shuttle-tests"
+            result = subprocess.run(['swiftc', '-swift-version', '5', '-warnings-as-errors',
+                                     str(ROOT/'NEU-Lumen/Core/Models/Campus.swift'),
+                                     str(ROOT/'NEU-Lumen/Core/Models/CampusShuttle.swift'),
+                                     str(ROOT/'Tests/CampusShuttle/main.swift'), '-o', str(executable)],
+                                    capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            environment = os.environ.copy()
+            environment['TZ'] = 'America/Los_Angeles'
+            result = subprocess.run([str(executable)], capture_output=True, text=True,
+                                    encoding='utf-8', env=environment, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable')
+    def test_campus_shuttle_reminder_save(self):
+        view = (ROOT / 'NEU-Lumen/Features/Services/CampusShuttleView.swift').read_text(encoding='utf-8')
+        start = 'private struct ShuttleReminderDraft:'
+        end = 'private struct ShuttleReminderEditor:'
+        self.assertIn(start, view)
+        self.assertIn(end, view)
+        draft = view[view.index(start):view.index(end, view.index(start))]
+        fixture = (ROOT / 'Tests/CampusShuttle/ReminderTests.swift').read_text(encoding='utf-8')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            source = path / 'ReminderProbe.swift'
+            executable = path / 'campus-shuttle-reminder-tests'
+            source.write_text(fixture + '\n' + draft, encoding='utf-8')
+            models = ['Campus', 'CampusShuttle', 'AssignmentTarget', 'CampusReminders']
+            result = subprocess.run(
+                ['swiftc', '-swift-version', '5', '-warnings-as-errors', '-parse-as-library',
+                 *(str(ROOT / 'NEU-Lumen/Core/Models' / f'{name}.swift') for name in models),
+                 str(source), '-o', str(executable)],
+                capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotRegex(result.stdout + result.stderr, r'(?im)\bwarning:')
+            environment = os.environ.copy()
+            environment['TZ'] = 'America/Los_Angeles'
+            result = subprocess.run([str(executable)], capture_output=True, text=True,
+                                    encoding='utf-8', env=environment, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(shutil.which('swiftc'), 'Swift compiler is unavailable')
     def test_affairs_atomic_refresh_and_exact_retry(self):

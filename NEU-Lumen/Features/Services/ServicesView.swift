@@ -20,7 +20,10 @@ struct ServicesView: UIViewControllerRepresentable {
 }
 
 final class ServiceDirectoryController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate, UISearchResultsUpdating {
-    private enum Command { case favorites, directory, clearFilters, smartSearch, retry, mathExams, city(String) }
+    private enum Command {
+        case favorites, directory, clearFilters, smartSearch, retry, mathExams, city(String)
+        case shuttle(Campus?), classrooms(String), bookings, guide(URL)
+    }
     private enum Item {
         case service(NativeCampusService), app(PortalApp), action(String, String, Command), info(String)
     }
@@ -289,13 +292,27 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         if readingFailed {
             display.append(Section(layout: .single, items: [.action("应用目录更新失败，点按重试", "exclamationmark.triangle", .retry)]))
         }
-        if !hasAppFilters && (!directory || !word.isEmpty) {
+        // The category and favorites controls only scope portal apps. A search can
+        // still surface the corresponding native action even when those filters match.
+        if !directory || !word.isEmpty {
             let services = NativeCampusService.allCases.filter { query.matches($0) }
             for group in word.isEmpty ? NativeCampusService.groups : ["服务"] {
                 let rows = services.filter { !word.isEmpty || $0.group == group }.map(Item.service)
                 if !rows.isEmpty { display.append(Section(title: group, layout: .service, items: rows)) }
             }
             var more: [Item] = []
+            if word.isEmpty || AcademicServiceSearchQuery(word).isClassroomAvailabilityQuery {
+                let prefill = word.isEmpty ? AcademicServiceSearchQuery.emptyClassroomPrefill : word
+                more.append(.action("空教室与占用查询", "door.left.hand.open", .classrooms(prefill)))
+            }
+            if query.matchesStudentShuttle {
+                more.append(.action("学生班车时刻表", "bus.fill", .shuttle(CampusShuttle.origin(in: word))))
+            }
+            if word.isEmpty {
+                more.append(.action("研修室与场馆预约", "calendar.badge.plus", .bookings))
+            } else {
+                more += query.bookingGuides.map { .action($0.name, "calendar.badge.plus", .guide($0.url)) }
+            }
             if query.matches(fields: ["数学机考预约提醒", "选考", "高数", "线性代数"]) {
                 more.append(.action("数学机考预约提醒", "calendar.badge.clock", .mathExams))
             }
@@ -488,6 +505,23 @@ final class ServiceDirectoryController: UIViewController, UICollectionViewDataSo
         case .app(let app): if let destination = AppDestination.service(app) { open(destination) }
         case .action(_, _, let command):
             switch command {
+            case .classrooms(let query): open(.emptyClassrooms(query: query))
+            case .shuttle(let campus):
+                let page = CampusShuttleView(campus: campus ?? repository.campus, epoch: environment.session.requestEpoch) { [weak self] url in
+                    self?.open(.web(url))
+                }
+                (navigationController as? CampusNavigationController)?.pushHosted(page, environment: environment,
+                    sceneState: sceneState, tabBarRequest: tabBarRequest)
+            case .bookings:
+                let page = CampusListController()
+                page.title = "研修室与场馆预约"
+                let rows: [CampusListRow] = CampusBookingGuide.all.map { guide in
+                    .text(guide.name, icon: "calendar.badge.plus", action: { [weak self] in self?.open(.web(guide.url)) })
+                }
+                page.apply(sections: [.init(footer: "进入学校办事大厅查看条件与可预约时段。预约需在学校页面确认。", rows: rows)],
+                           refresh: nil, scrollActivity: nil)
+                navigationController?.pushViewController(page, animated: true)
+            case .guide(let url): open(.web(url))
             case .mathExams: environment.pendingActivityURL = MathExamPortal.route
             case .city(let query):
                 (navigationController as? CampusNavigationController)?.pushHosted(

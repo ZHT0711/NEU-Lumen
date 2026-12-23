@@ -26,7 +26,7 @@ enum CampusTabAssembly {
             return CampusNavigationController(rootViewController: home)
         case .schedule:
             let schedule = CampusScheduleController(environment: environment, sceneState: sceneState, scrollActivity: scrollActivity)
-            return UINavigationController(rootViewController: schedule)
+            return CampusNavigationController(rootViewController: schedule)
         case .services:
             return ServiceDirectoryController.navigation(environment: environment, sceneState: sceneState,
                 scrollActivity: scrollActivity, tabBarRequest: tabBarRequest)

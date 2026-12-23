@@ -176,16 +176,9 @@ private struct MathReminderDraft: Identifiable {
         return format.string(from: value)
     }
 
-    // The store records upcoming plans before it submits them to iOS. History
-    // is updated only once the request succeeds or matches an existing one.
     @MainActor static func scheduled(_ item: CampusPersonalReminder, in store: CampusReminderStore) -> Bool {
-        let candidate = item.candidate
-        func matches(_ row: CampusReminderCandidate) -> Bool {
-            !row.cancelled && row.id == candidate.id && row.fireAt == item.date &&
-                row.title == String(item.title.prefix(100)) && row.body == item.body
-        }
         return store.authorized && store.preferences.allows(.custom) &&
-            store.upcoming.contains(where: matches) && store.history.contains(where: matches)
+            item.hasConfirmedSchedule(upcoming: store.upcoming, history: store.history)
     }
 
     enum SaveResult { case saved(String), invalid(String), cancelled }
